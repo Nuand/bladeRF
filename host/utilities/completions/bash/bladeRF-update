@@ -1,9 +1,21 @@
 # bash completion for bladeRF-update                         -*- shell-script -*-
 
+# Source common functions
+. $(dirname "${BASH_SOURCE[0]}")/bladeRF-common 2>/dev/null || :
+
 _bladeRF_update()
 {
     local cur="${COMP_WORDS[COMP_CWORD]}"
-    COMPREPLY=( $(compgen -W "-h --help -y --rm -v --verbose" -- "$cur") )
+    local prev="${COMP_WORDS[COMP_CWORD-1]}"
+
+    case "$prev" in
+        -d|--device)
+            _bladerf_complete_device "$cur"
+            return
+            ;;
+    esac
+
+    COMPREPLY=( $(compgen -W "-h --help -d --device -y --rm -v --verbose" -- "$cur") )
 }
 
 complete -F _bladeRF_update bladeRF-update

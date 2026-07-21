@@ -2979,6 +2979,12 @@ TEST(TEST_LIBBLADERF, parse) {
     ASSERT_EQ(0, status);
 }
 
+#ifdef BLADERF_TEST_BOOTLOADER_HANDOFF
+TEST(TEST_LIBBLADERF, bootloader_handoff) {
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_BOOTLOADER_HANDOFF "\""));
+}
+#endif
+
 #ifdef BLADERF_TEST_RX_SWITCHOVER
 TEST(TEST_LIBBLADERF, rx_switchover) {
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_RX_SWITCHOVER "\""));

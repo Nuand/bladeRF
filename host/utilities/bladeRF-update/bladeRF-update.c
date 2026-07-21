@@ -22,6 +22,9 @@
 #else
 #include <curl/curl.h>
 #endif
+#ifdef HAVE_LIBUSB_PORT_NUMBERS
+#include <libusb.h>
+#endif
 
 // Cross-platform file_exists function
 bool file_exists(const char *filename) {
@@ -278,7 +281,10 @@ void update_rbf_files(const UpdateInfo* update_info);
 void update_fw_files(const UpdateInfo* update_info);
 bool check_fw_files(const UpdateInfo* update_info);
 bool check_libbladerf_version(const UpdateInfo* update_info);
-bool check_and_load_bootloader(const UpdateInfo* update_info, struct bladerf** dev, bool auto_update);
+static int check_and_load_bootloader(const UpdateInfo* update_info, struct bladerf** dev,
+                                     bool auto_update, const char* device_identifier);
+static int select_device(const char* device_identifier, bool bootloader,
+                         struct bladerf_devinfo* selected);
 
 bool remove_non_conforming = false;
 
@@ -287,6 +293,7 @@ void print_usage() {
     printf("\n");
     printf("Options:\n");
     printf("  -h, --help     Display this help message\n");
+    printf("  -d, --device   Select a device identifier\n");
     printf("  -y             Automatically update firmware and FPGA images\n");
     printf("  --rm           Remove non-conforming FPGA images during update\n");
     printf("  -v, --verbose  Display detailed output during operations\n");
@@ -301,6 +308,7 @@ void print_usage() {
     printf("Examples:\n");
     printf("  bladeRF-update         Check for updates without making changes\n");
     printf("  bladeRF-update -y      Automatically update all components\n");
+    printf("  bladeRF-update -d '*:serial=...' Check a specific device\n");
     printf("  bladeRF-update --rm    Check and remove non-conforming FPGA images\n");
     printf("  bladeRF-update -y --rm Update all components and remove non-conforming images\n");
     printf("  bladeRF-update -v      Display detailed output during operations\n");
@@ -315,10 +323,21 @@ int main(int argc, char *argv[]) {
     bool need_to_update_bootloader = false;
     bool need_to_reset_device = false;
     bool outstanding_updates = false;
+    int exit_status = 0;
+    const char* device_identifier = NULL;
 
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "-y") == 0) {
             auto_update = true;
+        } else if (strcmp(argv[i], "-d") == 0 || strcmp(argv[i], "--device") == 0) {
+            if (++i >= argc) {
+                fprintf(stderr, "Missing device identifier after %s\n", argv[i - 1]);
+                print_usage();
+                return 1;
+            }
+            device_identifier = argv[i];
+        } else if (strncmp(argv[i], "--device=", 9) == 0) {
+            device_identifier = argv[i] + 9;
         } else if (strcmp(argv[i], "--rm") == 0) {
             remove_non_conforming = true;
         } else if (strcmp(argv[i], "-h") == 0 || strcmp(argv[i], "--help") == 0) {
@@ -331,6 +350,12 @@ int main(int argc, char *argv[]) {
             print_usage();
             return 1;
         }
+    }
+
+    if (device_identifier != NULL && device_identifier[0] == '\0') {
+        fprintf(stderr, "Device identifier cannot be empty\n");
+        print_usage();
+        return 1;
     }
 
     if (!auto_update && !remove_non_conforming) {
@@ -377,11 +402,27 @@ int main(int argc, char *argv[]) {
 
     bool bladeRF_device_attached = false;
     struct bladerf *dev = NULL;
-    int status = bladerf_open(&dev, NULL);
-    if (status != 0) {
+    struct bladerf_devinfo devinfo;
+    int status = select_device(device_identifier, false, &devinfo);
+    if (status == 0) {
+        status = bladerf_open_with_devinfo(&dev, &devinfo);
+        if (status != 0) {
+            fprintf(stderr, "[-] Could not open the selected bladeRF: %s\n",
+                    bladerf_strerror(status));
+            exit_status = 1;
+            goto cleanup;
+        }
+    } else {
+        if (status != BLADERF_ERR_NODEV) {
+            exit_status = 1;
+            goto cleanup;
+        }
+
         printf("[?] No bladeRF device found initially. Checking for bootloaders...\n");
 
-        if (check_and_load_bootloader(&update_info, &dev, auto_update)) {
+        int bootloader_status = check_and_load_bootloader(&update_info, &dev, auto_update,
+                                                          device_identifier);
+        if (bootloader_status > 0) {
             if (auto_update) {
                 printf("[+] Successfully opened bladeRF device after firmware load!\n");
                 printf("[ ] Attempting to update FX3 to latest firmware version.\n");
@@ -396,6 +437,9 @@ int main(int argc, char *argv[]) {
                 need_to_update_bootloader = true;
                 goto cleanup;
             }
+        } else if (bootloader_status < 0) {
+            exit_status = 1;
+            goto cleanup;
         } else {
             printf("[?] No bladeRF device or bootloader found. Cannot check FX3 firmware version.\n");
             printf("[!] Optionally connect a bladeRF device to check for updates.\n");
@@ -424,6 +468,10 @@ int main(int argc, char *argv[]) {
 
     bladerf_close(dev);
 cleanup:
+    for (int i = 0; i < update_info.num_fpga_versions; ++i) {
+        free(update_info.fpga_versions[i].files);
+    }
+    free(update_info.fpga_versions);
 
     outstanding_updates = false;
 #define SUMMARY_SPACING ">   "
@@ -484,7 +532,7 @@ cleanup:
         printf("For more information rerun bladeRF-update with -h%s.\n\n", outstanding_updates ? " or -y to update" : "");
     }
 
-    return 0;
+    return exit_status;
 }
 
 // Add this callback function
@@ -1332,31 +1380,187 @@ bool check_libbladerf_version(const UpdateInfo* update_info) {
     return true;
 }
 
-// Added function to check for bootloaders and load firmware if found
-bool check_and_load_bootloader(const UpdateInfo* update_info, struct bladerf** dev, bool auto_update) {
+static void print_device_list(const struct bladerf_devinfo* list, int count, bool bootloader) {
+    const char* mode = bootloader ? "bootloader" : "device";
+
+    for (int i = 0; i < count; i++) {
+        const char* backend = bladerf_backend_str(list[i].backend);
+
+        printf("    %d: %s bus:%u addr:%u",
+               i, backend, list[i].usb_bus, list[i].usb_addr);
+
+        if (list[i].serial[0] != '\0') {
+            printf(" serial:%s", list[i].serial);
+        }
+
+        printf("\n");
+        printf("       -d \"%s:device=%u:%u\"\n",
+               backend, list[i].usb_bus, list[i].usb_addr);
+
+        if (list[i].serial[0] != '\0') {
+            printf("       -d \"*:serial=%s\"\n", list[i].serial);
+        } else if (bootloader) {
+            printf("       serial selection is unavailable in bootloader mode\n");
+        }
+    }
+
+    if (count > 0) {
+        printf("[!] Select one %s with -d or --device.\n", mode);
+    }
+}
+
+static void copy_device_identity(struct bladerf_devinfo *selected,
+                                 const struct bladerf_devinfo *info)
+{
+    *selected = *info;
+    if (info->backend == BLADERF_BACKEND_LIBUSB) {
+        struct bladerf_devinfo any;
+        bladerf_init_devinfo(&any);
+        selected->instance = any.instance;
+    }
+}
+
+static int select_device(const char* device_identifier, bool bootloader,
+                         struct bladerf_devinfo* selected) {
     struct bladerf_devinfo *list = NULL;
-    int count = bladerf_get_bootloader_list(&list);
+    struct bladerf_devinfo requested;
+    const char* mode = bootloader ? "bladeRF bootloader" : "bladeRF device";
+    int status = BLADERF_ERR_NODEV;
+
+    if (device_identifier != NULL) {
+        status = bladerf_get_devinfo_from_str(device_identifier, &requested);
+        if (status != 0) {
+            fprintf(stderr, "[-] Invalid device identifier \"%s\": %s\n",
+                    device_identifier, bladerf_strerror(status));
+            return status;
+        }
+    }
+
+    int count = bootloader ? bladerf_get_bootloader_list(&list)
+                           : bladerf_get_device_list(&list);
 
     if (count <= 0) {
         if (count < 0) {
-            fprintf(stderr, "[-] Error checking for bootloaders: %s\n", bladerf_strerror(count));
-        } else {
-            printf("[ ] No bladeRF bootloaders found.\n");
+            fprintf(stderr, "[-] Error checking for %ss: %s\n",
+                    mode, bladerf_strerror(count));
+            return count;
         }
-        return false;
+
+        return BLADERF_ERR_NODEV;
     }
 
-    printf("[+] Found %d bladeRF device(s) in bootloader mode.\n", count);
+    if (device_identifier == NULL) {
+        if (count == 1) {
+            copy_device_identity(selected, &list[0]);
+            status = 0;
+        } else {
+            fprintf(stderr, "[-] Found %d %ss.\n", count, mode);
+            print_device_list(list, count, bootloader);
+            status = BLADERF_ERR_INVAL;
+        }
+    } else {
+        int matches = 0;
+        struct bladerf_devinfo any;
+        bladerf_init_devinfo(&any);
+        const bool by_serial = strcmp(requested.serial, any.serial) != 0;
+
+        for (int i = 0; i < count; i++) {
+            if (requested.backend != BLADERF_BACKEND_ANY &&
+                requested.backend != list[i].backend) {
+                continue;
+            }
+            if (by_serial && strncmp(list[i].serial, requested.serial,
+                                     strlen(requested.serial)) != 0) {
+                continue;
+            }
+            if (bladerf_devinfo_matches(&requested, &list[i])) {
+                copy_device_identity(selected, &list[i]);
+                matches++;
+            }
+        }
+
+        if (matches == 0) {
+            fprintf(stderr, "[-] No %s matched \"%s\".\n",
+                    mode, device_identifier);
+            print_device_list(list, count, bootloader);
+            status = BLADERF_ERR_NODEV;
+        } else if (matches > 1) {
+            fprintf(stderr, "[-] Device identifier \"%s\" matched %d %ss.\n",
+                    device_identifier, matches, mode);
+            print_device_list(list, count, bootloader);
+            status = BLADERF_ERR_INVAL;
+        } else {
+            status = 0;
+        }
+    }
+
+    bladerf_free_device_list(list);
+    return status;
+}
+
+#define MAX_USB_PORT_DEPTH 7
+
+static int get_usb_port_path(const struct bladerf_devinfo *info, uint8_t *path)
+{
+#ifdef HAVE_LIBUSB_PORT_NUMBERS
+    libusb_context *ctx;
+    libusb_device **devices;
+    int depth = 0;
+
+    if (info->backend != BLADERF_BACKEND_LIBUSB || libusb_init(&ctx) != 0) {
+        return 0;
+    }
+    ssize_t count = libusb_get_device_list(ctx, &devices);
+    if (count >= 0) {
+        for (ssize_t i = 0; i < count; ++i) {
+            if (libusb_get_bus_number(devices[i]) == info->usb_bus &&
+                libusb_get_device_address(devices[i]) == info->usb_addr) {
+                depth = libusb_get_port_numbers(devices[i], path, MAX_USB_PORT_DEPTH);
+                break;
+            }
+        }
+        libusb_free_device_list(devices, 1);
+    }
+    libusb_exit(ctx);
+    return depth;
+#else
+    return 0;
+#endif
+}
+
+static bool on_usb_port(const struct bladerf_devinfo *info, uint8_t bus,
+                        const uint8_t *boot_path, int boot_depth)
+{
+    uint8_t path[MAX_USB_PORT_DEPTH];
+    return info->usb_bus == bus &&
+           get_usb_port_path(info, path) == boot_depth &&
+           memcmp(path, boot_path, boot_depth) == 0;
+}
+
+static int check_and_load_bootloader(const UpdateInfo* update_info, struct bladerf** dev,
+                                     bool auto_update, const char* device_identifier) {
+    struct bladerf_devinfo selected;
+    int status = select_device(device_identifier, true, &selected);
+
+    if (status == BLADERF_ERR_NODEV && device_identifier == NULL) {
+        printf("[ ] No matching bladeRF bootloaders found.\n");
+        return 0;
+    } else if (status != 0) {
+        return status;
+    }
+
+    printf("[+] Using bootloader device at bus:%d addr:%d\n",
+           selected.usb_bus, selected.usb_addr);
+
     if (!auto_update) {
-        return true;
+        return 1;
     }
 
     // Get the FX3 firmware file path
     FPGASearchPaths *search_paths = bladerf_get_fpga_paths();
     if (!search_paths) {
         fprintf(stderr, "[-] Failed to get firmware search paths\n");
-        bladerf_free_device_list(list);
-        return false;
+        return BLADERF_ERR_UNEXPECTED;
     }
 
     // Find firmware file
@@ -1387,44 +1591,67 @@ bool check_and_load_bootloader(const UpdateInfo* update_info, struct bladerf** d
         fprintf(stderr, "[-] Could not find firmware file %s in any search path\n",
                 update_info->firmware.filename);
         free_fpga_search_paths(search_paths);
-        bladerf_free_device_list(list);
-        return false;
+        return BLADERF_ERR_NODEV;
     }
 
-    // Use the first bootloader device found
-    printf("[+] Using bootloader device at bus:%d addr:%d\n", list[0].usb_bus, list[0].usb_addr);
     printf("[+] Loading firmware %s\n", firmware_path);
 
-    int status = bladerf_load_fw_from_bootloader(NULL, list[0].backend,
-                                               list[0].usb_bus, list[0].usb_addr,
-                                               firmware_path);
+    uint8_t boot_path[MAX_USB_PORT_DEPTH];
+    int boot_depth = get_usb_port_path(&selected, boot_path);
+    status = bladerf_load_fw_from_bootloader(NULL, selected.backend,
+                                             selected.usb_bus, selected.usb_addr,
+                                             firmware_path);
 
     free_fpga_search_paths(search_paths);
-    bladerf_free_device_list(list);
 
     if (status != 0) {
         fprintf(stderr, "[-] Failed to load firmware: %s\n", bladerf_strerror(status));
-        return false;
+        return status;
     }
 
     printf("[+] Successfully loaded firmware. Device should enumerate shortly.\n");
 
-    // Sleep for 3 seconds
+    if (boot_depth > 0) {
+        for (int attempt = 0; attempt < 3; ++attempt) {
 #ifdef _WIN32
-    Sleep(3000);
+            Sleep(1000);
 #else
-    sleep(3);
+            sleep(1);
 #endif
-
-    // Try opening the device again after loading firmware
-    printf("[+] Trying to open device again after firmware load...\n");
-    status = bladerf_open(dev, NULL);
-
-    if (status != 0) {
-	    fprintf(stderr, "[-] Still no bladeRF device found after loading firmware.\n");
-	    fprintf(stderr, "[!] Try unplugging and reconnecting the device.\n");
-	    return false;
+            struct bladerf_devinfo *list = NULL;
+            int count = bladerf_get_device_list(&list);
+            if (count < 0 && count != BLADERF_ERR_NODEV) {
+                return count;
+            }
+            status = BLADERF_ERR_NODEV;
+            for (int i = 0; i < count; ++i) {
+                if (on_usb_port(&list[i], selected.usb_bus, boot_path, boot_depth)) {
+                    struct bladerf_devinfo returning;
+                    copy_device_identity(&returning, &list[i]);
+                    status = bladerf_open_with_devinfo(dev, &returning);
+                    break;
+                }
+            }
+            bladerf_free_device_list(list);
+            if (status == 0) {
+                struct bladerf_devinfo opened;
+                status = bladerf_get_devinfo(*dev, &opened);
+                if (status == 0 &&
+                    on_usb_port(&opened, selected.usb_bus, boot_path, boot_depth)) {
+                    return 1;
+                }
+                bladerf_close(*dev);
+                *dev = NULL;
+                if (status == 0) {
+                    break;
+                }
+            }
+            if (status != BLADERF_ERR_NODEV) {
+                return status;
+            }
+        }
     }
-
-    return true;
+    fprintf(stderr, "[-] Could not identify the returning bladeRF on its original USB port.\n");
+    fprintf(stderr, "[!] Identify the device in normal mode and rerun bladeRF-update -y -d <device>.\n");
+    return BLADERF_ERR_NODEV;
 }

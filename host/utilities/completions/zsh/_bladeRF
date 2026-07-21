@@ -123,6 +123,7 @@ case "$service" in
   bladeRF-update)
     _arguments -s -S \
       '(- : *)'{-h,--help}'[Show help text]' \
+      '(-d --device)'{-d,--device}'[Use the specified bladeRF device]:device:_bladerf_device' \
       '*'{-v,--verbose}'[Increase verbosity level]' \
       '(-y --rm)'{-y,--rm}'[Skip the yes/no prompt]'
     ;;
