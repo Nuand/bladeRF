@@ -77,6 +77,11 @@ that do not support this will yield unexpected (and likely undesirable)
 behavior.
 
 <br>
+<h3>BLADERF_MICRO2_RX_SWITCHOVER_FREQ</h3>
+This overrides the bladeRF 2.0 Micro host-controlled RX band switchover frequency.
+Values may be specified in Hz, kHz, MHz, or GHz suffix. Invalid or out-of-range values are ignored.
+
+<br>
 <h3>BLADERF_FORCE_LEGACY_NIOS_PKT</h3>
 If defined, this forces libbladeRF to use the legacy packet format when
 communicating with the FPGA. This is intended for development and debugging.

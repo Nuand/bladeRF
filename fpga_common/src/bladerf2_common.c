@@ -35,6 +35,7 @@
  * Value of the current sense resistor (R132)
  */
 float const ina219_r_shunt = 0.001F;
+bladerf_frequency bladerf2_rx_switchover_hz;
 
 int errno_ad9361_to_bladerf(int err)
 {
@@ -81,6 +82,12 @@ struct band_port_map const *_get_band_port_map_by_freq(bladerf_channel ch,
 
     if (NULL == port_map) {
         return NULL;
+    }
+
+    if (!BLADERF_CHANNEL_IS_TX(ch) && bladerf2_rx_switchover_hz != 0 &&
+        is_within_range(&bladerf2_rx_frequency_range, freqi)) {
+        i = freq > bladerf2_rx_switchover_hz ? 2 : 1;
+        return &port_map[i];
     }
 
     /* Search through the band->port map for the desired band */

@@ -671,6 +671,8 @@ static struct band_port_map const bladerf2_tx_band_port_map[] = {
  */
 int errno_ad9361_to_bladerf(int err);
 
+extern bladerf_frequency bladerf2_rx_switchover_hz;
+
 /**
  * @brief      Gets the band port map by frequency.
  *

@@ -19,11 +19,13 @@
  * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA
  */
 
+#include <stdlib.h>
 #include <string.h>
 
 #include "board/board.h"
 #include "capabilities.h"
 #include "common.h"
+#include "conversions.h"
 
 
 /******************************************************************************/
@@ -234,10 +236,24 @@ bladerf_tuning_mode default_tuning_mode(struct bladerf *dev)
 {
     struct bladerf2_board_data *board_data = dev->board_data;
     bladerf_tuning_mode mode;
-    char const *env_var;
+    char const *env_var = getenv("BLADERF_MICRO2_RX_SWITCHOVER_FREQ");
     extern struct controller_fns const rfic_fpga_control;
 
     mode = BLADERF_TUNING_MODE_HOST;
+
+    bladerf2_rx_switchover_hz = 0;
+    if (env_var != NULL) {
+        bool valid;
+        bladerf2_rx_switchover_hz =
+            str2bladerf_frequency(env_var, bladerf2_rx_frequency_range.min,
+                                  bladerf2_rx_frequency_range.max, &valid);
+        if (!valid) {
+            log_error("Invalid BLADERF_MICRO2_RX_SWITCHOVER_FREQ: %s\n", env_var);
+        } else {
+            log_info("BLADERF_MICRO2_RX_SWITCHOVER_FREQ frequency override: %"
+                PRIu64 " Hz\n", bladerf2_rx_switchover_hz);
+        }
+    }
 
     /* Detect TX FPGA bug and report warning */
     if (BLADERF_TUNING_MODE_FPGA == mode && rfic_fpga_control.is_present(dev) &&
