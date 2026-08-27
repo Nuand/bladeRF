@@ -294,6 +294,7 @@ int load_gain_calibration(struct bladerf *dev, bladerf_channel ch, const char *b
 
     uint64_t cw_freq;
     uint8_t chain;
+    uint8_t channel_index = (uint8_t)ch >> 1;
     bladerf_gain gain;
     int32_t rssi;
     float vsg_power;
@@ -380,13 +381,13 @@ int load_gain_calibration(struct bladerf *dev, bladerf_channel ch, const char *b
             offset += sizeof(power);
         }
 
-        if (BLADERF_CHANNEL_IS_TX(ch) && chain == 0 && gain == 60) {
+        if (BLADERF_CHANNEL_IS_TX(ch) && chain == channel_index && gain == 60) {
             gain_tbls[ch].entries[entry_counter].freq = frequency;
             gain_tbls[ch].entries[entry_counter].gain_corr = power;
             entry_counter++;
         }
 
-        if (!BLADERF_CHANNEL_IS_TX(ch) && chain == 0 && gain == 0) {
+        if (!BLADERF_CHANNEL_IS_TX(ch) && chain == channel_index && gain == 0) {
             gain_tbls[ch].entries[entry_counter].freq = frequency;
             gain_tbls[ch].entries[entry_counter].gain_corr = power - vsg_power;
             entry_counter++;
