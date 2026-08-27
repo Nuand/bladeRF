@@ -68,9 +68,10 @@ static int set_and_check(struct bladerf *dev,
 
 static int set_and_check_rational(struct bladerf *dev,
                                   bladerf_channel ch,
-                                  struct bladerf_rational_rate *rate)
+                                  struct bladerf_rational_rate *rate,
+                                  bool check_reapplication)
 {
-    struct bladerf_rational_rate actual, readback;
+    struct bladerf_rational_rate actual, readback, reapplied;
     int status;
 
     status = bladerf_set_rational_sample_rate(dev, ch, rate, &actual);
@@ -96,6 +97,32 @@ static int set_and_check_rational(struct bladerf *dev,
                  actual.integer, actual.num, actual.den, readback.integer,
                  readback.num, readback.den);
 
+        status = BLADERF_ERR_UNEXPECTED;
+        return status;
+    }
+
+    if (!check_reapplication) {
+        return 0;
+    }
+
+    status = bladerf_set_rational_sample_rate(dev, ch, &actual, &reapplied);
+    if (status != 0) {
+        PR_ERROR("Failed to reapply rational sample rate: %s\n",
+                 bladerf_strerror(status));
+        return status;
+    }
+
+    if (actual.integer != reapplied.integer || actual.num != reapplied.num ||
+        actual.den != reapplied.den) {
+        PR_ERROR("Reapplied sample rate mismatch:\n"
+                 "    actual: int=%" PRIu64 " num=%" PRIu64 " den=%" PRIu64
+                 "\n"
+                 " reapplied: int=%" PRIu64 " num=%" PRIu64 " den=%" PRIu64
+                 "\n",
+                 actual.integer, actual.num, actual.den, reapplied.integer,
+                 reapplied.num, reapplied.den);
+
+        status = BLADERF_ERR_UNEXPECTED;
         return status;
     }
 
@@ -217,7 +244,7 @@ static failure_count random_rational_samplerates(struct bladerf *dev,
             rate.den = 1;
         }
 
-        status = set_and_check_rational(dev, ch, &rate);
+        status = set_and_check_rational(dev, ch, &rate, false);
         if (status != 0) {
             failures++;
         } else if (n % 50 == 0) {
@@ -237,10 +264,23 @@ failure_count test_samplerate(struct bladerf *dev,
                               struct app_params *p,
                               bool quiet)
 {
+    struct bladerf_rational_rate issue_427_rate = {
+        .integer = 9142857,
+        .num = 1428,
+        .den = 10000,
+    };
     failure_count failures = 0;
     int status;
 
     bladerf_direction dir;
+
+    PRINT("%s: Testing rational sample rate idempotence...\n", __FUNCTION__);
+    status = set_and_check_rational(dev, BLADERF_CHANNEL_RX(0),
+                                    &issue_427_rate, true);
+    if (status != 0) {
+        failures++;
+        goto restore;
+    }
 
     FOR_EACH_DIRECTION(dir)
     {
@@ -282,6 +322,7 @@ failure_count test_samplerate(struct bladerf *dev,
         }
     }
 
+restore:
     /* Restore the device back to a sane default sample rate, as not to
      * interfere with later tests */
     FOR_EACH_DIRECTION(dir)
