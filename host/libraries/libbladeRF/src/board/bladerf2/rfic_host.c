@@ -214,11 +214,6 @@ static int _rfic_host_enable_module(struct bladerf *dev,
         RETURN_ERROR_STATUS("_get_rffe_control_bit", BLADERF_ERR_INVAL);
     }
 
-    /* Query the current frequency if necessary */
-    if (enable) {
-        CHECK_STATUS(rfic->get_frequency(dev, ch, &freq));
-    }
-
     /**
      * If we are moving from 0 active channels to 1 active channel:
      *  Channel:    Setup SPDT, MIMO, TX Mute
@@ -247,6 +242,10 @@ static int _rfic_host_enable_module(struct bladerf *dev,
     ch_pending = _rffe_ch_enabled(reg, ch) != enable;
     layout = board_data->sync->stream_config.layout;
     mimo_enabled = layout == BLADERF_RX_X2 || layout == BLADERF_TX_X2;
+
+    if (enable && ch_pending) {
+        CHECK_STATUS(rfic->get_frequency(dev, ch, &freq));
+    }
 
     if (layout == BLADERF_TX_X2) {
         if (enable) {
@@ -322,6 +321,10 @@ static int _rfic_host_enable_module(struct bladerf *dev,
         log_debug("%s: reg value unchanged? (%08x)\n", __FUNCTION__, reg);
     }
 
+    if (enable && reg_old != reg) {
+        CHECK_STATUS(dev->board->set_frequency(dev, ch, freq));
+    }
+
     /* Backend Setup/Teardown/Reset */
     if (dir_pending || backend_clear) {
         if (!dir_enable || backend_clear) {
@@ -359,13 +362,6 @@ static int _rfic_host_enable_module(struct bladerf *dev,
 
     lastrun = nsec;
 #endif
-
-    /** Force rerun frequency calibration */
-    if (enable) {
-        bladerf_frequency current_frequency;
-        CHECK_STATUS(dev->board->get_frequency(dev, ch, &current_frequency));
-        CHECK_STATUS(dev->board->set_frequency(dev, ch, current_frequency));
-    }
 
     return 0;
 }
