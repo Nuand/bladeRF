@@ -349,6 +349,10 @@ static int si5338_calculate_multisynth(struct si5338_multisynth *ms,
 
     struct bladerf_rational_rate req;
     struct bladerf_rational_rate abc;
+    uint64_t req_num;
+    uint64_t req_den;
+    uint64_t vco;
+    uint64_t factor;
     uint8_t r_value;
 
     /* Don't muss with the users data */
@@ -376,9 +380,31 @@ static int si5338_calculate_multisynth(struct si5338_multisynth *ms,
     }
 
     /* Find suitable MS (a, b, c) values */
+    if (req.den == 0 || req.integer > (UINT64_MAX - req.num) / req.den) {
+        log_debug("Requested sample rate is not representable\n");
+        return BLADERF_ERR_INVAL;
+    }
+
+    req_num = req.integer * req.den + req.num;
+    req_den = req.den;
+    vco = SI5338_F_VCO;
+
+    factor = si5338_gcd(vco, req_num);
+    vco /= factor;
+    req_num /= factor;
+
+    factor = si5338_gcd(req_den, req_num);
+    req_den /= factor;
+    req_num /= factor;
+
+    if (req_den > UINT64_MAX / vco) {
+        log_debug("Multisynth numerator is not representable\n");
+        return BLADERF_ERR_INVAL;
+    }
+
     abc.integer = 0;
-    abc.num = SI5338_F_VCO * req.den;
-    abc.den = req.integer * req.den + req.num;
+    abc.num = vco * req_den;
+    abc.den = req_num;
     si5338_rational_reduce(&abc);
 
     log_verbose("MSx a + b/c: %"PRIu64" + %"PRIu64"/%"PRIu64"\n",
