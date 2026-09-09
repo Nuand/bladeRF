@@ -27,6 +27,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include <inttypes.h>
+#include <string.h>
 
 #include "pkt_handler.h"
 #include "devices.h"
@@ -39,6 +40,11 @@
 bool run_nios = true;
 
 static size_t test_case_idx = 0;
+
+uint16_t vctcxo_trim_dac_value = 0x7fff;
+
+fastlock_profile fastlocks_rx[NUM_BBP_FASTLOCK_PROFILES];
+fastlock_profile fastlocks_tx[NUM_BBP_FASTLOCK_PROFILES];
 
 const char *module2str(bladerf_module m)
 {
@@ -54,8 +60,10 @@ const char *module2str(bladerf_module m)
     }
 }
 
-void bladerf_nios_init(struct pkt_buf *pkt)
+void bladerf_nios_init(struct pkt_buf *pkt,
+                       struct vctcxo_tamer_pkt_buf *vctcxo_tamer_pkt)
 {
+    memset(vctcxo_tamer_pkt, 0, sizeof(*vctcxo_tamer_pkt));
     DBG("%s()\n", __FUNCTION__);
 }
 
@@ -135,6 +143,60 @@ void control_reg_write(uint32_t value)
 {
     DBG("%s: value=0x%08x\n", __FUNCTION__, value);
     ASSERT(value == 0x80402057);
+}
+
+bladerf_vctcxo_tamer_mode vctcxo_tamer_get_tune_mode()
+{
+    DBG("%s: returning BLADERF_VCTCXO_TAMER_1_PPS\n", __FUNCTION__);
+    return BLADERF_VCTCXO_TAMER_1_PPS;
+}
+
+void vctcxo_tamer_set_tune_mode(bladerf_vctcxo_tamer_mode mode)
+{
+    DBG("%s: mode=%u\n", __FUNCTION__, mode);
+}
+
+void vctcxo_tamer_enable_isr(bool enable)
+{
+    DBG("%s: enable=%s\n", __FUNCTION__, enable ? "true" : "false");
+}
+
+void vctcxo_tamer_reset_counters(bool reset)
+{
+    DBG("%s: reset=%s\n", __FUNCTION__, reset ? "true" : "false");
+}
+
+uint32_t rffe_csr_read(void)
+{
+    DBG("%s: returning 0x00000000\n", __FUNCTION__);
+    return 0;
+}
+
+void rffe_csr_write(uint32_t value)
+{
+    DBG("%s: value=0x%08x\n", __FUNCTION__, value);
+}
+
+uint8_t tx_trigger_ctl_read(void)
+{
+    DBG("%s: returning 0x00\n", __FUNCTION__);
+    return 0;
+}
+
+void tx_trigger_ctl_write(uint8_t data)
+{
+    DBG("%s: data=0x%02x\n", __FUNCTION__, data);
+}
+
+uint8_t rx_trigger_ctl_read(void)
+{
+    DBG("%s: returning 0x00\n", __FUNCTION__);
+    return 0;
+}
+
+void rx_trigger_ctl_write(uint8_t data)
+{
+    DBG("%s: data=0x%02x\n", __FUNCTION__, data);
 }
 
 uint16_t iqbal_get_gain(bladerf_module m)
@@ -221,6 +283,11 @@ void iqbal_set_phase(bladerf_module m, uint16_t value)
     }
 
     DBG("%s: module=%s, value=0x%04x\n", __FUNCTION__, module2str(m), value);
+}
+
+void agc_dc_corr_write(uint16_t addr, uint16_t value)
+{
+    DBG("%s: addr=0x%04x, value=0x%04x\n", __FUNCTION__, addr, value);
 }
 
 uint32_t expansion_port_read(void)
@@ -324,6 +391,28 @@ int lms_select_band(struct bladerf *dev, bladerf_module module, bool low_band)
         low_band ? "true" : "false");
 
     return 0;
+}
+
+void adi_fastlock_load(bladerf_module m, fastlock_profile *p)
+{
+    DBG("%s: module=%s, profile=%u\n", __FUNCTION__, module2str(m),
+        p->profile_num);
+}
+
+void adi_fastlock_recall(bladerf_module m, fastlock_profile *p)
+{
+    DBG("%s: module=%s, profile=%u\n", __FUNCTION__, module2str(m),
+        p->profile_num);
+}
+
+void adi_rfport_select(fastlock_profile *p)
+{
+    DBG("%s: port=%u\n", __FUNCTION__, p->port);
+}
+
+void adi_rfspdt_select(bladerf_module m, fastlock_profile *p)
+{
+    DBG("%s: module=%s, spdt=%u\n", __FUNCTION__, module2str(m), p->spdt);
 }
 
 void command_uart_read_request(uint8_t *req) {

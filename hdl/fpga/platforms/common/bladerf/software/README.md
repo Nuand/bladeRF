@@ -303,11 +303,23 @@ cd $BLADERF_DIR
 Host "Simulation" Test Cases
 =========================
 
-A substantial portion of the code in this program can be tested on a host machine, using a pre-defined set of test cases.  Run `make -f pcsim.mk` in the [bladeRF_nios/](./bladeRF_nios) directory to build the *bladeRF_nios.sim* program.
+A substantial portion of the Nios code can be tested on a host using predefined
+packet cases. From the repository root, run the appropriate platform check:
 
-Running this program should yield output that prints a test case's description, its request data,
-its response data, and "pass."   The test program will abort when it encounters an invalid response,
-or if read/write to a simulated device/module contains unexpected information.
+```sh
+# bladeRF 1.x
+make -C hdl/fpga/platforms/bladerf/software/bladeRF_nios \
+  -f pcsim.mk check
+
+# bladeRF 2.0 Micro
+make -C hdl/fpga/platforms/bladerf-micro/software/bladeRF_nios \
+  -f pcsim.mk check
+```
+
+The `check` target builds and runs the simulator. Use `all` instead of `check`
+to build without running it. Each run prints the description, request, response,
+and result for every test case and stops if a response or simulated device
+operation is unexpected.
 
 
 NIOS II Core Implementation

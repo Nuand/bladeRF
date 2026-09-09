@@ -42,6 +42,11 @@
 #   endif
 #endif
 
+/* Number of RFFE fast lock profiles to store in the Nios.
+ * Make sure this matches what is defined in bladerf2.c.
+ */
+#define NUM_BBP_FASTLOCK_PROFILES  256
+
 #ifndef BLADERF_NIOS_PC_SIMULATION
 #   include "system.h"
 #   include "altera_avalon_spi.h"
@@ -98,11 +103,6 @@
 #   define VT_STAT_ERR_1S    (0x01)
 #   define VT_STAT_ERR_10S   (1<<1)
 #   define VT_STAT_ERR_100S  (1<<2)
-
-/* Number of RFFE fast lock profiles to store in the Nios.
- * Make sure this matches what is defined in bladerf2.c.
- */
-#define NUM_BBP_FASTLOCK_PROFILES  256
 
 /* Number of fast lock profiles that can be stored in the RFFE */
 #define NUM_RFFE_FASTLOCK_PROFILES 8
@@ -372,6 +372,9 @@ INLINE uint32_t control_reg_read(void);
  * @param   value   Device configuration bit map
  */
 INLINE void control_reg_write(uint32_t value);
+
+INLINE uint32_t rffe_csr_read(void);
+INLINE void rffe_csr_write(uint32_t value);
 
 /**
  * Get IQ balance gain value
