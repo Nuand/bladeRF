@@ -30,6 +30,11 @@ library work;
 
 
 entity fx3_model is
+  generic (
+    RX_BLOCKS_PER_ITERATION : positive := 3;
+    RX_START_DELAY         : time := 0 ns;
+    RX_BLOCK_DELAY         : time := 0 ns
+  );
   port (
     fx3_pclk            :   buffer  std_logic := '1';
     fx3_gpif            :   inout   std_logic_vector(31 downto 0);

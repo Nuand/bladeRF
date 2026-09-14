@@ -39,6 +39,8 @@ entity fx3_gpif_meta_8bit_tb is
         -- For bladeRF2 (2x2 MIMO):
         NUM_MIMO_STREAMS            : natural := 2;
         FIFO_READER_READ_THROTTLE   : natural := 0;
+        RX_OVERRUN                 : boolean := false;
+        RX_BLOCKS_PER_ITERATION     : positive := 3;
 
         ENABLE_CHANNEL_0            : std_logic := '1';
         ENABLE_CHANNEL_1            : std_logic := '1';
@@ -136,6 +138,7 @@ architecture arch of fx3_gpif_meta_8bit_tb is
 
     signal meta_en_tx           :   std_logic := '0';
     signal meta_en_rx           :   std_logic := '0';
+    signal fx3_tx_en            :   std_logic;
 
     signal rx_packet_control    :   packet_control_t := PACKET_CONTROL_DEFAULT;
     signal tx_packet_control    :   packet_control_t;
@@ -235,6 +238,9 @@ begin
         );
 
     -- Discrete control signals for fx3_gpif
+    fx3_control.rx_enable   <= dma_rx_enable;
+    fx3_control.tx_enable   <= '0' when RX_OVERRUN else dma_tx_enable;
+    fx3_tx_en               <= '0' when RX_OVERRUN else '1';
     fx3_control.usb_speed   <= '0';
     fx3_control.meta_enable <= '1';
     fx3_control.packet      <= '0';
@@ -282,6 +288,11 @@ begin
     -- Model of FX3's GPIF interface
     -- Clock domain: fx3_pclk (source)
     U_fx3_model : entity nuand.fx3_model(micro_dma)
+        generic map (
+            RX_BLOCKS_PER_ITERATION => RX_BLOCKS_PER_ITERATION,
+            RX_START_DELAY => 1 ms * boolean'pos(RX_OVERRUN),
+            RX_BLOCK_DELAY => 25 us * boolean'pos(RX_OVERRUN)
+        )
         port map (
             fx3_pclk            => fx3_pclk,
             fx3_gpif            => fx3_gpif_i,
@@ -291,7 +302,7 @@ begin
             fx3_uart_cts        => open,
             fx3_rx_en           => '1',
             fx3_rx_meta_en      => meta_en_rx,
-            fx3_tx_en           => '1',
+            fx3_tx_en           => fx3_tx_en,
             fx3_tx_meta_en      => meta_en_tx,
             EIGHT_BIT_MODE_EN   => EIGHT_BIT_MODE_EN,
             done                => done
@@ -308,7 +319,8 @@ begin
 
     tx_clock <= not tx_clock after SAMPLE_CLOCK_9MHZ_HIGH when tx_clock = '1' else
                 not tx_clock after SAMPLE_CLOCK_9MHZ_LOW;
-    rx_clock <= not rx_clock after SAMPLE_CLOCK_9MHZ_HIGH when rx_clock = '1' else
+    rx_clock <= not rx_clock after 4 ns when RX_OVERRUN else
+                not rx_clock after SAMPLE_CLOCK_9MHZ_HIGH when rx_clock = '1' else
                 not rx_clock after SAMPLE_CLOCK_9MHZ_LOW;
 
 
@@ -896,6 +908,41 @@ begin
         end if;
     end process look_for_dropped_rx_samples;
 
+    rx_payload_balance : process(rx_clock)
+        alias samples is << signal
+            .fx3_gpif_meta_8bit_tb.U_rx.sample_fifo : rx_fifo_t >>;
+        alias metadata is << signal
+            .fx3_gpif_meta_8bit_tb.U_rx.meta_fifo : meta_fifo_rx_t >>;
+        constant PAYLOAD_WORDS : natural := (GPIF_BUF_SIZE_SS - 4) /
+            (RX_FIFO_WWIDTH / RX_FIFO_RWIDTH);
+        variable payload_owed : integer := 0;
+    begin
+        if rising_edge(rx_clock) and RX_OVERRUN then
+            if fx3_control.rx_enable = '0' then
+                payload_owed := 0;
+            else
+                if samples.wreq = '1' and samples.wfull = '0' then
+                    payload_owed := payload_owed - 1;
+                end if;
+                if metadata.wreq = '1' and metadata.wfull = '0' then
+                    payload_owed := payload_owed + PAYLOAD_WORDS;
+                end if;
+                assert payload_owed >= 0 and payload_owed <= PAYLOAD_WORDS
+                    report "RX metadata payload imbalance: " &
+                        to_string(payload_owed) severity failure;
+            end if;
+        end if;
+    end process;
+
+    rx_overrun_timeout : process
+    begin
+        wait for 3 ms;
+        assert not RX_OVERRUN
+            report "RX overflow test did not complete"
+            severity failure;
+        wait;
+    end process;
+
     meta_spacing: process
         procedure wait_for_gpif_ts( signal clk: in std_logic; signal en: in std_logic ) is
         begin
@@ -907,16 +954,23 @@ begin
         variable ts_increment   : integer                   := 0;
         variable last_ts        : unsigned (31 downto 0)    := 32x"BB";     -- First timestamp
         variable iteration      : natural                   := 1;
+        variable forward_gaps   : natural                   := 0;
     begin
 
         wait_for_gpif_ts(fx3_pclk, fx3_gpif.gpif_oe);
 
-        assert fx3_gpif.gpif_out = std_logic_vector(last_ts + ts_increment)
+        assert (RX_OVERRUN and (iteration = 1 or
+                    unsigned(fx3_gpif.gpif_out) >= last_ts + ts_increment)) or
+               (not RX_OVERRUN and
+                    fx3_gpif.gpif_out = std_logic_vector(last_ts + ts_increment))
         report LF&
                "Unexpected ts: " & to_hstring(fx3_gpif.gpif_out) &LF&
                "Expected ts:   " & to_hstring(last_ts + ts_increment)
         severity failure;
 
+        if iteration > 1 and unsigned(fx3_gpif.gpif_out) > last_ts + ts_increment then
+            forward_gaps := forward_gaps + 1;
+        end if;
         last_ts := unsigned(fx3_gpif.gpif_out);
 
         -- Allows a 0 increment for the first ts assertion
@@ -929,7 +983,14 @@ begin
         end if;
 
         iteration := iteration + 1;
-        if (iteration > 3) then
+        if (iteration > RX_BLOCKS_PER_ITERATION) then
+            if RX_OVERRUN then
+                assert forward_gaps > 0
+                    report "RX overflow stimulus produced no timestamp gaps"
+                    severity failure;
+                report "RX metadata intervals do not overlap after overflow";
+                std.env.finish;
+            end if;
             wait_for_gpif_ts(fx3_pclk, fx3_gpif.gpif_oe);
             last_ts := unsigned(fx3_gpif.gpif_out);
             iteration := 2;

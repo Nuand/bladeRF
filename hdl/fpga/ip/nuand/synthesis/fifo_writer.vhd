@@ -84,6 +84,7 @@ architecture simple of fifo_writer is
         IDLE,
         META_WRITE,
         META_DOWNCOUNT,
+        META_FINISH,
         PACKET_WAIT_EOP
     );
 
@@ -279,8 +280,16 @@ begin
                     else
                        meta_future.state  <= META_WRITE;
                     end if;
-                else
+                elsif packet_en = '1' then
                     meta_future.meta_written <= '0';
+                elsif meta_current.meta_written = '1' then
+                    meta_future.state <= META_FINISH;
+                end if;
+
+            when META_FINISH =>
+                if fifo_current.fifo_write = '1' then
+                    meta_future.meta_written <= '0';
+                    meta_future.state <= IDLE;
                 end if;
 
             when META_WRITE =>
@@ -656,7 +665,10 @@ begin
                     fifo_future        => fifo_future
                 );
 
-                if( fifo_full = '1' or ( meta_current.meta_written = '0' and meta_en = '1') ) then
+                if fifo_full = '1' or
+                    (meta_en = '1' and (meta_current.meta_written = '0' or
+                    (meta_current.state = META_FINISH and
+                     fifo_current.fifo_write = '1'))) then
                     fifo_future.fifo_write <= '0';
                     fifo_future.state      <= HOLDOFF;
                     fifo_future.eight_bit_delay <= '0';

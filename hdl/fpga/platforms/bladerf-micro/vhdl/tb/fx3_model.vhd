@@ -145,8 +145,10 @@ begin
 
         for j in 1 to ITERATIONS loop
             dma_rx_enable <= '1';
+            wait for RX_START_DELAY;
 
-            for i in 1 to BLOCKS_PER_ITERATION loop
+            for i in 1 to RX_BLOCKS_PER_ITERATION loop
+                wait for RX_BLOCK_DELAY;
                 dma0_rx_reqx    <= '0';
                 req_time        := now;
                 wait until rising_edge( fx3_pclk ) and dma0_rx_ack = '1';

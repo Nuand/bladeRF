@@ -37,6 +37,75 @@
 #include "include.h"
 #include "conversions.h"
 #include "log.h"
+#include "streaming/metadata.h"
+
+#define CHECK_STATUS(fn) do { \
+    status = (fn); \
+    if (status != 0) { \
+        fprintf(stderr, "%s failed: %s\n", #fn, bladerf_strerror(status)); \
+        goto async_out; \
+    } \
+} while (0)
+
+struct async_state {
+    unsigned int bytes_per_sample;
+    unsigned int message_bytes;
+    unsigned int frames_per_message;
+    unsigned int messages;
+    unsigned int target_messages;
+    unsigned int forward_gaps;
+    uint64_t expected_timestamp;
+    int status;
+};
+
+static void *rx_callback(struct bladerf *dev, struct bladerf_stream *stream,
+                         struct bladerf_metadata *metadata, void *samples,
+                         size_t num_samples, void *user_data)
+{
+    struct async_state *state = user_data;
+    const uint8_t *buffer = samples;
+    size_t bytes = num_samples * state->bytes_per_sample;
+    size_t offset;
+
+    (void)dev;
+    (void)stream;
+    (void)metadata;
+
+    if (bytes % state->message_bytes != 0) {
+        fprintf(stderr, "Partial metadata message in callback\n");
+        state->status = BLADERF_ERR_UNEXPECTED;
+        return BLADERF_STREAM_SHUTDOWN;
+    }
+
+    for (offset = 0; offset < bytes; offset += state->message_bytes) {
+        uint32_t magic;
+        uint64_t timestamp;
+
+        memcpy(&magic, buffer + offset, sizeof(magic));
+        if (LE32_TO_HOST(magic) != 0x12344321) {
+            fprintf(stderr, "Invalid metadata header at message %u\n",
+                    state->messages);
+            state->status = BLADERF_ERR_UNEXPECTED;
+            return BLADERF_STREAM_SHUTDOWN;
+        }
+        timestamp = metadata_get_timestamp(buffer + offset);
+        if (state->messages != 0 && timestamp < state->expected_timestamp) {
+            fprintf(stderr, "RX timestamp overlap at message %u: got %" PRIu64
+                    ", expected at least %" PRIu64 "\n", state->messages,
+                    timestamp, state->expected_timestamp);
+            state->status = BLADERF_ERR_UNEXPECTED;
+            return BLADERF_STREAM_SHUTDOWN;
+        }
+        if (state->messages != 0 && timestamp > state->expected_timestamp) {
+            ++state->forward_gaps;
+        }
+        state->expected_timestamp = timestamp + state->frames_per_message;
+        if (++state->messages == state->target_messages) {
+            return BLADERF_STREAM_SHUTDOWN;
+        }
+    }
+    return samples;
+}
 
 /* Initialize sync interface for metadata and allocate our "working"
  * buffer that we'd use to process our RX'd samples.
@@ -245,6 +314,8 @@ int sync_rx_meta_sched_example(struct bladerf *dev,
 /** [rx_meta_sched_example] */
 
 static struct option const long_options[] = {
+    { "async", no_argument, NULL, 'a' },
+    { "samplerate", required_argument, NULL, 's' },
     { "device", required_argument, NULL, 'd' },
     { "bitmode", required_argument, NULL, 'b' },
     { "buflen", required_argument, NULL, 'l' },
@@ -259,6 +330,8 @@ static struct option const long_options[] = {
 static void usage(const char *argv0)
 {
     printf("Usage: %s [options]\n", argv0);
+    printf("  -a, --async               Check raw headers; -c counts messages\n");
+    printf("  -s, --samplerate <int>    Async RX sample rate in Hz\n");
     printf("  -d, --device <str>        Specify device to open.\n");
     printf("  -b, --bitmode <mode>      Specify 16bit or 8bit mode\n");
     printf("                              <16bit|16> (default)\n");
@@ -280,6 +353,8 @@ int main(int argc, char *argv[])
     bladerf_channel_layout channel_layout = BLADERF_RX_X1;
     bladerf_format fmt  = BLADERF_FORMAT_SC16_Q11_META;
 
+    bool async_mode = false;
+    unsigned int samplerate = EXAMPLE_SAMPLERATE;
     unsigned int num_samples = 4096;
     unsigned int rx_count    = 15;
     unsigned int buffer_size = 4096;
@@ -292,9 +367,21 @@ int main(int argc, char *argv[])
     int opt = 0;
     int opt_ind = 0;
     while (opt != -1) {
-        opt = getopt_long(argc, argv, "d:b:l:mn:c:v:h", long_options, &opt_ind);
+        opt = getopt_long(argc, argv, "ad:b:l:mn:c:s:v:h", long_options, &opt_ind);
 
         switch (opt) {
+            case 'a':
+                async_mode = true;
+                break;
+
+            case 's':
+                samplerate = str2uint(optarg, 1, UINT_MAX, &ok);
+                if (!ok) {
+                    fprintf(stderr, "Invalid sample rate: %s\n", optarg);
+                    return -1;
+                }
+                break;
+
             case 'd':
                 devstr = optarg;
                 break;
@@ -355,6 +442,85 @@ int main(int argc, char *argv[])
             default:
                 break;
         }
+    }
+
+    if (async_mode) {
+        struct bladerf_stream *stream = NULL;
+        struct bladerf_version firmware;
+        struct async_state state = { .bytes_per_sample = 0 };
+        void **buffers = NULL;
+        uint32_t gpio = 0;
+        uint32_t saved_gpio = 0;
+        bool gpio_saved = false;
+        bool rx0_enabled = false;
+        bool rx1_enabled = false;
+
+        CHECK_STATUS(bladerf_open(&dev, devstr));
+        CHECK_STATUS(bladerf_fw_version(dev, &firmware));
+        state.message_bytes = 2048;
+        if (bladerf_device_speed(dev) == BLADERF_DEVICE_SPEED_HIGH) {
+            state.message_bytes = 1024;
+        }
+        if (firmware.major > 2 ||
+            (firmware.major == 2 && firmware.minor >= 5)) {
+            state.message_bytes *= 4;
+        }
+        state.bytes_per_sample = 4;
+        if (fmt == BLADERF_FORMAT_SC8_Q7_META) {
+            state.bytes_per_sample = 2;
+        }
+        state.frames_per_message = (state.message_bytes - METADATA_HEADER_SIZE)
+                                   / state.bytes_per_sample;
+        if (channel_layout == BLADERF_RX_X2) {
+            state.frames_per_message /= 2;
+        }
+        state.target_messages = rx_count;
+        CHECK_STATUS(bladerf_set_frequency(dev, BLADERF_CHANNEL_RX(0),
+                                           100000000));
+        CHECK_STATUS(bladerf_set_sample_rate(dev, BLADERF_CHANNEL_RX(0),
+                                             samplerate, NULL));
+        CHECK_STATUS(bladerf_init_stream(&stream, dev, rx_callback, &buffers,
+                                         8, fmt, buffer_size, 4, &state));
+        CHECK_STATUS(bladerf_config_gpio_read(dev, &saved_gpio));
+        gpio_saved = true;
+        gpio = (saved_gpio & ~(BLADERF_GPIO_PACKET | BLADERF_GPIO_8BIT_MODE |
+                              BLADERF_GPIO_HIGHLY_PACKED_MODE)) |
+               BLADERF_GPIO_TIMESTAMP;
+        if (fmt == BLADERF_FORMAT_SC8_Q7_META) {
+            gpio |= BLADERF_GPIO_8BIT_MODE;
+        }
+        CHECK_STATUS(bladerf_config_gpio_write(dev, gpio));
+        CHECK_STATUS(bladerf_enable_module(dev, BLADERF_CHANNEL_RX(0), true));
+        rx0_enabled = true;
+        if (channel_layout == BLADERF_RX_X2) {
+            CHECK_STATUS(bladerf_enable_module(dev, BLADERF_CHANNEL_RX(1), true));
+            rx1_enabled = true;
+        }
+        CHECK_STATUS(bladerf_stream(stream, channel_layout));
+        status = state.status;
+        if (state.messages != state.target_messages && status == 0) {
+            status = BLADERF_ERR_UNEXPECTED;
+        }
+
+async_out:
+        printf("messages=%u frames/message=%u forward_gaps=%u\n",
+               state.messages, state.frames_per_message, state.forward_gaps);
+        if (rx1_enabled) {
+            bladerf_enable_module(dev, BLADERF_CHANNEL_RX(1), false);
+        }
+        if (rx0_enabled) {
+            bladerf_enable_module(dev, BLADERF_CHANNEL_RX(0), false);
+        }
+        if (stream != NULL) {
+            bladerf_deinit_stream(stream);
+        }
+        if (gpio_saved) {
+            bladerf_config_gpio_write(dev, saved_gpio);
+        }
+        if (dev != NULL) {
+            bladerf_close(dev);
+        }
+        return status != 0;
     }
 
     dev = example_init(devstr);
