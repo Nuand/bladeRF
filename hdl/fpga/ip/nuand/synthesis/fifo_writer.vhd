@@ -659,6 +659,9 @@ begin
                 if( fifo_full = '1' or ( meta_current.meta_written = '0' and meta_en = '1') ) then
                     fifo_future.fifo_write <= '0';
                     fifo_future.state      <= HOLDOFF;
+                    fifo_future.eight_bit_delay <= '0';
+                    fifo_future.samples_left <= NUM_STREAMS -
+                        count_enabled_channels(in_sample_controls);
                     fifo_future.write_cycle <= fifo_current.write_cycle;
                     fifo_future.fifo_12b_buf <= fifo_current.fifo_12b_buf;
                 end if;
