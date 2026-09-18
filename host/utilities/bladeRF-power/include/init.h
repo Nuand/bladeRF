@@ -42,6 +42,7 @@ struct test_params {
     bladerf_frequency freq_min;
     bladerf_frequency freq_max;
     bladerf_frequency freq_step;
+    bool gain_requested;
     bladerf_gain gain;
     bladerf_gain gain_min;
     bladerf_gain gain_max;

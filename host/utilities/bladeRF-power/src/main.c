@@ -42,10 +42,11 @@
     } \
 } while (0)
 
-#define OPTSTR "d:c:l:trf:s:i:v:w:h"
+#define OPTSTR "d:c:g:l:trf:s:i:v:w:h"
 struct option long_options[] = {
     { "device",     required_argument,  NULL,   'd' },
     { "channel",    required_argument,  NULL,   'c' },
+    { "gain",        required_argument,  NULL,   'g' },
     { "load",       required_argument,  NULL,   'l' },
     { "tx",         no_argument,        NULL,   't' },
     { "rx",         no_argument,        NULL,   'r' },
@@ -87,6 +88,15 @@ int main(int argc, char *argv[])
                     fprintf(stderr, "Invalid channel: %s\n", optarg);
                     return -1;
                 }
+                break;
+
+            case 'g':
+                test.gain = str2int(optarg, INT32_MIN, INT32_MAX, &ok);
+                if (!ok) {
+                    fprintf(stderr, "Invalid gain: %s\n", optarg);
+                    return -1;
+                }
+                test.gain_requested = true;
                 break;
 
             case 'f':
@@ -148,6 +158,7 @@ int main(int argc, char *argv[])
                 printf("Usage: %s [options]\n", argv[0]);
                 printf("  -d, --device <str>        Specify the device to open.\n");
                 printf("  -c, --channel <num>       Specify the channel to use.\n");
+                printf("  -g, --gain <dB>           Set target gain and enable manual gain control.\n");
                 printf("  -l, --load <file>         Load a specified gain cal file (.csv or .tbl).\n");
                 printf("  -t, --tx                  Transmit mode. Can't be combined with --rx.\n");
                 printf("  -r, --rx                  Receive mode. Can't be combined with --tx.\n");

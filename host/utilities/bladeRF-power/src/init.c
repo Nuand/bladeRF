@@ -47,6 +47,7 @@ void init_params(struct test_params *test) {
     test->freq_max         = 6e9;
     test->freq_step        = 5e6;
 
+    test->gain_requested = false;
     test->gain        = 0;
     test->gain_actual = 0;
     test->gain_min    = -10;
@@ -78,7 +79,6 @@ int dev_init(struct bladerf *dev, bladerf_direction dir, struct test_params *tes
         ? BLADERF_CHANNEL_TX(test->channel)
         : BLADERF_CHANNEL_RX(test->channel);
 
-    CHECK(bladerf_set_gain(dev, ch, test->gain));
     CHECK(bladerf_set_sample_rate(dev, ch, test->samp_rate, NULL));
     CHECK(bladerf_set_bandwidth(dev, ch, test->samp_rate, &test->bandwidth));
     CHECK(bladerf_set_frequency(dev, ch, test->frequency));
@@ -98,7 +98,17 @@ int dev_init(struct bladerf *dev, bladerf_direction dir, struct test_params *tes
     test->gain_min = gain_range->min * gain_range->scale;
     test->gain_max = gain_range->max * gain_range->scale;
 
+    if (test->gain_requested &&
+        (test->gain < test->gain_min || test->gain > test->gain_max)) {
+        fprintf(stderr, "Gain %d dB outside channel range [%d, %d] dB\n",
+                test->gain, test->gain_min, test->gain_max);
+        return BLADERF_ERR_RANGE;
+    }
+
     CHECK(bladerf_load_gain_calibration(dev, ch, test->gain_cal_file));
+    if (test->gain_requested || dir == BLADERF_TX) {
+        CHECK(bladerf_set_gain(dev, ch, test->gain));
+    }
 
 error:
     return status;
