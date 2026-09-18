@@ -19,6 +19,7 @@
  * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA
  */
 
+#include <stdlib.h>
 #include <string.h>
 
 #include <libbladeRF.h>
@@ -89,6 +90,66 @@ static int _rfic_host_clear_rffe_control(struct bladerf *dev)
     reg &= ~(1 << RFFE_CONTROL_MIMO_TX_EN_1);
 
     return dev->backend->rffe_control_write(dev, reg);
+}
+
+/**
+ * @brief      Assign both external TX SPDT fields
+ *
+ * Preserve unrelated fields and any TX route selected by a scheduled
+ * retune while calibration was in progress.
+ *
+ * @param      dev       Device handle
+ * @param[in]  tx_spdt   Masked TX SPDT assignment
+ * @param[out] previous  Previous masked assignment, or NULL
+ *
+ * @return     0 on success, value from \ref RETCODES on failure
+ */
+static int _rfic_host_set_tx_spdt(struct bladerf *dev,
+                                  uint32_t tx_spdt,
+                                  uint32_t *previous)
+{
+    static const uint32_t tx_spdt_mask =
+        (RFFE_CONTROL_SPDT_MASK << RFFE_CONTROL_TX_SPDT_1) |
+        (RFFE_CONTROL_SPDT_MASK << RFFE_CONTROL_TX_SPDT_2);
+    uint32_t reg;
+    int status;
+
+    CHECK_STATUS(dev->backend->rffe_control_read(dev, &reg));
+
+    if (previous != NULL) {
+        *previous = reg & tx_spdt_mask;
+    } else if ((reg & tx_spdt_mask) != 0) {
+        return 0;
+    }
+
+    reg &= ~tx_spdt_mask;
+    reg |= tx_spdt & tx_spdt_mask;
+
+    status = dev->backend->rffe_control_write(dev, reg);
+    if (status != 0 && previous != NULL) {
+        /* A lost acknowledgment can leave the device isolated. */
+        int restore_status = _rfic_host_set_tx_spdt(dev, *previous, NULL);
+        if (restore_status != 0) {
+            log_error("%s: TX SPDT recovery failed: %s\n", __FUNCTION__,
+                      bladerf_strerror(restore_status));
+        }
+    }
+
+    return status;
+}
+
+static int _rfic_host_calibration_status(const char *operation, int status,
+                                         int restore_status)
+{
+    if (status < 0) {
+        if (restore_status < 0) {
+            log_error("%s: TX SPDT restoration also failed: %s\n",
+                      operation, bladerf_strerror(restore_status));
+        }
+        RETURN_ERROR_AD9361(operation, status);
+    }
+    CHECK_STATUS(restore_status);
+    return 0;
 }
 
 static int _rfic_host_initialize(struct bladerf *dev)
@@ -405,14 +466,19 @@ static int _rfic_host_set_sample_rate(struct bladerf *dev,
 {
     struct bladerf2_board_data *board_data = dev->board_data;
     struct ad9361_rf_phy *phy              = board_data->phy;
+    uint32_t tx_spdt;
+    int restore_status;
+    int status;
 
+    CHECK_STATUS(_rfic_host_set_tx_spdt(dev, 0, &tx_spdt));
     if (BLADERF_CHANNEL_IS_TX(ch)) {
-        CHECK_AD936X(ad9361_set_tx_sampling_freq(phy, rate));
+        status = ad9361_set_tx_sampling_freq(phy, rate);
     } else {
-        CHECK_AD936X(ad9361_set_rx_sampling_freq(phy, rate));
+        status = ad9361_set_rx_sampling_freq(phy, rate);
     }
 
-    return 0;
+    restore_status = _rfic_host_set_tx_spdt(dev, tx_spdt, NULL);
+    return _rfic_host_calibration_status("AD9361 sample rate assignment", status, restore_status);
 }
 
 
@@ -447,6 +513,9 @@ static int _rfic_host_set_frequency(struct bladerf *dev,
     struct ad9361_rf_phy *phy              = board_data->phy;
     struct controller_fns const *rfic      = board_data->rfic;
     struct bladerf_range const *range      = NULL;
+    uint32_t tx_spdt;
+    int restore_status;
+    int status;
 
     CHECK_STATUS(dev->board->get_frequency_range(dev, ch, &range));
 
@@ -463,7 +532,21 @@ static int _rfic_host_set_frequency(struct bladerf *dev,
 
     /* Change LO frequency */
     if (BLADERF_CHANNEL_IS_TX(ch)) {
-        CHECK_AD936X(ad9361_set_tx_lo_freq(phy, frequency));
+        uint32_t rate = ad9361_to_clk(frequency);
+        int64_t lo = ad9361_from_clk(rate);
+        int64_t delta = lo - (int64_t)phy->last_tx_quad_cal_freq;
+        bool isolate = phy->auto_cal_en && llabs(delta) > phy->cal_threshold_freq &&
+                       phy->clks[TX_RFPLL]->rate != rate;
+
+        if (isolate) {
+            CHECK_STATUS(_rfic_host_set_tx_spdt(dev, 0, &tx_spdt));
+        }
+        status = ad9361_set_tx_lo_freq(phy, frequency);
+        restore_status = 0;
+        if (isolate) {
+            restore_status = _rfic_host_set_tx_spdt(dev, tx_spdt, NULL);
+        }
+        CHECK_STATUS(_rfic_host_calibration_status("AD9361 TX LO assignment", status, restore_status));
     } else {
         CHECK_AD936X(ad9361_set_rx_lo_freq(phy, frequency));
     }
@@ -540,16 +623,23 @@ static int _rfic_host_set_bandwidth(struct bladerf *dev,
     struct ad9361_rf_phy *phy              = board_data->phy;
     struct controller_fns const *rfic      = board_data->rfic;
     struct bladerf_range const *range      = NULL;
+    uint32_t tx_spdt;
+    int restore_status;
+    int status;
 
     CHECK_STATUS(dev->board->get_bandwidth_range(dev, ch, &range));
 
     bandwidth = (unsigned int)clamp_to_range(range, bandwidth);
 
+    CHECK_STATUS(_rfic_host_set_tx_spdt(dev, 0, &tx_spdt));
     if (BLADERF_CHANNEL_IS_TX(ch)) {
-        CHECK_AD936X(ad9361_set_tx_rf_bandwidth(phy, bandwidth));
+        status = ad9361_set_tx_rf_bandwidth(phy, bandwidth);
     } else {
-        CHECK_AD936X(ad9361_set_rx_rf_bandwidth(phy, bandwidth));
+        status = ad9361_set_rx_rf_bandwidth(phy, bandwidth);
     }
+
+    restore_status = _rfic_host_set_tx_spdt(dev, tx_spdt, NULL);
+    CHECK_STATUS(_rfic_host_calibration_status("AD9361 bandwidth assignment", status, restore_status));
 
     if (actual != NULL) {
         return rfic->get_bandwidth(dev, ch, actual);
@@ -882,6 +972,9 @@ static int _rfic_host_set_filter(struct bladerf *dev,
 {
     struct bladerf2_board_data *board_data = dev->board_data;
     struct ad9361_rf_phy *phy              = board_data->phy;
+    uint32_t tx_spdt;
+    int restore_status;
+    int status;
 
     if (BLADERF_CHANNEL_IS_TX(ch)) {
         AD9361_TXFIRConfig *fir_config = NULL;
@@ -916,9 +1009,13 @@ static int _rfic_host_set_filter(struct bladerf *dev,
         }
 
         CHECK_AD936X(ad9361_set_tx_fir_config(phy, *fir_config));
-        CHECK_AD936X(ad9361_set_tx_fir_en_dis(phy, enable));
-
-        board_data->txfir = txfir;
+        CHECK_STATUS(_rfic_host_set_tx_spdt(dev, 0, &tx_spdt));
+        status = ad9361_set_tx_fir_en_dis(phy, enable);
+        restore_status = _rfic_host_set_tx_spdt(dev, tx_spdt, NULL);
+        if (status >= 0) {
+            board_data->txfir = txfir;
+        }
+        return _rfic_host_calibration_status("AD9361 TX FIR enable", status, restore_status);
     } else {
         AD9361_RXFIRConfig *fir_config = NULL;
         uint8_t enable;
@@ -952,12 +1049,14 @@ static int _rfic_host_set_filter(struct bladerf *dev,
         }
 
         CHECK_AD936X(ad9361_set_rx_fir_config(phy, *fir_config));
-        CHECK_AD936X(ad9361_set_rx_fir_en_dis(phy, enable));
-
-        board_data->rxfir = rxfir;
+        CHECK_STATUS(_rfic_host_set_tx_spdt(dev, 0, &tx_spdt));
+        status = ad9361_set_rx_fir_en_dis(phy, enable);
+        restore_status = _rfic_host_set_tx_spdt(dev, tx_spdt, NULL);
+        if (status >= 0) {
+            board_data->rxfir = rxfir;
+        }
+        return _rfic_host_calibration_status("AD9361 RX FIR enable", status, restore_status);
     }
-
-    return 0;
 }
 
 
