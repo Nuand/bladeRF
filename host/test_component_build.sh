@@ -33,6 +33,12 @@ COMPONENT_REGRESSION=OFF
 trap 'pwd >/dev/null; cmake -E remove_directory "$COMPONENT_BUILD"' EXIT HUP INT TERM
 
 case "$COMPONENT_MODE" in
+    windows_gain)
+        cmake -S "$COMPONENT_ROOT/host/libraries/libbladeRF_test/test_dual_channel_gain" \
+            -B "$COMPONENT_BUILD" -DMSVC=ON \
+            -DCMAKE_DISABLE_FIND_PACKAGE_LibPThreadsWin32=ON
+        exit
+        ;;
     windows_headers)
         "${BLADERF_TEST_MINGW_CC:-x86_64-w64-mingw32-gcc}" \
             -Wall -Wextra -Werror -DNUAND_MODIFICATIONS=1 \
@@ -218,7 +224,7 @@ EOF
         COMPONENT_FORBIDDEN='bladeRF-cli|bladeRF-update|bladeRF-power|bladeRF-fsk'
         ;;
     *)
-        printf 'Usage: %s {all|cli|library|library_no_tuning|windows_headers|windows_imports|windows_usb|patches|timing}\n' "$0" >&2
+        printf 'Usage: %s {all|cli|library|library_no_tuning|windows_gain|windows_headers|windows_imports|windows_usb|patches|timing}\n' "$0" >&2
         exit 2
         ;;
 esac
