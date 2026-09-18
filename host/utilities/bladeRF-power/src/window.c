@@ -72,6 +72,7 @@ static double rx_power_dbfs_to_dbm(double power_dbfs, bladerf_gain target_gain) 
 void init_curses(WINDOW **win) {
     setlocale(LC_ALL, "");  // Set locale for wide character support
     initscr();    // Start curses mode
+    cbreak();
     noecho();     // Don't echo input characters
     timeout(0);   // Non-blocking getch() returns ERR if no input is waiting
     curs_set(0);  // Hide the cursor
@@ -138,7 +139,7 @@ void update_window(WINDOW *win, struct test_params *test) {
         }
     }
 
-    mvwprintw(win, maxy-2, 1, "Keys: [q] Quit, [h/l] Frequency, [j/k] Gain, [c] Toggle Calibration, [a] Toggle AGC, [i] Cal info, [m] Toggle messages\n");
+    mvwprintw(win, maxy-2, 1, "Keys: [q] Quit, [f] Set Freq, [h/l] Freq±5MHz, [j/k] Gain, [c] Cal, [a] AGC, [i] Info, [m] Messages\n");
     box(win, 0, 0);
 
     if (maxy < MIN_LINES) {

@@ -29,6 +29,7 @@
 #include <ncurses.h>
 #include <math.h>
 #include <fcntl.h>
+#include <string.h>
 #include "window.h"
 #include "helpers.h"
 #include "libbladeRF.h"
@@ -160,10 +161,42 @@ int start_streaming(struct bladerf *dev, struct test_params *test) {
     int cmd = 0;
     init_curses(&main_win);
     bool show_calibration_info = false;
+    bool entering_frequency = false;
+    char freq_str[32] = "";
     test->show_messages = false;
     memset(test->message_buffer, 0, sizeof(test->message_buffer));
     while (status == 0 && cmd != 'q') {
         cmd = getch();
+
+        if (entering_frequency) {
+            size_t len = strlen(freq_str);
+            if (cmd == '\n' || cmd == '\r' || cmd == KEY_ENTER) {
+                bool ok;
+                bladerf_frequency frequency = str2bladerf_frequency(
+                    freq_str, test->freq_min, test->freq_max, &ok);
+                if (ok) {
+                    CHECK(bladerf_set_frequency(dev, ch, frequency));
+                    CHECK(bladerf_get_frequency(dev, ch, &test->frequency_actual));
+                    test->frequency = frequency;
+                    entering_frequency = false;
+                } else {
+                    beep();
+                }
+            } else if (cmd == 27) {
+                entering_frequency = false;
+            } else if (cmd == KEY_BACKSPACE || cmd == 127 || cmd == '\b') {
+                if (len > 0) {
+                    freq_str[len - 1] = '\0';
+                }
+            } else if (cmd >= ' ' && cmd <= '~' && len + 1 < sizeof(freq_str)) {
+                freq_str[len] = (char)cmd;
+                freq_str[len + 1] = '\0';
+            }
+            cmd = ERR;
+        } else if (cmd == 'f') {
+            entering_frequency = true;
+            freq_str[0] = '\0';
+        }
 
         if (cmd == 'l' || cmd == KEY_RIGHT) {
             bladerf_frequency next_freq = test->frequency + 5e6;
@@ -242,6 +275,11 @@ int start_streaming(struct bladerf *dev, struct test_params *test) {
             const struct bladerf_gain_cal_tbl *cal_tbl = NULL;
             CHECK(bladerf_get_gain_calibration(dev, ch, &cal_tbl));
             display_overlay(main_win, cal_tbl);
+        } else if (entering_frequency) {
+            int row = getmaxy(main_win) - 2;
+            mvwhline(main_win, row, 1, ' ', getmaxx(main_win) - 2);
+            mvwprintw(main_win, row, 1, "Frequency (Hz/kHz/MHz/GHz, Esc cancels): %s", freq_str);
+            wrefresh(main_win);
         }
 
         if (test->direction == BLADERF_RX) {

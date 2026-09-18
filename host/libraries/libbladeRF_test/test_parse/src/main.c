@@ -190,6 +190,7 @@ int main(int argc, char *argv[])
     } frequency_tests[] = {
         { "915000000", 1, UINT64_MAX, 915000000, true },
         { "1000Hz", 1, UINT64_MAX, 1000, true },
+        { "915000000hZ", 65000000, UINT64_C(6000000000), 915000000, true },
         { "-1", 1, UINT64_MAX, 0, false },
         { "1e30", 1, UINT64_MAX, 0, false },
         { "nan", 0, UINT64_MAX, 0, false },
