@@ -56,6 +56,7 @@ struct test_params {
     char *gain_cal_file;
     bool show_messages;
     char message_buffer[4096];  // Adjust size as needed
+    bladerf_format format;
     bladerf_waveform waveform;
 };
 

@@ -42,7 +42,7 @@
     } \
 } while (0)
 
-#define OPTSTR "d:c:g:l:trf:s:i:v:w:h"
+#define OPTSTR "d:c:g:l:trpf:s:i:v:w:h"
 struct option long_options[] = {
     { "device",     required_argument,  NULL,   'd' },
     { "channel",    required_argument,  NULL,   'c' },
@@ -54,6 +54,7 @@ struct option long_options[] = {
     { "sample-rate",required_argument,  NULL,   's' },
     { "increment",  required_argument,  NULL,   'i' },
     { "verbosity",  optional_argument,  NULL,   'v' },
+    { "packed",     no_argument,        NULL,   'p' },
     { "wave",       required_argument,  NULL,   'w' },
     { "help",       no_argument,        NULL,   'h' },
     { NULL,         0,                  NULL,   0   },
@@ -143,6 +144,10 @@ int main(int argc, char *argv[])
                 }
                 break;
 
+            case 'p':
+                test.format = BLADERF_FORMAT_SC16_Q11_PACKED;
+                break;
+
             case 'w':
                 if (strcmp(optarg, "cw") == 0) {
                     test.waveform = WAVEFORM_CW;
@@ -165,6 +170,7 @@ int main(int argc, char *argv[])
                 printf("  -f, --frequency <freq>    Set the initial frequency (in Hz).\n");
                 printf("  -s, --sample-rate <rate>  Set the initial sample rate (in Hz).\n");
                 printf("  -i, --increment <freq>    Set frequency increment for h/l keys (default: 5 MHz).\n");
+                printf("  -p, --packed              Use packed SC16 Q11 on the USB interface (FPGA 0.16.0+).\n");
                 printf("  -w, --wave <type>         Set TX waveform: cw (default) or fs4.\n");
                 printf("  -v, --verbosity <level>   Set the libbladeRF verbosity level (e.g., verbose, debug).\n");
                 printf("  -h, --help                Display this help text and exit.\n");

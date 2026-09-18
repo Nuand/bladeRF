@@ -117,13 +117,16 @@ int start_streaming(struct bladerf *dev, struct test_params *test) {
     int status = 0;
     WINDOW *main_win = NULL;
     WINDOW *overlay_win = NULL;
-    const size_t num_samples = test->samp_rate / 30; // 30Hz
+    size_t num_samples = test->samp_rate / 30; // 30Hz
     const struct bladerf_gain_cal_tbl *gain_tbl = NULL;
     size_t fs4_phase = 0;
 
     bladerf_channel ch = (test->direction == BLADERF_TX)
         ? BLADERF_CHANNEL_TX(test->channel)
         : BLADERF_CHANNEL_RX(test->channel);
+
+    if (test->format == BLADERF_FORMAT_SC16_Q11_PACKED)
+        num_samples -= num_samples % 2;
 
     if (test->direction == BLADERF_TX)
         test->gain_mode = BLADERF_GAIN_MGC;

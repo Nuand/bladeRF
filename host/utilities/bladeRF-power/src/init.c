@@ -61,6 +61,7 @@ void init_params(struct test_params *test) {
     test->rx_power = 0.0;
     test->gain_cal_enabled = false;
     test->gain_cal_file = NULL;
+    test->format = BLADERF_FORMAT_SC16_Q11;
     test->waveform = WAVEFORM_CW;
 }
 
@@ -69,7 +70,6 @@ int dev_init(struct bladerf *dev, bladerf_direction dir, struct test_params *tes
     const struct bladerf_range *freq_range;
     const struct bladerf_range *gain_range;
     bladerf_channel_layout layout = (dir == BLADERF_TX) ? BLADERF_TX_X1 : BLADERF_RX_X1;
-    bladerf_format format = BLADERF_FORMAT_SC16_Q11;
     size_t num_buffers = 512;
     size_t buffer_size = 16*1024;
     size_t num_transfers = 32;
@@ -79,10 +79,19 @@ int dev_init(struct bladerf *dev, bladerf_direction dir, struct test_params *tes
         ? BLADERF_CHANNEL_TX(test->channel)
         : BLADERF_CHANNEL_RX(test->channel);
 
+    if (test->format == BLADERF_FORMAT_SC16_Q11_PACKED) {
+        struct bladerf_version version;
+        CHECK(bladerf_fpga_version(dev, &version));
+        if (version.major == 0 && version.minor < 16) {
+            fprintf(stderr, "Packed streaming requires FPGA 0.16.0 or newer\n");
+            return BLADERF_ERR_UNSUPPORTED;
+        }
+    }
+
     CHECK(bladerf_set_sample_rate(dev, ch, test->samp_rate, NULL));
     CHECK(bladerf_set_bandwidth(dev, ch, test->samp_rate, &test->bandwidth));
     CHECK(bladerf_set_frequency(dev, ch, test->frequency));
-    CHECK(bladerf_sync_config(dev, layout, format, num_buffers, buffer_size,
+    CHECK(bladerf_sync_config(dev, layout, test->format, num_buffers, buffer_size,
                               num_transfers, stream_timeout));
 
     if (dir == BLADERF_RX) {
