@@ -59,6 +59,7 @@ void init_params(struct test_params *test) {
     test->rx_power = 0.0;
     test->gain_cal_enabled = false;
     test->gain_cal_file = NULL;
+    test->waveform = WAVEFORM_CW;
 }
 
 int dev_init(struct bladerf *dev, bladerf_direction dir, struct test_params *test) {

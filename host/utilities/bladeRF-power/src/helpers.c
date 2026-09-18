@@ -37,6 +37,13 @@
 
 #define INT12_MAX 2047
 
+static const int16_t fs4_samples[][2] = {
+    {  INT12_MAX,          0 },
+    {          0,  INT12_MAX },
+    { -INT12_MAX,          0 },
+    {          0, -INT12_MAX },
+};
+
 #define CHECK(fn) do { \
     status = fn; \
     if (status != 0) { \
@@ -110,6 +117,7 @@ int start_streaming(struct bladerf *dev, struct test_params *test) {
     WINDOW *main_win = NULL;
     const size_t num_samples = test->samp_rate / 30; // 30Hz
     const struct bladerf_gain_cal_tbl *gain_tbl = NULL;
+    size_t fs4_phase = 0;
 
     bladerf_channel ch = (test->direction == BLADERF_TX)
         ? BLADERF_CHANNEL_TX(test->channel)
@@ -135,7 +143,7 @@ int start_streaming(struct bladerf *dev, struct test_params *test) {
         return BLADERF_ERR_INVAL;
     }
 
-    if (test->direction == BLADERF_TX) {
+    if (test->direction == BLADERF_TX && test->waveform == WAVEFORM_CW) {
         for (size_t i = 0; i < num_samples; i++) {
             samples[2*i]   = INT12_MAX;
             samples[2*i+1] = INT12_MAX;
@@ -240,6 +248,13 @@ int start_streaming(struct bladerf *dev, struct test_params *test) {
             CHECK(bladerf_sync_rx(dev, samples, num_samples, NULL, 1000));
             CHECK(calculate_power(dev, samples, num_samples, &test->rx_power));
         } else {
+            if (test->waveform == WAVEFORM_FS4) {
+                for (size_t i = 0; i < num_samples; i++) {
+                    samples[2*i] = fs4_samples[fs4_phase][0];
+                    samples[2*i+1] = fs4_samples[fs4_phase][1];
+                    fs4_phase = (fs4_phase + 1) % ARRAY_SIZE(fs4_samples);
+                }
+            }
             CHECK(bladerf_sync_tx(dev, samples, num_samples, NULL, 1000));
         }
     }

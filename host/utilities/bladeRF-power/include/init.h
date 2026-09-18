@@ -30,6 +30,11 @@
 
 #include "libbladeRF.h"
 
+typedef enum {
+    WAVEFORM_CW,
+    WAVEFORM_FS4,
+} bladerf_waveform;
+
 struct test_params {
     bladerf_channel channel;
     bladerf_frequency frequency;
@@ -49,6 +54,7 @@ struct test_params {
     char *gain_cal_file;
     bool show_messages;
     char message_buffer[4096];  // Adjust size as needed
+    bladerf_waveform waveform;
 };
 
 /**

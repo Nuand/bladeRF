@@ -27,6 +27,7 @@
  */
 #include <stdio.h>
 #include <getopt.h>
+#include <string.h>
 #include "libbladeRF.h"
 #include "init.h"
 #include "helpers.h"
@@ -41,7 +42,7 @@
     } \
 } while (0)
 
-#define OPTSTR "d:c:l:trf:s:v:h"
+#define OPTSTR "d:c:l:trf:s:v:w:h"
 struct option long_options[] = {
     { "device",     required_argument,  NULL,   'd' },
     { "channel",    required_argument,  NULL,   'c' },
@@ -51,6 +52,7 @@ struct option long_options[] = {
     { "frequency",  required_argument,  NULL,   'f' },
     { "sample-rate",required_argument,  NULL,   's' },
     { "verbosity",  optional_argument,  NULL,   'v' },
+    { "wave",       required_argument,  NULL,   'w' },
     { "help",       no_argument,        NULL,   'h' },
     { NULL,         0,                  NULL,   0   },
 };
@@ -120,6 +122,17 @@ int main(int argc, char *argv[])
                 }
                 break;
 
+            case 'w':
+                if (strcmp(optarg, "cw") == 0) {
+                    test.waveform = WAVEFORM_CW;
+                } else if (strcmp(optarg, "fs4") == 0) {
+                    test.waveform = WAVEFORM_FS4;
+                } else {
+                    fprintf(stderr, "Invalid waveform: %s (use 'cw' or 'fs4')\n", optarg);
+                    return -1;
+                }
+                break;
+
             case 'h':
                 printf("Usage: %s [options]\n", argv[0]);
                 printf("  -d, --device <str>        Specify the device to open.\n");
@@ -129,6 +142,7 @@ int main(int argc, char *argv[])
                 printf("  -r, --rx                  Receive mode. Can't be combined with --tx.\n");
                 printf("  -f, --frequency <freq>    Set the initial frequency (in Hz).\n");
                 printf("  -s, --sample-rate <rate>  Set the initial sample rate (in Hz).\n");
+                printf("  -w, --wave <type>         Set TX waveform: cw (default) or fs4.\n");
                 printf("  -v, --verbosity <level>   Set the libbladeRF verbosity level (e.g., verbose, debug).\n");
                 printf("  -h, --help                Display this help text and exit.\n");
                 printf("\n");
