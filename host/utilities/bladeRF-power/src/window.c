@@ -168,13 +168,20 @@ static char* truncate_path(const char* path, size_t max_width) {
     return truncated;
 }
 
-void display_overlay(WINDOW *main_win, const struct bladerf_gain_cal_tbl *cal_tbl) {
+WINDOW *display_overlay(WINDOW *main_win, const struct bladerf_gain_cal_tbl *cal_tbl) {
     int main_height, main_width;
     getmaxyx(main_win, main_height, main_width);
     size_t overlay_width = main_width / 2;
     size_t overlay_height = main_height - 3;
 
+    if (main_height < 6 || overlay_width < 14) {
+        return NULL;
+    }
     WINDOW *overlay_win = newwin(overlay_height, overlay_width, 1, main_width / 4);
+
+    if (overlay_win == NULL) {
+        return NULL;
+    }
 
     size_t start_y = 3;
     mvwprintw(overlay_win, 1, 2, "Gain Calibration Table Info");
@@ -212,4 +219,6 @@ void display_overlay(WINDOW *main_win, const struct bladerf_gain_cal_tbl *cal_tb
     mvwprintw(overlay_win, main_height - 5, 2, "Press any key to close");
     wnoutrefresh(overlay_win);
     doupdate();
+
+    return overlay_win;
 }

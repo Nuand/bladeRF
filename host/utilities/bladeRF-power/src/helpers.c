@@ -116,6 +116,7 @@ error:
 int start_streaming(struct bladerf *dev, struct test_params *test) {
     int status = 0;
     WINDOW *main_win = NULL;
+    WINDOW *overlay_win = NULL;
     const size_t num_samples = test->samp_rate / 30; // 30Hz
     const struct bladerf_gain_cal_tbl *gain_tbl = NULL;
     size_t fs4_phase = 0;
@@ -160,7 +161,6 @@ int start_streaming(struct bladerf *dev, struct test_params *test) {
 
     int cmd = 0;
     init_curses(&main_win);
-    bool show_calibration_info = false;
     bool entering_frequency = false;
     char freq_str[32] = "";
     test->show_messages = false;
@@ -168,7 +168,12 @@ int start_streaming(struct bladerf *dev, struct test_params *test) {
     while (status == 0 && cmd != 'q') {
         cmd = getch();
 
-        if (entering_frequency) {
+        if (overlay_win != NULL && cmd != ERR) {
+            delwin(overlay_win);
+            overlay_win = NULL;
+            touchwin(main_win);
+            cmd = ERR;
+        } else if (entering_frequency) {
             size_t len = strlen(freq_str);
             if (cmd == '\n' || cmd == '\r' || cmd == KEY_ENTER) {
                 bool ok;
@@ -263,7 +268,8 @@ int start_streaming(struct bladerf *dev, struct test_params *test) {
         }
 
         if (cmd == 'i') {
-            show_calibration_info = !show_calibration_info;
+            CHECK(bladerf_get_gain_calibration(dev, ch, &gain_tbl));
+            overlay_win = display_overlay(main_win, gain_tbl);
         }
 
         if (BLADERF_CHANNEL_IS_TX(ch) == false) {
@@ -273,17 +279,13 @@ int start_streaming(struct bladerf *dev, struct test_params *test) {
         CHECK(bladerf_get_gain(dev, ch, &test->gain_actual));
         CHECK(bladerf_get_gain_target(dev, ch, &test->gain));
 
-        update_window(main_win, test);
-
-        if (show_calibration_info) {
-            const struct bladerf_gain_cal_tbl *cal_tbl = NULL;
-            CHECK(bladerf_get_gain_calibration(dev, ch, &cal_tbl));
-            display_overlay(main_win, cal_tbl);
-        } else if (entering_frequency) {
+        if (entering_frequency) {
             int row = getmaxy(main_win) - 2;
             mvwhline(main_win, row, 1, ' ', getmaxx(main_win) - 2);
             mvwprintw(main_win, row, 1, "Frequency (Hz/kHz/MHz/GHz, Esc cancels): %s", freq_str);
             wrefresh(main_win);
+        } else if (overlay_win == NULL) {
+            update_window(main_win, test);
         }
 
         if (test->direction == BLADERF_RX) {
@@ -303,6 +305,9 @@ int start_streaming(struct bladerf *dev, struct test_params *test) {
 
 error:
     free(samples);
+    if (overlay_win != NULL) {
+        delwin(overlay_win);
+    }
     delwin(main_win);
     endwin();
 
