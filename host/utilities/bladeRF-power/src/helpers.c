@@ -199,10 +199,12 @@ int start_streaming(struct bladerf *dev, struct test_params *test) {
         }
 
         if (cmd == 'l' || cmd == KEY_RIGHT) {
-            bladerf_frequency next_freq = test->frequency + 5e6;
-            test->frequency = (next_freq > test->freq_max) ? test->freq_max : next_freq;
-            CHECK(bladerf_set_frequency(dev, ch, test->frequency));
-            CHECK(bladerf_get_frequency(dev, ch, &test->frequency_actual));
+            if (test->freq_step <= test->freq_max - test->frequency) {
+                test->frequency = test->frequency + test->freq_step;
+                CHECK(bladerf_set_frequency(dev, ch, test->frequency));
+                CHECK(bladerf_get_frequency(dev, ch, &test->frequency_actual));
+            }
+            /* else stay at current frequency */
         }
 
         if (cmd == 'm') {
@@ -224,10 +226,12 @@ int start_streaming(struct bladerf *dev, struct test_params *test) {
         }
 
         if (cmd == 'h' || cmd == KEY_LEFT) {
-            bladerf_frequency next_freq = test->frequency - 5e6;
-            test->frequency = (next_freq < test->freq_min) ? test->freq_min : next_freq;
-            CHECK(bladerf_set_frequency(dev, ch, test->frequency));
-            CHECK(bladerf_get_frequency(dev, ch, &test->frequency_actual));
+            if (test->freq_step <= test->frequency - test->freq_min) {
+                test->frequency = test->frequency - test->freq_step;
+                CHECK(bladerf_set_frequency(dev, ch, test->frequency));
+                CHECK(bladerf_get_frequency(dev, ch, &test->frequency_actual));
+            }
+            /* else stay at current frequency */
         }
 
         if ((cmd == 'k' || cmd == KEY_UP) && test->gain + 1 <= test->gain_max) {

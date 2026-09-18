@@ -45,6 +45,7 @@ void init_params(struct test_params *test) {
     test->frequency_actual = test->frequency;
     test->freq_min         = 65e6;
     test->freq_max         = 6e9;
+    test->freq_step        = 5e6;
 
     test->gain        = 0;
     test->gain_actual = 0;

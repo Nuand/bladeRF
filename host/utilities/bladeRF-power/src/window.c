@@ -139,7 +139,8 @@ void update_window(WINDOW *win, struct test_params *test) {
         }
     }
 
-    mvwprintw(win, maxy-2, 1, "Keys: [q] Quit, [f] Set Freq, [h/l] Freq±5MHz, [j/k] Gain, [c] Cal, [a] AGC, [i] Info, [m] Messages\n");
+    mvwprintw(win, maxy-2, 1, "Keys: [q] Quit, [f] Set Freq, [h/l] Freq±%0.0fMHz, [j/k] Gain, [c] Cal, [a] AGC, [i] Info, [m] Messages\n",
+        test->freq_step / 1e6);
     box(win, 0, 0);
 
     if (maxy < MIN_LINES) {

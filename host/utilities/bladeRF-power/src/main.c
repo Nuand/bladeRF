@@ -42,7 +42,7 @@
     } \
 } while (0)
 
-#define OPTSTR "d:c:l:trf:s:v:w:h"
+#define OPTSTR "d:c:l:trf:s:i:v:w:h"
 struct option long_options[] = {
     { "device",     required_argument,  NULL,   'd' },
     { "channel",    required_argument,  NULL,   'c' },
@@ -51,6 +51,7 @@ struct option long_options[] = {
     { "rx",         no_argument,        NULL,   'r' },
     { "frequency",  required_argument,  NULL,   'f' },
     { "sample-rate",required_argument,  NULL,   's' },
+    { "increment",  required_argument,  NULL,   'i' },
     { "verbosity",  optional_argument,  NULL,   'v' },
     { "wave",       required_argument,  NULL,   'w' },
     { "help",       no_argument,        NULL,   'h' },
@@ -114,6 +115,16 @@ int main(int argc, char *argv[])
                 printf("Sample rate: %i\nHz", test.samp_rate);
                 break;
 
+            case 'i':
+                test.freq_step =
+                    str2bladerf_frequency(optarg, 1, UINT64_MAX, &ok);
+                if (!ok) {
+                    fprintf(stderr, "Invalid frequency increment: %s\n", optarg);
+                    return -1;
+                }
+                printf("Frequency increment: %" PRIu64 " Hz\n", test.freq_step);
+                break;
+
             case 'v':
                 log_level = str2loglevel(optarg, &ok);
                 if (!ok) {
@@ -142,6 +153,7 @@ int main(int argc, char *argv[])
                 printf("  -r, --rx                  Receive mode. Can't be combined with --tx.\n");
                 printf("  -f, --frequency <freq>    Set the initial frequency (in Hz).\n");
                 printf("  -s, --sample-rate <rate>  Set the initial sample rate (in Hz).\n");
+                printf("  -i, --increment <freq>    Set frequency increment for h/l keys (default: 5 MHz).\n");
                 printf("  -w, --wave <type>         Set TX waveform: cw (default) or fs4.\n");
                 printf("  -v, --verbosity <level>   Set the libbladeRF verbosity level (e.g., verbose, debug).\n");
                 printf("  -h, --help                Display this help text and exit.\n");
