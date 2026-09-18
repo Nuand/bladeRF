@@ -39,35 +39,14 @@
     } \
 } while (0)
 
-static int init_sync(struct bladerf *dev)
-{
-    int status;
-    const unsigned int num_buffers   = 512;
-    const unsigned int buffer_size   = 16*2048; /* Must be a multiple of 1024 */
-    const unsigned int num_transfers = 64;
-    const unsigned int timeout_ms    = 3500;
-
-    CHECK(bladerf_sync_config(dev, BLADERF_RX_X1, BLADERF_FORMAT_SC16_Q11,
-                              num_buffers, buffer_size, num_transfers,
-                              timeout_ms));
-
-    CHECK(bladerf_sync_config(dev, BLADERF_TX_X1, BLADERF_FORMAT_SC16_Q11,
-                              num_buffers, buffer_size, num_transfers,
-                              timeout_ms));
-
-out:
-    return status;
-}
-
 int main(int argc, char *argv[]) {
     int status;
-    struct bladerf *dev;
+    struct bladerf *dev = NULL;
     char *devstr = NULL;
     const char *rx_cal_file = "rx_sweep.csv";
     const char *tx_cal_file = "tx_sweep.csv";
     bladerf_channel ch;
 
-    const struct bladerf_range *freq_range;
     const bladerf_gain TARGET_GAIN = 30;
     bladerf_gain gain;
     bladerf_gain gain_expected;
@@ -94,9 +73,7 @@ int main(int argc, char *argv[]) {
     /**
      * Monitor calibrated gain over frequency
      */
-    CHECK(init_sync(dev));
     CHECK(bladerf_set_gain(dev, ch, TARGET_GAIN));
-
     CHECK(bladerf_enable_module(dev, ch, true));
     for (size_t entry_idx = 0; entry_idx < cal[ch]->n_entries; entry_idx++) {
         CHECK(bladerf_set_frequency(dev, ch, cal[ch]->entries[entry_idx].freq));
@@ -109,6 +86,7 @@ int main(int argc, char *argv[]) {
             fprintf(stderr, "   Target gain:     %i\n", TARGET_GAIN);
             fprintf(stderr, "   Gain correction: %f\n", cal[ch]->entries[entry_idx].gain_corr);
             fprintf(stderr, "   Expected gain:   %i\n", gain_expected);
+            status = EXIT_FAILURE;
             goto out;
         }
 
@@ -116,9 +94,9 @@ int main(int argc, char *argv[]) {
         fflush(stdout);
     }
     printf("\n");
+    CHECK(bladerf_enable_module(dev, ch, false));
 
     ch = BLADERF_CHANNEL_RX(0);
-    bladerf_get_frequency_range(dev, ch, &freq_range);
     CHECK(bladerf_set_gain(dev, ch, TARGET_GAIN));
     CHECK(bladerf_enable_module(dev, ch, true));
     for (size_t entry_idx = 0; entry_idx < cal[ch]->n_entries; entry_idx++) {
@@ -132,6 +110,7 @@ int main(int argc, char *argv[]) {
             fprintf(stderr, "   Target gain:     %i\n", TARGET_GAIN);
             fprintf(stderr, "   Gain correction: %f\n", cal[ch]->entries[entry_idx].gain_corr);
             fprintf(stderr, "   Expected gain:   %i\n", gain_expected);
+            status = EXIT_FAILURE;
             goto out;
         }
 
@@ -167,6 +146,7 @@ int main(int argc, char *argv[]) {
             fprintf(stderr, "   Target gain:     %i\n", g);
             fprintf(stderr, "   Expected gain:   %i\n", gain_expected);
             fprintf(stderr, "   Actual gain:     %i\n", gain);
+            status = EXIT_FAILURE;
             goto out;
         }
 
@@ -174,8 +154,13 @@ int main(int argc, char *argv[]) {
         fflush(stdout);
     }
     printf("\n");
+    CHECK(bladerf_enable_module(dev, ch, false));
 
 out:
+    if (dev != NULL) {
+        bladerf_enable_module(dev, BLADERF_CHANNEL_TX(0), false);
+        bladerf_enable_module(dev, BLADERF_CHANNEL_RX(0), false);
+    }
     bladerf_close(dev);
     return status;
 }
