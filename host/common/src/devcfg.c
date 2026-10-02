@@ -76,15 +76,6 @@
 #define OPTION_SYNC_TIMEOUT     0x95
 #define OPTION_ENABLE_XB200     0x96
 
-static const numeric_suffix hz_suffixes[] = {
-    { "K",   1000 },
-    { "KHz", 1000 },
-    { "M",   1000000 },
-    { "MHz", 1000000 },
-    { "G",   1000000000 },
-    { "GHz", 1000000000 },
-};
-
 static const struct option devcfg_long_options[] =
 {
     { "help",                 no_argument,        0,  OPTION_HELP },
@@ -271,12 +262,8 @@ int devcfg_handle_args(int argc, char **argv, const char *option_str,
                 break;
 
             case OPTION_FREQUENCY:
-                config->rx_frequency =
-                    str2uint_suffix(optarg,
-                                    freq_min,
-                                    BLADERF_FREQUENCY_MAX,
-                                    hz_suffixes, ARRAY_SIZE(hz_suffixes),
-                                    &ok);
+                config->rx_frequency = str2bladerf_frequency(
+                    optarg, freq_min, BLADERF_FREQUENCY_MAX, &ok);
 
                 if (!ok) {
                     fprintf(stderr, "Invalid frequency: %s\n", optarg);
@@ -287,12 +274,8 @@ int devcfg_handle_args(int argc, char **argv, const char *option_str,
                 break;
 
             case OPTION_RX_FREQUENCY:
-                config->rx_frequency =
-                    str2uint_suffix(optarg,
-                                    freq_min,
-                                    BLADERF_FREQUENCY_MAX,
-                                    hz_suffixes, ARRAY_SIZE(hz_suffixes),
-                                    &ok);
+                config->rx_frequency = str2bladerf_frequency(
+                    optarg, freq_min, BLADERF_FREQUENCY_MAX, &ok);
 
                 if (!ok) {
                     fprintf(stderr, "Invalid RX frequency: %s\n", optarg);
@@ -301,12 +284,8 @@ int devcfg_handle_args(int argc, char **argv, const char *option_str,
                 break;
 
             case OPTION_TX_FREQUENCY:
-                config->tx_frequency =
-                    str2uint_suffix(optarg,
-                                    freq_min,
-                                    BLADERF_FREQUENCY_MAX,
-                                    hz_suffixes, ARRAY_SIZE(hz_suffixes),
-                                    &ok);
+                config->tx_frequency = str2bladerf_frequency(
+                    optarg, freq_min, BLADERF_FREQUENCY_MAX, &ok);
 
                 if (!ok) {
                     fprintf(stderr, "Invalid TX frequency: %s\n", optarg);
@@ -316,11 +295,8 @@ int devcfg_handle_args(int argc, char **argv, const char *option_str,
 
             case OPTION_SAMPLERATE:
                 config->rx_samplerate =
-                    str2uint_suffix(optarg,
-                                    BLADERF_SAMPLERATE_MIN,
-                                    BLADERF_SAMPLERATE_REC_MAX,
-                                    hz_suffixes, ARRAY_SIZE(hz_suffixes),
-                                    &ok);
+                    str2bladerf_frequency(optarg, BLADERF_SAMPLERATE_MIN,
+                                          BLADERF_SAMPLERATE_REC_MAX, &ok);
                 if (!ok) {
                     fprintf(stderr, "Invalid sample rate: %s\n", optarg);
                     return -1;
@@ -331,11 +307,8 @@ int devcfg_handle_args(int argc, char **argv, const char *option_str,
 
             case OPTION_RX_SAMPLERATE:
                 config->rx_samplerate =
-                    str2uint_suffix(optarg,
-                                    BLADERF_SAMPLERATE_MIN,
-                                    BLADERF_SAMPLERATE_REC_MAX,
-                                    hz_suffixes, ARRAY_SIZE(hz_suffixes),
-                                    &ok);
+                    str2bladerf_frequency(optarg, BLADERF_SAMPLERATE_MIN,
+                                          BLADERF_SAMPLERATE_REC_MAX, &ok);
                 if (!ok) {
                     fprintf(stderr, "Invalid RX sample rate: %s\n", optarg);
                     return -1;
@@ -344,11 +317,8 @@ int devcfg_handle_args(int argc, char **argv, const char *option_str,
 
             case OPTION_TX_SAMPLERATE:
                 config->tx_samplerate =
-                    str2uint_suffix(optarg,
-                                    BLADERF_SAMPLERATE_MIN,
-                                    BLADERF_SAMPLERATE_REC_MAX,
-                                    hz_suffixes, ARRAY_SIZE(hz_suffixes),
-                                    &ok);
+                    str2bladerf_frequency(optarg, BLADERF_SAMPLERATE_MIN,
+                                          BLADERF_SAMPLERATE_REC_MAX, &ok);
                 if (!ok) {
                     fprintf(stderr, "Invalid TX sample rate: %s\n", optarg);
                     return -1;
@@ -356,12 +326,8 @@ int devcfg_handle_args(int argc, char **argv, const char *option_str,
                 break;
 
             case OPTION_BANDWIDTH:
-                config->rx_bandwidth =
-                    str2uint_suffix(optarg,
-                                    BLADERF_BANDWIDTH_MIN,
-                                    BLADERF_BANDWIDTH_MAX,
-                                    hz_suffixes, ARRAY_SIZE(hz_suffixes),
-                                    &ok);
+                config->rx_bandwidth = str2bladerf_frequency(
+                    optarg, BLADERF_BANDWIDTH_MIN, BLADERF_BANDWIDTH_MAX, &ok);
                 if (!ok) {
                     fprintf(stderr, "Invalid bandwidth: %s\n", optarg);
                     return -1;
@@ -371,12 +337,8 @@ int devcfg_handle_args(int argc, char **argv, const char *option_str,
                 break;
 
             case OPTION_RX_BANDWIDTH:
-                config->rx_bandwidth =
-                    str2uint_suffix(optarg,
-                                    BLADERF_BANDWIDTH_MIN,
-                                    BLADERF_BANDWIDTH_MAX,
-                                    hz_suffixes, ARRAY_SIZE(hz_suffixes),
-                                    &ok);
+                config->rx_bandwidth = str2bladerf_frequency(
+                    optarg, BLADERF_BANDWIDTH_MIN, BLADERF_BANDWIDTH_MAX, &ok);
                 if (!ok) {
                     fprintf(stderr, "Invalid RX bandwidth: %s\n", optarg);
                     return -1;
@@ -384,12 +346,8 @@ int devcfg_handle_args(int argc, char **argv, const char *option_str,
                 break;
 
             case OPTION_TX_BANDWIDTH:
-                config->tx_bandwidth =
-                    str2uint_suffix(optarg,
-                                    BLADERF_BANDWIDTH_MIN,
-                                    BLADERF_BANDWIDTH_MAX,
-                                    hz_suffixes, ARRAY_SIZE(hz_suffixes),
-                                    &ok);
+                config->tx_bandwidth = str2bladerf_frequency(
+                    optarg, BLADERF_BANDWIDTH_MIN, BLADERF_BANDWIDTH_MAX, &ok);
                 if (!ok) {
                     fprintf(stderr, "Invalid TX bandwidth: %s\n", optarg);
                     return -1;

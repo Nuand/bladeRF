@@ -27,6 +27,9 @@
  * THE SOFTWARE.
  */
 
+#include <inttypes.h>
+
+#include "conversions.h"
 #include "host_config.h"
 #include "parse.h"
 
@@ -178,6 +181,36 @@ bool test_csv2int()
 int main(int argc, char *argv[])
 {
     size_t bad = 0;
+    const struct {
+        const char *input;
+        bladerf_frequency min;
+        bladerf_frequency max;
+        bladerf_frequency output;
+        bool ok;
+    } frequency_tests[] = {
+        { "915000000", 1, UINT64_MAX, 915000000, true },
+        { "1k", 1, UINT64_MAX, 1000, true },
+        { "1kHz", 1, UINT64_MAX, 1000, true },
+        { "1M", 1, UINT64_MAX, 1000000, true },
+        { "915MHz", 1, UINT64_MAX, 915000000, true },
+        { "6G", 1, UINT64_MAX, UINT64_C(6000000000), true },
+        { "2.4GHz", 1, UINT64_MAX, UINT64_C(2400000000), true },
+        { "1KHZ", 1, UINT64_MAX, 1000, true },
+        { "1mhz", 1, UINT64_MAX, 1000000, true },
+        { "1ghz", 1, UINT64_MAX, 1000000000, true },
+        { "61.44M", 1, UINT32_MAX, 61440000, true },
+        { "6.144e6", 1, UINT32_MAX, 6144000, true },
+        { "0", 0, UINT64_MAX, 0, true },
+        { "0", 1, UINT64_MAX, 0, false },
+        { "1M", 1000000, 1000000, 1000000, true },
+        { "999999", 1000000, UINT32_MAX, 0, false },
+        { "1000001", 0, 1000000, 0, false },
+        { "6G", 0, UINT32_MAX, 0, false },
+        { "", 0, UINT64_MAX, 0, false },
+        { "MHz", 0, UINT64_MAX, 0, false },
+        { "1Mi", 0, UINT64_MAX, 0, false },
+        { "1MHzjunk", 0, UINT64_MAX, 0, false },
+    };
 
     printf("*** testing csv2int ***\n");
     if (test_csv2int()) {
@@ -185,6 +218,22 @@ int main(int argc, char *argv[])
     } else {
         printf("*** testing csv2int: FAILED ***\n");
         ++bad;
+    }
+
+    printf("*** testing str2bladerf_frequency ***\n");
+    for (size_t i = 0; i < ARRAY_SIZE(frequency_tests); ++i) {
+        bool ok;
+        bladerf_frequency freq = str2bladerf_frequency(
+            frequency_tests[i].input, frequency_tests[i].min,
+            frequency_tests[i].max, &ok);
+
+        if (ok != frequency_tests[i].ok || freq != frequency_tests[i].output) {
+            printf("str2bladerf_frequency: '%s': expected %" PRIu64
+                   " (ok=%d), got %" PRIu64 " (ok=%d)\n",
+                   frequency_tests[i].input, frequency_tests[i].output,
+                   frequency_tests[i].ok, freq, ok);
+            ++bad;
+        }
     }
 
     return bad;

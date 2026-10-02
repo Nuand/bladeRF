@@ -393,6 +393,22 @@ uint64_t str2uint64_suffix(const char *str,
                            bool *ok);
 
 /**
+ * Convert a frequency string with an optional k, M, G, kHz, MHz, or GHz
+ * suffix to Hz and check its bounds.
+ *
+ * @param[in]   str         String to convert
+ * @param[in]   min         Value below this is bad
+ * @param[in]   max         Value above this is bad
+ * @param[out]  ok          True if conversion and bounds check did not fail
+ *
+ * @return A frequency in Hz
+ */
+bladerf_frequency str2bladerf_frequency(const char *str,
+                                        bladerf_frequency min,
+                                        bladerf_frequency max,
+                                        bool *ok);
+
+/**
  * Convert a string to a boolean
  *
  * @param[in]	str	String to convert

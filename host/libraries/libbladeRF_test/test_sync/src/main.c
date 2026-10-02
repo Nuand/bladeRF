@@ -65,17 +65,6 @@ const struct option long_options[] = {
     { 0,                0,                  0,  0   },
 };
 
-const struct numeric_suffix freq_suffixes[] = {
-    { "K",   1000 },
-    { "kHz", 1000 },
-    { "M",   1000000 },
-    { "MHz", 1000000 },
-    { "G",   1000000000 },
-    { "GHz", 1000000000 },
-};
-
-const unsigned int num_freq_suffixes = sizeof(freq_suffixes) / sizeof(freq_suffixes[0]);
-
 const struct numeric_suffix size_suffixes[] = {
     { "K",  1024 },
     { "M",  1024 * 1024 },
@@ -193,12 +182,9 @@ int handle_cmdline(int argc, char *argv[], struct test_params *p)
                 break;
 
             case 's':
-                p->samplerate = str2uint_suffix(optarg,
-                                                BLADERF_SAMPLERATE_MIN,
-                                                BLADERF_SAMPLERATE_REC_MAX,
-                                                freq_suffixes,
-                                                num_freq_suffixes,
-                                                &ok);
+                p->samplerate =
+                    str2bladerf_frequency(optarg, BLADERF_SAMPLERATE_MIN,
+                                          BLADERF_SAMPLERATE_REC_MAX, &ok);
                 if (!ok) {
                     log_error("Invalid sample rate: %s\n", optarg);
                     return -1;
@@ -206,12 +192,8 @@ int handle_cmdline(int argc, char *argv[], struct test_params *p)
                 break;
 
             case 'f':
-                p->frequency = str2uint_suffix(optarg,
-                                               BLADERF_FREQUENCY_MIN,
-                                               BLADERF_FREQUENCY_MAX,
-                                               freq_suffixes,
-                                               num_freq_suffixes,
-                                               &ok);
+                p->frequency = str2bladerf_frequency(
+                    optarg, BLADERF_FREQUENCY_MIN, BLADERF_FREQUENCY_MAX, &ok);
                 if (!ok) {
                     log_error("Invalid frequency: %s\n", optarg);
                     return -1;

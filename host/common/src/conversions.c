@@ -705,6 +705,23 @@ uint64_t str2uint64_suffix(const char *str,
     return 0;
 }
 
+bladerf_frequency str2bladerf_frequency(const char *str,
+                                        bladerf_frequency min,
+                                        bladerf_frequency max,
+                                        bool *ok)
+{
+    static numeric_suffix const suffixes[] = {
+        { "G", 1000 * 1000 * 1000 },
+        { "GHz", 1000 * 1000 * 1000 },
+        { "M", 1000 * 1000 },
+        { "MHz", 1000 * 1000 },
+        { "k", 1000 },
+        { "kHz", 1000 },
+    };
+
+    return str2uint64_suffix(str, min, max, suffixes, ARRAY_SIZE(suffixes), ok);
+}
+
 int str2bool(const char *str, bool *val)
 {
     unsigned int i;

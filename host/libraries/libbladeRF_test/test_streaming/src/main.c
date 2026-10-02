@@ -58,7 +58,7 @@ void print_config(const test_config *config, const char *device_string, const ch
 
 
 // Define suffix table for engineering notation
-static const struct numeric_suffix freq_suffixes[] = {
+static const struct numeric_suffix count_suffixes[] = {
     { "K", 1000 },
     { "k", 1000 },
     { "M", 1000000 },
@@ -180,8 +180,8 @@ int main(int argc, char *argv[])
                 break;
             case 'n':
                 config.num_samples = str2uint64_suffix(
-                    optarg, 1, UINT64_MAX, freq_suffixes,
-                    sizeof(freq_suffixes) / sizeof(freq_suffixes[0]), &ok);
+                    optarg, 1, UINT64_MAX, count_suffixes,
+                    sizeof(count_suffixes) / sizeof(count_suffixes[0]), &ok);
                 if (!ok) {
                     fprintf(stderr, "Invalid number of samples: %s\n", optarg);
                     exit(EXIT_FAILURE);
@@ -199,9 +199,8 @@ int main(int argc, char *argv[])
                 config.format = BLADERF_FORMAT_SC16_Q11_META;
                 break;
             case 's':
-                config.sample_rate = str2uint64_suffix(
-                    optarg, 0, UINT64_MAX, freq_suffixes,
-                    sizeof(freq_suffixes) / sizeof(freq_suffixes[0]), &ok);
+                config.sample_rate =
+                    str2bladerf_frequency(optarg, 0, UINT64_MAX, &ok);
                 if (!ok) {
                     fprintf(stderr, "Invalid sample rate: %s\n", optarg);
                     exit(EXIT_FAILURE);
