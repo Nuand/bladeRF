@@ -59,7 +59,7 @@ static inline char * zeroize_next_delimiter(char *line)
     size_t len, i;
     char * next_cmd = NULL;
     bool got_delimeter = false;
-    bool in_quote = false;
+    char quote_char = '\0';
 
     assert(line != NULL);
 
@@ -67,12 +67,24 @@ static inline char * zeroize_next_delimiter(char *line)
 
     for (i = 0; i < len && got_delimeter == false; i++) {
         switch(line[i]) {
+            case '\'':
             case '"':
-                in_quote = !in_quote;
+                if (quote_char == '\0') {
+                    quote_char = line[i];
+                } else if (quote_char == line[i]) {
+                    quote_char = '\0';
+                }
+                break;
+
+            case '#':
+                if (quote_char == '\0' &&
+                    (i == 0 || strchr(" \t\r\n", line[i - 1]) != NULL)) {
+                    return NULL;
+                }
                 break;
 
             case COMMAND_DELIMITER:
-                if (in_quote == false) {
+                if (quote_char == '\0') {
                     got_delimeter = true;
                     line[i] = '\0';
 
@@ -89,7 +101,7 @@ static inline char * zeroize_next_delimiter(char *line)
         }
     }
 
-    /* We don't need to worry about the state of in_quote before returning,
+    /* We don't need to worry about the state of quote_char before returning,
      * as the next stage of command execution will check for and report
      * unterminated quotes. */
 
