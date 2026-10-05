@@ -37,6 +37,7 @@
 #include <limits.h>
 #include <fstream>
 
+#define TEST_CLI cli
 #define TEST_LIBBLADERF libbladeRF
 #define TEST_XB200 xb200
 #define BLADERF_QUARTUS_CI_DIR "bladeRF/hdl/quartus/"
@@ -56,6 +57,18 @@ int status = 0;
             "vsim -c -do \"do test.do vsim nuand." #test_name " " #tb_args " " #run_time_us "\""); \
         EXPECT_EQ(status, 0); \
     }
+
+TEST(TEST_CLI, echo) {
+    FILE *output = popen("\"" BLADERF_CLI_TEST_INPUT
+                         "\" exec 'echo \"Hello World\"' quit", "r");
+    ASSERT_NE(nullptr, output);
+    char line[sizeof("Hello World\n")] = {};
+    EXPECT_NE(nullptr, fgets(line, sizeof(line), output));
+    EXPECT_STREQ("Hello World\n", line);
+    EXPECT_EQ(EOF, fgetc(output));
+    status = pclose(output);
+    ASSERT_EQ(0, status);
+}
 
 TEST(TEST_LIBBLADERF, version) {
     status = std::system("./output/libbladeRF_test_version");

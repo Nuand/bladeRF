@@ -108,6 +108,7 @@ if(BUILD_BLADERF_CLI_INTERACTIVE_HELP)
     add_custom_command(
         OUTPUT src/cmd/doc/cmd_help.h src/cmd/doc/cmd_help.man
         DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/cmd/doc/generate.bash
+                ${CMAKE_CURRENT_SOURCE_DIR}/src/cmd/doc/interactive-help.md
         COMMAND ${BASH_EXECUTABLE}
             ${CMAKE_CURRENT_SOURCE_DIR}/src/cmd/doc/generate.bash
                 --pandoc=${PANDOC_EXECUTABLE}
@@ -285,6 +286,21 @@ if(LIBC_VERSION)
 endif()
 
 target_link_libraries(bladeRF-cli ${CLI_LINK_LIBRARIES})
+
+set(BLADERF_CLI_TEST_SOURCE ${BLADERF_CLI_SOURCE})
+list(REMOVE_ITEM BLADERF_CLI_TEST_SOURCE src/main.c)
+add_executable(bladeRF-cli_test_input EXCLUDE_FROM_ALL
+    test/test_input.c ${BLADERF_CLI_TEST_SOURCE}
+)
+target_link_libraries(bladeRF-cli_test_input ${CLI_LINK_LIBRARIES})
+add_dependencies(bladeRF-cli_test_input bladeRF-cli)
+
+if(TARGET libbladeRF_test_regression)
+    add_dependencies(libbladeRF_test_regression bladeRF-cli_test_input)
+    target_compile_definitions(libbladeRF_test_regression PRIVATE
+        BLADERF_CLI_TEST_INPUT="$<TARGET_FILE:bladeRF-cli_test_input>"
+    )
+endif()
 
 ################################################################################
 # Man pages

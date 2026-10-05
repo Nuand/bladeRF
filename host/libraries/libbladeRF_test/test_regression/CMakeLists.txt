@@ -46,6 +46,7 @@ add_custom_target(test
                   COMMAND ${CMAKE_COMMAND} -E echo ""
                   COMMAND ${CMAKE_COMMAND} -E echo "Available test targets:"
                   COMMAND ${CMAKE_COMMAND} -E echo "  make test_all        - Run all tests"
+                  COMMAND ${CMAKE_COMMAND} -E echo "  make test_cli        - Run tests with filter 'cli*'"
                   COMMAND ${CMAKE_COMMAND} -E echo "  make test_hdl        - Run tests with filter 'hdl*'"
                   COMMAND ${CMAKE_COMMAND} -E echo "  make test_libbladeRF - Run tests with filter 'libbladeRF*'"
                   COMMAND ${CMAKE_COMMAND} -E echo "  make test_synthesis  - Run tests with filter 'synthesize*'"
@@ -67,6 +68,11 @@ add_custom_target(test_hdl
 
 add_custom_target(test_libbladeRF
                   COMMAND ${PROJECT_NAME} --gtest_filter="libbladeRF*" --gtest_output="json"
+                  DEPENDS ${PROJECT_NAME}
+                  WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+
+add_custom_target(test_cli
+                  COMMAND ${PROJECT_NAME} --gtest_filter="cli*" --gtest_output="json"
                   DEPENDS ${PROJECT_NAME}
                   WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
 
