@@ -44,19 +44,27 @@ static int tx_task_exec_running(struct rxtx_data *tx, struct cli_state *s)
 {
     int status = 0;
     unsigned int samples_per_buffer;
-    int16_t *tx_buffer;
+    int8_t *tx_buffer;
     struct tx_params *tx_params = tx->params;
     unsigned int repeats_remaining;
     unsigned int delay_us;
-    unsigned int delay_samples;
-    unsigned int delay_samples_remaining;
+    uint64_t delay_samples;
+    uint64_t delay_samples_remaining;
+    bool dual_channel;
     bool repeat_infinite;
     unsigned int timeout_ms;
     bladerf_sample_rate sample_rate = 0;
     int i;
+    size_t sample_size;
 
     enum state { INIT, READ_FILE, DELAY, PAD_TRAILING, DONE };
     enum state state = INIT;
+
+    if (s->sample_format == BLADERF_FORMAT_SC8_Q7) {
+        sample_size = sizeof(int8_t);
+    } else {
+        sample_size = sizeof(int16_t);
+    }
 
     /* Fetch the parameters required for the TX operation */
     MUTEX_LOCK(&tx->param_lock);
@@ -69,6 +77,7 @@ static int tx_task_exec_running(struct rxtx_data *tx, struct cli_state *s)
     MUTEX_LOCK(&tx->data_mgmt.lock);
     samples_per_buffer = (unsigned int)tx->data_mgmt.samples_per_buffer;
     timeout_ms         = tx->data_mgmt.timeout_ms;
+    dual_channel       = tx->data_mgmt.layout == BLADERF_TX_X2;
     MUTEX_UNLOCK(&tx->data_mgmt.lock);
 
     for (i = 0; i < RXTX_MAX_CHANNELS; ++i) {
@@ -89,11 +98,14 @@ static int tx_task_exec_running(struct rxtx_data *tx, struct cli_state *s)
     }
 
     /* Compute delay time as a sample count */
-    delay_samples = (unsigned int)((uint64_t)sample_rate * delay_us / 1000000);
+    delay_samples = (uint64_t)sample_rate * delay_us / 1000000;
+    if (dual_channel) {
+        delay_samples *= 2;
+    }
     delay_samples_remaining = delay_samples;
 
     /* Allocate a buffer to hold each block of samples to transmit */
-    tx_buffer = (int16_t *)malloc(samples_per_buffer * 2 * sizeof(int16_t));
+    tx_buffer = malloc(samples_per_buffer * 2 * sample_size);
     if (tx_buffer == NULL) {
         status = CLI_RET_MEM;
         set_last_error(&tx->last_error, ETYPE_ERRNO,
@@ -105,7 +117,7 @@ static int tx_task_exec_running(struct rxtx_data *tx, struct cli_state *s)
     while (state != DONE && status == 0) {
         unsigned char requests;
         unsigned int buffer_samples_remaining = samples_per_buffer;
-        int16_t *tx_buffer_current            = tx_buffer;
+        int8_t *tx_buffer_current             = tx_buffer;
 
         /* Stop stream on STOP or SHUTDOWN, but only clear STOP. This will keep
          * the SHUTDOWN request around so we can read it when determining
@@ -127,7 +139,7 @@ static int tx_task_exec_running(struct rxtx_data *tx, struct cli_state *s)
 
                     /* Read from the input file */
                     samples_populated =
-                        fread(tx_buffer_current, 2 * sizeof(int16_t),
+                        fread(tx_buffer_current, 2 * sample_size,
                               buffer_samples_remaining, tx->file_mgmt.file);
 
                     assert(samples_populated <= UINT_MAX);
@@ -164,13 +176,13 @@ static int tx_task_exec_running(struct rxtx_data *tx, struct cli_state *s)
                 case DELAY:
                     /* Insert as many zeros as are necessary to realize the
                      * specified repeat delay */
-                    samples_populated = uint_min(buffer_samples_remaining,
-                                                 delay_samples_remaining);
+                    samples_populated = (size_t)u64_min(
+                        buffer_samples_remaining, delay_samples_remaining);
 
                     memset(tx_buffer_current, 0,
-                           samples_populated * 2 * sizeof(uint16_t));
+                           samples_populated * 2 * sample_size);
 
-                    delay_samples_remaining -= (unsigned int)samples_populated;
+                    delay_samples_remaining -= samples_populated;
 
                     if (delay_samples_remaining == 0) {
                         state = READ_FILE;
@@ -180,7 +192,7 @@ static int tx_task_exec_running(struct rxtx_data *tx, struct cli_state *s)
                 case PAD_TRAILING:
                     /* Populate the remainder of the buffer with zeros */
                     memset(tx_buffer_current, 0,
-                           buffer_samples_remaining * 2 * sizeof(uint16_t));
+                           buffer_samples_remaining * 2 * sample_size);
 
                     state = DONE;
                     break;
@@ -190,10 +202,8 @@ static int tx_task_exec_running(struct rxtx_data *tx, struct cli_state *s)
                     break;
             }
 
-            /* Advance the buffer pointer.
-             * Remember, two int16_t's make up 1 sample in the SC16Q11 format */
             buffer_samples_remaining -= (unsigned int)samples_populated;
-            tx_buffer_current += (2 * samples_populated);
+            tx_buffer_current += (samples_populated * 2 * sample_size);
         }
 
         /* If there were no errors, transmit the data buffer */
@@ -211,7 +221,7 @@ static int tx_task_exec_running(struct rxtx_data *tx, struct cli_state *s)
         const unsigned int num_buffers = tx->data_mgmt.num_buffers;
         unsigned int i;
 
-        memset(tx_buffer, 0, samples_per_buffer * 2 * sizeof(int16_t));
+        memset(tx_buffer, 0, samples_per_buffer * 2 * sample_size);
         for (i = 0; i < (num_buffers + 1) && status == 0; i++) {
             status = bladerf_sync_tx(s->dev, tx_buffer, samples_per_buffer,
                                      NULL, timeout_ms);
