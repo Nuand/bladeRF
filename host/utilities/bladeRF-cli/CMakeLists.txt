@@ -295,6 +295,12 @@ add_executable(bladeRF-cli_test_input EXCLUDE_FROM_ALL
 target_link_libraries(bladeRF-cli_test_input ${CLI_LINK_LIBRARIES})
 add_dependencies(bladeRF-cli_test_input bladeRF-cli)
 
+add_executable(bladeRF-cli_test_rxtx_wait EXCLUDE_FROM_ALL
+    test/test_rxtx_wait.c ${BLADERF_CLI_TEST_SOURCE}
+)
+target_link_libraries(bladeRF-cli_test_rxtx_wait ${CLI_LINK_LIBRARIES})
+add_dependencies(bladeRF-cli_test_rxtx_wait bladeRF-cli)
+
 if(TARGET libbladeRF_test_regression)
     add_dependencies(libbladeRF_test_regression bladeRF-cli_test_input bladeRF-cli)
     target_compile_definitions(libbladeRF_test_regression PRIVATE

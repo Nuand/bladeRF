@@ -34,7 +34,9 @@ if [[ $1 == --error-lines ]]; then
         : > "$TEST_DIR/script"
         for ((i=1; i<line; i++)); do echo '# comment' >> "$TEST_DIR/script"; done
         echo invalid-command >> "$TEST_DIR/script"
-        (cd "$TEST_DIR" && "$@" script script) >"$TEST_DIR/stdout" 2>"$TEST_DIR/stderr"
+        if (cd "$TEST_DIR" && "$@" script script) >"$TEST_DIR/stdout" 2>"$TEST_DIR/stderr"; then
+            exit 1
+        fi
         grep -F "Unrecognized command (script:$line): invalid-command" "$TEST_DIR/stderr"
         printf 'run script\nquit\n' | (cd "$TEST_DIR" && "$@" stdin) \
             >"$TEST_DIR/stdout" 2>"$TEST_DIR/stderr"
