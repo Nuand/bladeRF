@@ -99,6 +99,12 @@ TEST(TEST_CLI, tx_sample_size) {
     ASSERT_EQ(0, status);
 }
 
+TEST(TEST_CLI, flash_image_serial) {
+    status = std::system("bash \"" BLADERF_CLI_TEST_FLASH_SERIAL "\" \""
+                         BLADERF_CLI_TEST_INPUT "\"");
+    ASSERT_EQ(0, status);
+}
+
 TEST(TEST_LIBBLADERF, version) {
     status = std::system("./output/libbladeRF_test_version");
     ASSERT_EQ(0, status);
