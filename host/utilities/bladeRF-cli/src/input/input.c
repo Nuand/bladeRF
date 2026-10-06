@@ -141,6 +141,9 @@ int input_loop(struct cli_state *s, bool interactive)
             assert(line != NULL);
         } else {
             line = input_get_line(CLI_DEFAULT_PROMPT);
+            if (line) {
+                cli_script_bump_line_count(s->scripts);
+            }
         }
 
         if (!line && !s->exec_from_cmdline) {
@@ -231,11 +234,6 @@ int input_loop(struct cli_state *s, bool interactive)
                 !s->exec_from_cmdline && !cli_script_loaded(s->scripts)) {
                 status = CLI_RET_QUIT;
             }
-
-        } else {
-            /* Keep track our our script line count so we can report where
-             * an error occurred. */
-            cli_script_bump_line_count(s->scripts);
         }
     }
 
