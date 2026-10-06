@@ -1052,6 +1052,7 @@ int rxtx_apply_channels(struct cli_state *s,
 
     assert(nchans <= RXTX_MAX_CHANNELS);
 
+    MUTEX_LOCK(&s->dev_lock);
     MUTEX_LOCK(&rxtx->param_lock);
     for (i = 0; i < nchans; ++i) {
         if (rxtx->channel_enable[i]) {
@@ -1059,9 +1060,7 @@ int rxtx_apply_channels(struct cli_state *s,
                                           ? BLADERF_CHANNEL_TX(i)
                                           : BLADERF_CHANNEL_RX(i);
 
-            MUTEX_LOCK(&s->dev_lock);
             status = bladerf_enable_module(s->dev, channel, enable);
-            MUTEX_UNLOCK(&s->dev_lock);
 
             if (status < 0) {
                 set_last_error(&rxtx->last_error, ETYPE_BLADERF, status);
@@ -1071,6 +1070,7 @@ int rxtx_apply_channels(struct cli_state *s,
         }
     }
     MUTEX_UNLOCK(&rxtx->param_lock);
+    MUTEX_UNLOCK(&s->dev_lock);
 
     return status;
 }
