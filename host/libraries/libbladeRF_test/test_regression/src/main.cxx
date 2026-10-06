@@ -76,6 +76,12 @@ TEST(TEST_CLI, comments) {
     ASSERT_EQ(0, status);
 }
 
+TEST(TEST_CLI, bitmode_format) {
+    status = std::system("bash \"" BLADERF_CLI_TEST_BITMODE "\" \""
+                         BLADERF_CLI_TEST_COMMANDS "\"");
+    ASSERT_EQ(0, status);
+}
+
 TEST(TEST_LIBBLADERF, version) {
     status = std::system("./output/libbladeRF_test_version");
     ASSERT_EQ(0, status);
