@@ -342,10 +342,8 @@ error:
 void sync_deinit(struct bladerf_sync *sync)
 {
     if (sync->initialized) {
-        if ((sync->stream_config.layout & BLADERF_DIRECTION_MASK) == BLADERF_TX) {
-            async_submit_stream_buffer(sync->worker->stream,
-                                       BLADERF_STREAM_SHUTDOWN, NULL, 0, false);
-        }
+        async_submit_stream_buffer(sync->worker->stream,
+                                   BLADERF_STREAM_SHUTDOWN, NULL, 0, false);
 
         sync_worker_deinit(sync->worker, &sync->buf_mgmt.lock,
                            &sync->buf_mgmt.buf_ready);

@@ -1038,6 +1038,7 @@ static void LIBUSB_CALL lusb_stream_cb(struct libusb_transfer *transfer)
     struct bladerf_metadata metadata;
     struct lusb_stream_data *stream_data = stream->backend_data;
     size_t transfer_i;
+    bool cancel_pending = false;
 
     /* Currently unused - zero out for out own debugging sanity... */
     memset(&metadata, 0, sizeof(metadata));
@@ -1052,6 +1053,8 @@ static void LIBUSB_CALL lusb_stream_cb(struct libusb_transfer *transfer)
         log_error("Unable to find transfer\n");
         stream->state = STREAM_SHUTTING_DOWN;
     } else {
+        cancel_pending = stream_data->transfer_status[transfer_i] ==
+                         TRANSFER_CANCEL_PENDING;
         stream_data->transfer_status[transfer_i] = TRANSFER_AVAIL;
         stream_data->num_avail++;
         COND_SIGNAL(&stream->can_submit_buffer);
@@ -1086,6 +1089,9 @@ static void LIBUSB_CALL lusb_stream_cb(struct libusb_transfer *transfer)
                 break;
 
             case LIBUSB_TRANSFER_TIMED_OUT:
+                if (cancel_pending) {
+                    break;
+                }
                 log_error("Transfer timed out for %s buffer %p\n\r",
                           (stream->layout & BLADERF_DIRECTION_MASK) == BLADERF_TX ? "TX" : "RX",
                           transfer->buffer);
@@ -1416,6 +1422,7 @@ int lusb_submit_stream_buffer(void *driver, struct bladerf_stream *stream,
             stream->state = STREAM_DONE;
         } else {
             stream->state = STREAM_SHUTTING_DOWN;
+            cancel_all_transfers(stream);
         }
 
         return 0;
