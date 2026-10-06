@@ -37,6 +37,9 @@ struct rxtx_data;
  */
 struct rxtx_data *rxtx_data_alloc(bladerf_direction dir);
 
+void rxtx_update_file_format(struct rxtx_data *rxtx,
+                             bladerf_format sample_format);
+
 /**
  * Startup the RX or TX task.
  * The task will enter and wait in an idle state on success.

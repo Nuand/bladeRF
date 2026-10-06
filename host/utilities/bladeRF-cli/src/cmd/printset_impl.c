@@ -1370,6 +1370,9 @@ int set_bitmode(struct cli_state *state, int argc, char **argv)
         goto out;
     }
 
+    rxtx_update_file_format(state->rx, state->sample_format);
+    rxtx_update_file_format(state->tx, state->sample_format);
+
 out:
     print_bitmode(state, 0, NULL);
     return rv;

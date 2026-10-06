@@ -153,6 +153,20 @@ void rxtx_set_file_format(struct rxtx_data *rxtx, enum rxtx_fmt format)
     MUTEX_UNLOCK(&rxtx->file_mgmt.file_meta_lock);
 }
 
+void rxtx_update_file_format(struct rxtx_data *rxtx,
+                             bladerf_format sample_format)
+{
+    MUTEX_LOCK(&rxtx->file_mgmt.file_meta_lock);
+    if (rxtx->file_mgmt.format != RXTX_FMT_CSV) {
+        if (sample_format == BLADERF_FORMAT_SC8_Q7) {
+            rxtx->file_mgmt.format = RXTX_FMT_BIN_SC8Q7;
+        } else {
+            rxtx->file_mgmt.format = RXTX_FMT_BIN_SC16Q11;
+        }
+    }
+    MUTEX_UNLOCK(&rxtx->file_mgmt.file_meta_lock);
+}
+
 void rxtx_submit_request(struct rxtx_data *rxtx, unsigned char req)
 {
     MUTEX_LOCK(&rxtx->task_mgmt.lock);
