@@ -220,8 +220,20 @@ static int _do_set_bandwidth(struct cli_state *state,
     bw = str2bladerf_frequency(arg, range->min, range->max, &ok);
 
     if (!ok) {
-        cli_err_nnl(state, __FUNCTION__, "Invalid bandwidth (%s)\n", arg);
-        rv = CLI_RET_INVPARAM;
+        uint64_t parsed =
+            str2bladerf_frequency(arg, 0, UINT64_MAX, &ok);
+
+        if (ok) {
+            cli_err(state, "Error",
+                    "Invalid bandwidth %" PRIu64
+                    " Hz, allowable range is [%.0f, %.0f] Hz.\n",
+                    parsed, range->min * range->scale,
+                    range->max * range->scale);
+        } else {
+            cli_err(state, "Error", "Invalid bandwidth value: %s\n", arg);
+        }
+
+        rv = CLI_RET_CMD_HANDLED;
         goto out;
     }
 
@@ -1483,17 +1495,39 @@ static int _do_set_samplerate(struct cli_state *state,
 
     struct bladerf_rational_rate *rate = (struct bladerf_rational_rate *)arg;
     struct bladerf_rational_rate actual;
+    struct bladerf_range const *range = NULL;
     bladerf_feature feature;
+    long double requested;
 
     const char *settext =
         "  Setting %s sample rate - requested: I=%9" PRIu64 " N=%" PRIu64 "/D=%" PRIu64
-        "Hz, actual: I=%9" PRIu64 " N=%" PRIu64 "/D=%" PRIu64 "Hz\n";
+        "Hz, actual: I=%9" PRIu64 " N=%" PRIu64 "/D=%" PRIu64
+        "Hz (Range: [%.0f, %.0f])\n";
 
     const char *samplewarning =
         "\n"
         "  Warning: The provided sample rate may result in timeouts with the\n"
         "           current %s connection. A SuperSpeed connection or a lower\n"
         "           sample rate are recommended.\n";
+
+    status = bladerf_get_sample_rate_range(state->dev, ch, &range);
+    if (status < 0) {
+        *err = status;
+        rv   = CLI_RET_LIBBLADERF;
+        goto out;
+    }
+
+    requested = rate->integer + (long double)rate->num / rate->den;
+    if (requested < range->min * range->scale ||
+        requested > range->max * range->scale) {
+        cli_err(state, "Error",
+                "Invalid sample rate %.18Lg Hz, allowable range is "
+                "[%.0f, %.0f] Hz.\n",
+                requested, range->min * range->scale,
+                range->max * range->scale);
+        rv = CLI_RET_CMD_HANDLED;
+        goto out;
+    }
 
     status = bladerf_set_rational_sample_rate(state->dev, ch, rate, &actual);
 
@@ -1505,7 +1539,8 @@ static int _do_set_samplerate(struct cli_state *state,
 
     bladerf_get_feature(state->dev, &feature);
     printf(settext, channel2str(ch), rate->integer, rate->num, rate->den,
-           actual.integer, actual.num, actual.den);
+           actual.integer, actual.num, actual.den, range->min * range->scale,
+           range->max * range->scale);
 
     /* Discontinuities have been reported for 2.0 on Intel
      * controllers above 6MHz. */
@@ -1538,9 +1573,9 @@ int set_samplerate(struct cli_state *state, int argc, char **argv)
         "Setting the sample rate first addresses an optional RX or TX\n"
         "channel. Omitting the channel will set both of the channels.\n"
         "\n"
-        "In the case of a whole integer sample rate, only the integer portion\n"
-        "is required in the command. In the case of a fractional rate, the\n"
-        "numerator follows the integer portion followed by the denominator.\n"
+        "A whole integer sample rate only requires the integer portion.\n"
+        "Devices that support rational sample rates also accept a numerator\n"
+        "followed by a denominator after the integer portion.\n"
         "\n"
         "Examples:\n"
         "\n"
@@ -1548,9 +1583,9 @@ int set_samplerate(struct cli_state *state, int argc, char **argv)
         "\n"
         "    set samplerate 4M\n"
         "\n"
-        "  Set the sample rate for both RX and TX to GSM 270833 1/3Hz:\n"
+        "  Set the sample rate for TX to 20MHz:\n"
         "\n"
-        "    set samplerate 270833 1 3\n"
+        "    set samplerate tx 20M\n"
         "\n"
         "  Set the sample rate for RX to 40MHz:\n"
         "\n"
@@ -1634,8 +1669,10 @@ int set_samplerate(struct cli_state *state, int argc, char **argv)
     }
 
     rv = ps_foreach_chan(state, true, true, ch, _do_set_samplerate, &rate);
-    printf("\n  I, N, D are respectively the Integer, Numerator, and Denominator settings for the "
-        "Fractional PLL.\n");
+    if (rv == CLI_RET_OK) {
+        printf("\n  I, N, D are respectively the Integer, Numerator, and "
+               "Denominator settings for the Fractional PLL.\n");
+    }
 
 out:
     return rv;
