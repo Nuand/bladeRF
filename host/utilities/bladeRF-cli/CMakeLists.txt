@@ -301,6 +301,14 @@ add_executable(bladeRF-cli_test_rxtx_wait EXCLUDE_FROM_ALL
 target_link_libraries(bladeRF-cli_test_rxtx_wait ${CLI_LINK_LIBRARIES})
 add_dependencies(bladeRF-cli_test_rxtx_wait bladeRF-cli)
 
+if(LIBEDIT_FOUND)
+    add_executable(bladeRF-cli_test_editline EXCLUDE_FROM_ALL
+        test/test_input_backend.c src/input/editline.c
+    )
+    target_include_directories(bladeRF-cli_test_editline PRIVATE ${LIBEDIT_INCLUDE_DIR})
+    target_link_libraries(bladeRF-cli_test_editline ${LIBEDIT_LIBRARIES})
+endif()
+
 if(TARGET libbladeRF_test_regression)
     add_dependencies(libbladeRF_test_regression
         bladeRF-cli_test_input bladeRF-cli bladeRF-cli_test_rxtx_wait
