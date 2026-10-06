@@ -111,6 +111,7 @@ static inline char * zeroize_next_delimiter(char *line)
 int input_loop(struct cli_state *s, bool interactive)
 {
     char *line;
+    int return_status = 0;
     int status;
     const char *error;
 
@@ -196,6 +197,9 @@ int input_loop(struct cli_state *s, bool interactive)
 
                     /* Quit if we're not supposed to drop to a prompt */
                     if (!interactive) {
+                        if (status != CLI_RET_QUIT) {
+                            return_status = status;
+                        }
                         status = CLI_RET_QUIT;
                     }
 
@@ -239,5 +243,5 @@ int input_loop(struct cli_state *s, bool interactive)
 
     input_deinit();
 
-    return 0;
+    return return_status;
 }

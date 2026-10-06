@@ -816,7 +816,8 @@ int rxtx_handle_wait(struct cli_state *s,
     /* The start cmd should have waited until we entered the RUNNING state */
     state = rxtx_get_state(rxtx);
     if (state != RXTX_STATE_RUNNING) {
-        return 0;
+        status = 0;
+        goto out;
     }
 
     if (argc == 3) {
@@ -869,6 +870,27 @@ int rxtx_handle_wait(struct cli_state *s,
 
     if (status != 0) {
         status = CLI_RET_UNKNOWN;
+    }
+
+out:
+    if (status == 0) {
+        enum error_type error_type;
+        int error;
+
+        get_last_error(&rxtx->last_error, &error_type, &error);
+        if (error != 0) {
+            if (error_type == ETYPE_BLADERF) {
+                s->last_lib_error = error;
+                status = CLI_RET_LIBBLADERF;
+            } else if (error_type == ETYPE_CLI) {
+                status = error;
+            } else if (error_type == ETYPE_ERRNO) {
+                cli_err(s, "Error", "%s\n", strerror(error));
+                status = CLI_RET_UNKNOWN;
+            } else {
+                status = CLI_RET_UNKNOWN;
+            }
+        }
     }
 
     return status;
