@@ -34,6 +34,7 @@ endif(NOT MSVC)
 
 find_program(PANDOC_EXECUTABLE pandoc)
 find_program(BASH_EXECUTABLE bash)
+find_program(VALGRIND_EXECUTABLE valgrind)
 
 if(PANDOC_EXECUTABLE AND BASH_EXECUTABLE)
     set(CAN_BUILD_INTERACTIVE_HELP ON)
@@ -317,6 +318,11 @@ if(LIBEDIT_FOUND)
 endif()
 
 if(TARGET libbladeRF_test_regression)
+    if(VALGRIND_EXECUTABLE)
+        target_compile_definitions(libbladeRF_test_regression PRIVATE
+            BLADERF_CLI_TEST_VALGRIND="${VALGRIND_EXECUTABLE}"
+        )
+    endif()
     add_dependencies(libbladeRF_test_regression
         bladeRF-cli_test_input bladeRF-cli bladeRF-cli_test_rxtx_wait
     )

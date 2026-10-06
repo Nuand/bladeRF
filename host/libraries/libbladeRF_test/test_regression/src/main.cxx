@@ -100,6 +100,30 @@ TEST(TEST_CLI, tx_sample_size) {
     ASSERT_EQ(0, status);
 }
 
+TEST(TEST_CLI, DISABLED_tx_lock_order) {
+#ifdef BLADERF_CLI_TEST_VALGRIND
+    FILE *output = tmpfile();
+    ASSERT_NE(nullptr, output);
+    std::string command = "bash \"" BLADERF_CLI_TEST_TX_SIZE "\" \""
+                          BLADERF_CLI_TEST_VALGRIND
+                          "\" --tool=helgrind --log-fd=" +
+                          std::to_string(fileno(output)) + " \""
+                          BLADERF_CLI_TEST_COMMANDS "\"";
+    status = std::system(command.c_str());
+    EXPECT_EQ(0, status);
+    EXPECT_GT(ftell(output), 0);
+    rewind(output);
+    char line[256];
+    while (fgets(line, sizeof(line), output) != nullptr) {
+        EXPECT_EQ(std::string::npos, std::string(line).find("lock order"))
+            << line;
+    }
+    fclose(output);
+#else
+    GTEST_SKIP() << "Valgrind is unavailable";
+#endif
+}
+
 TEST(TEST_CLI, flash_image_serial) {
     status = std::system("bash \"" BLADERF_CLI_TEST_FLASH_SERIAL "\" \""
                          BLADERF_CLI_TEST_INPUT "\"");
