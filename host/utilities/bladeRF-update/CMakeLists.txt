@@ -4,7 +4,7 @@ project(bladeRF-update C)
 include(FetchContent)
 
 set(INCLUDES
-    ${libbladeRF_SOURCE_DIR}/include
+    ${BLADERF_HOST_LIB_INCLUDE_DIRS}
     ${CMAKE_CURRENT_SOURCE_DIR}/../../common/include
     ${CMAKE_CURRENT_SOURCE_DIR}
 )
@@ -28,10 +28,7 @@ add_executable(bladeRF-update
     ${JSON_C_SOURCES}
 )
 
-# Add libbladeRF to the list of libraries
-list(APPEND LIBS libbladerf_shared)
-
-target_link_libraries(bladeRF-update ${LIBS})
+target_link_libraries(bladeRF-update ${BLADERF_HOST_LIB} ${LIBS})
 target_include_directories(bladeRF-update PUBLIC ${INCLUDES})
 
 install(TARGETS bladeRF-update DESTINATION ${CMAKE_INSTALL_BINDIR})

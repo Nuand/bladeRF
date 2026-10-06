@@ -1,8 +1,24 @@
 cmake_minimum_required(VERSION 3.10...3.27)
 
+option(BUILD_BLADERF_CLI "Build bladeRF-cli" ON)
+option(BUILD_BLADERF_UPDATE "Build bladeRF-update" ON)
+option(BUILD_BLADERF_POWER "Build bladeRF-power" ON)
 option(BUILD_BLADERF_FSK "Build bladeRF FSK" ON)
 
-if(NOT IS_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/bladeRF-fsk/c)
+if(BUILD_BLADERF_CLI OR BUILD_BLADERF_UPDATE OR
+   (NOT MSVC AND (BUILD_BLADERF_POWER OR BUILD_BLADERF_FSK)))
+    if(TARGET libbladerf_shared)
+        set(BLADERF_HOST_LIB libbladerf_shared)
+        set(BLADERF_HOST_LIB_INCLUDE_DIRS ${libbladeRF_SOURCE_DIR}/include)
+    else()
+        find_package(PkgConfig REQUIRED)
+        pkg_check_modules(LIBBLADERF REQUIRED IMPORTED_TARGET libbladeRF)
+        set(BLADERF_HOST_LIB PkgConfig::LIBBLADERF)
+    endif()
+endif()
+
+if(BUILD_BLADERF_FSK AND NOT MSVC AND
+   NOT IS_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/bladeRF-fsk/c)
     message(STATUS "bladeRF-fsk: Attempting to initialize missing submodule")
 
     find_package(Git QUIET)
@@ -19,17 +35,24 @@ if(NOT IS_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/bladeRF-fsk/c)
     endif()
 endif()
 
-if(NOT IS_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/bladeRF-fsk/c)
+if(BUILD_BLADERF_FSK AND NOT MSVC AND
+   NOT IS_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/bladeRF-fsk/c)
     message(FATAL_ERROR "Directory ${CMAKE_CURRENT_SOURCE_DIR}/bladeRF-fsk was not found. "
                         "It appears that this submodule has not been properly "
                         "initialized. Please run 'git submodule init' and "
                         "'git submodule update', and then re-run cmake.")
 endif()
 
-add_subdirectory(bladeRF-cli)
-add_subdirectory(bladeRF-update)
+if(BUILD_BLADERF_CLI)
+    add_subdirectory(bladeRF-cli)
+endif()
+if(BUILD_BLADERF_UPDATE)
+    add_subdirectory(bladeRF-update)
+endif()
 if(NOT MSVC)
-    add_subdirectory(bladeRF-power)
+    if(BUILD_BLADERF_POWER)
+        add_subdirectory(bladeRF-power)
+    endif()
     if(BUILD_BLADERF_FSK)
         add_subdirectory(bladeRF-fsk/c)
     endif()
@@ -40,7 +63,7 @@ endif()
 ################################################################################
 option(INSTALL_SHELL_COMPLETIONS "Install shell completions" ON)
 
-if(INSTALL_SHELL_COMPLETIONS AND UNIX)
+if(BUILD_BLADERF_CLI AND INSTALL_SHELL_COMPLETIONS AND UNIX)
     # Set default paths if not specified
     if(NOT DEFINED BASH_COMPLETION_DIR)
         # List of common bash completion directories to check

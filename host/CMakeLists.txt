@@ -55,6 +55,40 @@ option(TREAT_WARNINGS_AS_ERRORS
        "Treat compiler warnings as errors."
        ON)
 
+option(ENABLE_FULL_HOST_BUILD
+       "Build all bladeRF host components by default."
+       ON)
+
+if(ENABLE_FULL_HOST_BUILD)
+    set(BLADERF_HOST_COMPONENT_DEFAULT ON)
+else()
+    set(BLADERF_HOST_COMPONENT_DEFAULT OFF)
+endif()
+
+option(BUILD_LIBBLADERF
+       "Build the libbladeRF shared library."
+       ${BLADERF_HOST_COMPONENT_DEFAULT})
+
+option(BUILD_BLADERF_CLI
+       "Build the bladeRF-cli utility."
+       ${BLADERF_HOST_COMPONENT_DEFAULT})
+
+option(BUILD_BLADERF_UPDATE
+       "Build the bladeRF-update utility."
+       ${BLADERF_HOST_COMPONENT_DEFAULT})
+
+option(BUILD_BLADERF_POWER
+       "Build the bladeRF-power utility."
+       ${BLADERF_HOST_COMPONENT_DEFAULT})
+
+option(BUILD_BLADERF_FSK
+       "Build the bladeRF-fsk utility."
+       ${BLADERF_HOST_COMPONENT_DEFAULT})
+
+option(BUILD_HOST_COMMON_TESTS
+       "Build host common tests."
+       ${BLADERF_HOST_COMPONENT_DEFAULT})
+
 if(ENABLE_LOG_FILE_INFO)
     add_definitions(-DLOG_INCLUDE_FILE_INFO)
 endif()
@@ -86,7 +120,9 @@ option(BUILD_AD936X_DEBUG
        OFF)
  # We do this prior to the rest of host/common, as the compile options are
 # going to be different.
-add_subdirectory(common/thirdparty/ad936x)
+if(BUILD_LIBBLADERF)
+    add_subdirectory(common/thirdparty/ad936x)
+endif()
 
 ################################################################################
 # Compiler configuration
@@ -212,7 +248,11 @@ endif()
 add_subdirectory(libraries)
 add_subdirectory(misc)
 add_subdirectory(utilities)
-add_subdirectory(common)
+if(BUILD_LIBBLADERF AND BUILD_HOST_COMMON_TESTS)
+    add_subdirectory(common)
+elseif(BUILD_HOST_COMMON_TESTS)
+    message(STATUS "host common tests: disabled (requires BUILD_LIBBLADERF)")
+endif()
 
 ################################################################################
 # Create uninstall target

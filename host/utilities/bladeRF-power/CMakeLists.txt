@@ -18,7 +18,7 @@ find_package(Curses REQUIRED)
 
 include_directories(
     ${BLADERF_HOST_COMMON_INCLUDE_DIRS}
-    ${libbladeRF_SOURCE_DIR}/include
+    ${BLADERF_HOST_LIB_INCLUDE_DIRS}
     ./include)
 
 add_executable(${PROJECT_NAME}
@@ -32,7 +32,7 @@ add_executable(${PROJECT_NAME}
 
 target_compile_options(${PROJECT_NAME} PRIVATE -Wall -Wextra -Werror)
 target_link_libraries(${PROJECT_NAME}
-    libbladerf_shared
+    ${BLADERF_HOST_LIB}
     m
     ${BLADERF_HOST_COMMON_LIBRARIES}
     ${CURSES_LIBRARIES}

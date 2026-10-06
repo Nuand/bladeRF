@@ -144,7 +144,7 @@ set(CLI_INCLUDE_DIRS
        ${CMAKE_CURRENT_BINARY_DIR}/src
        ${CMAKE_CURRENT_BINARY_DIR}/src/cmd
        ${BLADERF_HOST_COMMON_INCLUDE_DIRS}
-       ${libbladeRF_SOURCE_DIR}/include
+       ${BLADERF_HOST_LIB_INCLUDE_DIRS}
        ${BLADERF_FW_COMMON_INCLUDE_DIR}
 )
 
@@ -258,7 +258,7 @@ add_executable(bladeRF-cli ${BLADERF_CLI_SOURCE})
 # Build configuration
 ################################################################################
 set(CLI_LINK_LIBRARIES
-    libbladerf_shared
+    ${BLADERF_HOST_LIB}
     ${CMAKE_THREAD_LIBS_INIT}
 )
 
