@@ -41,6 +41,10 @@ set(SRC
     ${BLADERF_HOST_COMMON_SOURCE_DIR}/conversions.c
 )
 add_executable(${PROJECT_NAME} ${SRC})
+target_compile_definitions(${PROJECT_NAME} PRIVATE
+    BLADERF_TEST_GTEST_SOURCE="${googletest_SOURCE_DIR}"
+    BLADERF_TEST_ABSEIL_SOURCE="${abseil_SOURCE_DIR}"
+)
 
 add_custom_target(test
                   COMMAND ${CMAKE_COMMAND} -E echo ""

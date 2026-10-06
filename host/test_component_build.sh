@@ -28,6 +28,7 @@ set -eu
 COMPONENT_ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 COMPONENT_BUILD=$(mktemp -d /tmp/bladerf-component-test-XXXXXX)
 COMPONENT_MODE=${1:-all}
+COMPONENT_REGRESSION=OFF
 
 trap 'pwd >/dev/null; cmake -E remove_directory "$COMPONENT_BUILD"' EXIT HUP INT TERM
 
@@ -45,6 +46,7 @@ case "$COMPONENT_MODE" in
         COMPONENT_FORBIDDEN='libbladerf_shared|bladeRF-update|bladeRF-power|bladeRF-fsk'
         ;;
     library)
+        COMPONENT_REGRESSION=${BLADERF_TEST_REGRESSION:-OFF}
         COMPONENT_OPTION=BUILD_LIBBLADERF
         COMPONENT_TARGET=libbladerf_shared
         COMPONENT_FORBIDDEN='bladeRF-cli|bladeRF-update|bladeRF-power|bladeRF-fsk'
@@ -58,7 +60,11 @@ esac
 cmake -S "$COMPONENT_ROOT/host" -B "$COMPONENT_BUILD" \
     -DENABLE_FULL_HOST_BUILD=OFF \
     -D"$COMPONENT_OPTION"=ON \
-    -DTEST_LIBBLADERF=OFF \
+    -DTEST_LIBBLADERF="$COMPONENT_REGRESSION" \
+    -DTEST_REGRESSION="$COMPONENT_REGRESSION" \
+    -DINSTALL_GTEST=OFF \
+    -DFETCHCONTENT_SOURCE_DIR_GOOGLETEST="${BLADERF_TEST_GTEST:-}" \
+    -DFETCHCONTENT_SOURCE_DIR_ABSEIL="${BLADERF_TEST_ABSEIL:-}" \
     -DBUILD_DOCUMENTATION=OFF \
     -DINSTALL_UDEV_RULES=OFF \
     -DINSTALL_SHELL_COMPLETIONS=OFF \
@@ -84,6 +90,11 @@ fi
 
 cmake --build "$COMPONENT_BUILD" --target "$COMPONENT_TARGET" \
     --parallel "${COMPONENT_JOBS:-4}"
+
+if [ "$COMPONENT_REGRESSION" = ON ]; then
+    cmake --build "$COMPONENT_BUILD" --target libbladeRF_test_regression \
+        --parallel "${COMPONENT_JOBS:-4}"
+fi
 
 if [ "$COMPONENT_MODE" = library ] && [ -n "${COMPONENT_PREFIX:-}" ]; then
     cmake --install "$COMPONENT_BUILD"

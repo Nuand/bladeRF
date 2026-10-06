@@ -58,6 +58,7 @@ int status = 0;
         EXPECT_EQ(status, 0); \
     }
 
+#ifdef BLADERF_CLI_TEST_INPUT
 TEST(TEST_CLI, echo) {
     FILE *output = popen("\"" BLADERF_CLI_TEST_INPUT
                          "\" exec 'echo \"Hello World\"' quit", "r");
@@ -115,7 +116,10 @@ TEST(TEST_CLI, libedit_script) {
 }
 
 TEST(TEST_CLI, component_build) {
-    status = std::system("sh \"" BLADERF_HOST_TEST_COMPONENT "\"");
+    status = std::system("BLADERF_TEST_REGRESSION=ON "
+                         "BLADERF_TEST_GTEST=\"" BLADERF_TEST_GTEST_SOURCE
+                         "\" BLADERF_TEST_ABSEIL=\"" BLADERF_TEST_ABSEIL_SOURCE
+                         "\" sh \"" BLADERF_HOST_TEST_COMPONENT "\"");
     ASSERT_EQ(0, status);
 }
 
@@ -123,6 +127,7 @@ TEST(TEST_CLI, input_selection) {
     status = std::system("bash \"" BLADERF_CLI_TEST_SELECTION "\"");
     ASSERT_EQ(0, status);
 }
+#endif
 
 TEST(TEST_LIBBLADERF, version) {
     status = std::system("./output/libbladeRF_test_version");
