@@ -32,6 +32,8 @@
 EditLine *el = NULL;
 History *hist = NULL;
 char *last_line = NULL;
+static FILE *input = NULL;
+static char line_buf[CLI_MAX_LINE_LEN + 1];
 
 static char* bladerf_prompt(EditLine *el) {
     static char prompt[] = CLI_DEFAULT_PROMPT;
@@ -42,10 +44,12 @@ int input_init()
 {
     HistEvent ev;
     input_deinit();
+    input = stdin;
     el = el_init("bladeRF-cli", stdin, stdout, stderr);
     hist = history_init();
     if (el && hist) {
         if (history(hist, &ev, H_SETSIZE, CLI_MAX_HIST_LEN) < 0 ||
+            el_set(el, EL_EDITOR, "emacs") ||
             el_set(el, EL_PROMPT, bladerf_prompt) ||
             el_set(el, EL_HIST, history, hist)) {
             input_deinit();
@@ -80,6 +84,15 @@ char * input_get_line(const char *prompt)
 
     if (last_line) {
         free(last_line);
+        last_line = NULL;
+    }
+
+    if (fileno(input) != 0) {
+        if (fgets(line_buf, sizeof(line_buf), input)) {
+            line_buf[strcspn(line_buf, "\r\n")] = '\0';
+            return line_buf;
+        }
+        return NULL;
     }
 
     ret = el_gets(el, &count);
@@ -98,9 +111,7 @@ char * input_get_line(const char *prompt)
 
 int input_set_input(FILE *file)
 {
-    if (el_set(el, EL_SETFP, 0, file)) {
-        return CLI_RET_UNKNOWN;
-    }
+    input = file;
     return 0;
 }
 
