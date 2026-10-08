@@ -299,6 +299,7 @@ if(TARGET libbladeRF_test_regression)
     add_dependencies(libbladeRF_test_regression bladeRF-cli_test_input)
     target_compile_definitions(libbladeRF_test_regression PRIVATE
         BLADERF_CLI_TEST_INPUT="$<TARGET_FILE:bladeRF-cli_test_input>"
+        BLADERF_CLI_TEST_COMMENTS="${CMAKE_CURRENT_SOURCE_DIR}/test/test_comments.sh"
     )
 endif()
 
