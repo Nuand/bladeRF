@@ -114,6 +114,11 @@ TEST(TEST_CLI, libedit_script) {
 #endif
 }
 
+TEST(TEST_CLI, component_build) {
+    status = std::system("sh \"" BLADERF_HOST_TEST_COMPONENT "\"");
+    ASSERT_EQ(0, status);
+}
+
 TEST(TEST_LIBBLADERF, version) {
     status = std::system("./output/libbladeRF_test_version");
     ASSERT_EQ(0, status);

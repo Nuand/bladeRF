@@ -320,6 +320,7 @@ if(TARGET libbladeRF_test_regression)
         bladeRF-cli_test_input bladeRF-cli bladeRF-cli_test_rxtx_wait
     )
     target_compile_definitions(libbladeRF_test_regression PRIVATE
+        BLADERF_HOST_TEST_COMPONENT="${CMAKE_CURRENT_SOURCE_DIR}/../../test_component_build.sh"
         BLADERF_CLI_TEST_FLASH_SERIAL="${CMAKE_CURRENT_SOURCE_DIR}/test/test_flash_image_serial.sh"
         BLADERF_CLI_TEST_TX_SIZE="${CMAKE_CURRENT_SOURCE_DIR}/test/test_tx_sample_size.sh"
         BLADERF_CLI_TEST_WAIT="$<TARGET_FILE:bladeRF-cli_test_rxtx_wait>"
