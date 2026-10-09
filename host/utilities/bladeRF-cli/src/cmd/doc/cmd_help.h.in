@@ -711,8 +711,9 @@
   "                    buffers parameter.\n" \
   "\n" \
   "            timeout Data stream timeout. With no suffix, the default unit is\n" \
-  "                    ms. The default value is 1000 ms (1 s). Valid suffixes\n" \
-  "                    are ms and s.\n" \
+  "                    ms. The default value is 1000 ms (1 s), or 10000 ms (10\n" \
+  "                    s) when a trigger is armed. An explicitly configured\n" \
+  "                    timeout takes precedence. Valid suffixes are ms and s.\n" \
   "\n" \
   "            channel Comma-delimited list of physical RF channels to use\n" \
   "  ---------------------------------------------------------------------------\n" \
@@ -884,8 +885,10 @@
   "                    parameter.\n" \
   "\n" \
   "            timeout Data stream timeout. With no suffix, the default unit is\n" \
-  "                    ms. The default value is 1000 ms (1 s). Valid suffixes\n" \
-  "                    are 'ms' and 's'.\n" \
+  "                    ms. The default value is 1000 ms (1 s), or 10000 ms (10\n" \
+  "                    s) when a trigger is armed. An explicitly configured\n" \
+  "                    timeout takes precedence. Valid suffixes are 'ms' and\n" \
+  "                    's'.\n" \
   "\n" \
   "            channel Comma-delimited list of physical RF channels to use\n" \
   "  ---------------------------------------------------------------------------\n" \

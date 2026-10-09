@@ -412,6 +412,7 @@ struct rxtx_data *rxtx_data_alloc(bladerf_direction dir)
     ret->data_mgmt.samples_per_buffer = 32 * 1024;
     ret->data_mgmt.num_transfers      = 16;
     ret->data_mgmt.timeout_ms         = 1000;
+    ret->data_mgmt.timeout_configured = false;
     ret->data_mgmt.layout = rxtx_is_tx(dir) ? BLADERF_TX_X1 : BLADERF_RX_X1;
 
     MUTEX_INIT(&ret->data_mgmt.lock);
@@ -602,7 +603,8 @@ int rxtx_handle_config_param(struct cli_state *s,
                 status = CLI_RET_INVPARAM;
             } else {
                 MUTEX_LOCK(&rxtx->data_mgmt.lock);
-                rxtx->data_mgmt.timeout_ms = tmp;
+                rxtx->data_mgmt.timeout_ms         = tmp;
+                rxtx->data_mgmt.timeout_configured = true;
                 MUTEX_UNLOCK(&rxtx->data_mgmt.lock);
                 status = 1;
             }
@@ -710,6 +712,11 @@ int rxtx_cmd_start_check(struct cli_state *s,
 {
     int status = CLI_RET_UNKNOWN;
     bool have_file;
+    bool trigger_armed = false;
+    bool trigger_fired;
+    bool trigger_fire_requested;
+    unsigned int timeout_ms;
+    struct bladerf_trigger trigger;
 
     if (rxtx_get_state(rxtx) != RXTX_STATE_IDLE) {
         return CLI_RET_STATE;
@@ -726,6 +733,39 @@ int rxtx_cmd_start_check(struct cli_state *s,
         }
 
         if (status == 0) {
+            status = bladerf_trigger_init(
+                s->dev, dir_to_ch(rxtx->direction, 0),
+                BLADERF_TRIGGER_MINI_EXP_1, &trigger);
+
+            if (status == 0) {
+                status = bladerf_trigger_state(
+                    s->dev, &trigger, &trigger_armed, &trigger_fired,
+                    &trigger_fire_requested, NULL, NULL);
+            }
+
+            if (status == BLADERF_ERR_UNSUPPORTED) {
+                status = 0;
+            } else if (status != 0) {
+                log_warning("Could not read %s trigger state: %s\n", argv0,
+                            bladerf_strerror(status));
+                status = 0;
+            }
+
+            MUTEX_LOCK(&rxtx->data_mgmt.lock);
+            if (!rxtx->data_mgmt.timeout_configured) {
+                rxtx->data_mgmt.timeout_ms = 1000;
+                if (trigger_armed) {
+                    rxtx->data_mgmt.timeout_ms = 10000;
+                }
+            }
+            timeout_ms = rxtx->data_mgmt.timeout_ms;
+            MUTEX_UNLOCK(&rxtx->data_mgmt.lock);
+
+            if (trigger_armed) {
+                printf("\n  Trigger armed: stream timeout is %u ms.\n\n",
+                       timeout_ms);
+            }
+
             check_samplerate(s, rxtx);
         }
     }

@@ -1023,7 +1023,9 @@ T{
 T}@T{
 Data stream timeout.
 With no suffix, the default unit is \f[C]ms\f[].
-The default value is 1000 ms (1 s).
+The default value is 1000 ms (1 s), or 10000 ms (10 s) when a trigger is
+armed.
+An explicitly configured timeout takes precedence.
 Valid suffixes are \f[C]ms\f[] and \f[C]s\f[].
 T}
 T{
@@ -1335,7 +1337,9 @@ T{
 T}@T{
 Data stream timeout.
 With no suffix, the default unit is ms.
-The default value is 1000 ms (1 s).
+The default value is 1000 ms (1 s), or 10000 ms (10 s) when a trigger is
+armed.
+An explicitly configured timeout takes precedence.
 Valid suffixes are \[aq]ms\[aq] and \[aq]s\[aq].
 T}
 T{

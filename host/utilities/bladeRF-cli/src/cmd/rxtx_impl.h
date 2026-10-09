@@ -83,6 +83,7 @@ struct data_mgmt {
     unsigned int samples_per_buffer; /* Size of each buffer (in samples) */
     unsigned int num_transfers;      /* # of transfers to use in the stream */
     unsigned int timeout_ms;         /* Stream timeout, in ms */
+    bool timeout_configured;         /* User provided a stream timeout */
     bladerf_channel_layout layout;   /* Channel layout (SISO vs MIMO, etc) */
 };
 
