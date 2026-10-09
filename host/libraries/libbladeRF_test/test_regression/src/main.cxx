@@ -119,6 +119,11 @@ TEST(TEST_CLI, component_build) {
     ASSERT_EQ(0, status);
 }
 
+TEST(TEST_CLI, input_selection) {
+    status = std::system("bash \"" BLADERF_CLI_TEST_SELECTION "\"");
+    ASSERT_EQ(0, status);
+}
+
 TEST(TEST_LIBBLADERF, version) {
     status = std::system("./output/libbladeRF_test_version");
     ASSERT_EQ(0, status);
