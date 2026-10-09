@@ -100,7 +100,7 @@ TEST(TEST_CLI, tx_sample_size) {
     ASSERT_EQ(0, status);
 }
 
-TEST(TEST_CLI, DISABLED_tx_lock_order) {
+TEST(TEST_CLI, tx_lock_order) {
 #ifdef BLADERF_CLI_TEST_VALGRIND
     FILE *output = tmpfile();
     ASSERT_NE(nullptr, output);
