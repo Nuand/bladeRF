@@ -93,6 +93,12 @@ TEST(TEST_CLI, stream_errors) {
     ASSERT_EQ(0, status);
 }
 
+TEST(TEST_CLI, tx_sample_size) {
+    status = std::system("bash \"" BLADERF_CLI_TEST_TX_SIZE "\" \""
+                         BLADERF_CLI_TEST_COMMANDS "\"");
+    ASSERT_EQ(0, status);
+}
+
 TEST(TEST_LIBBLADERF, version) {
     status = std::system("./output/libbladeRF_test_version");
     ASSERT_EQ(0, status);
