@@ -302,8 +302,11 @@ target_link_libraries(bladeRF-cli_test_rxtx_wait ${CLI_LINK_LIBRARIES})
 add_dependencies(bladeRF-cli_test_rxtx_wait bladeRF-cli)
 
 if(TARGET libbladeRF_test_regression)
-    add_dependencies(libbladeRF_test_regression bladeRF-cli_test_input bladeRF-cli)
+    add_dependencies(libbladeRF_test_regression
+        bladeRF-cli_test_input bladeRF-cli bladeRF-cli_test_rxtx_wait
+    )
     target_compile_definitions(libbladeRF_test_regression PRIVATE
+        BLADERF_CLI_TEST_WAIT="$<TARGET_FILE:bladeRF-cli_test_rxtx_wait>"
         BLADERF_CLI_TEST_COMMANDS="$<TARGET_FILE:bladeRF-cli>"
         BLADERF_CLI_TEST_RANGE="${CMAKE_CURRENT_SOURCE_DIR}/test/test_range_errors.sh"
         BLADERF_CLI_TEST_BITMODE="${CMAKE_CURRENT_SOURCE_DIR}/test/test_bitmode_format.sh"

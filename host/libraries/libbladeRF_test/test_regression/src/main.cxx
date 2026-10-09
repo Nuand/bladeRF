@@ -88,6 +88,11 @@ TEST(TEST_CLI, range_errors) {
     ASSERT_EQ(0, status);
 }
 
+TEST(TEST_CLI, stream_errors) {
+    status = std::system("\"" BLADERF_CLI_TEST_WAIT "\"");
+    ASSERT_EQ(0, status);
+}
+
 TEST(TEST_LIBBLADERF, version) {
     status = std::system("./output/libbladeRF_test_version");
     ASSERT_EQ(0, status);
