@@ -307,6 +307,12 @@ if(LIBEDIT_FOUND)
     )
     target_include_directories(bladeRF-cli_test_editline PRIVATE ${LIBEDIT_INCLUDE_DIR})
     target_link_libraries(bladeRF-cli_test_editline ${LIBEDIT_LIBRARIES})
+    if(TARGET libbladeRF_test_regression)
+        add_dependencies(libbladeRF_test_regression bladeRF-cli_test_editline)
+        target_compile_definitions(libbladeRF_test_regression PRIVATE
+            BLADERF_CLI_TEST_EDITLINE="$<TARGET_FILE:bladeRF-cli_test_editline>"
+        )
+    endif()
 endif()
 
 if(TARGET libbladeRF_test_regression)

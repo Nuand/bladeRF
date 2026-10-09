@@ -105,6 +105,15 @@ TEST(TEST_CLI, flash_image_serial) {
     ASSERT_EQ(0, status);
 }
 
+TEST(TEST_CLI, libedit_script) {
+#ifdef BLADERF_CLI_TEST_EDITLINE
+    status = std::system("\"" BLADERF_CLI_TEST_EDITLINE "\"");
+    ASSERT_EQ(0, status);
+#else
+    GTEST_SKIP() << "libedit is unavailable";
+#endif
+}
+
 TEST(TEST_LIBBLADERF, version) {
     status = std::system("./output/libbladeRF_test_version");
     ASSERT_EQ(0, status);
