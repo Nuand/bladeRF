@@ -34,6 +34,7 @@ set(SRC
 )
 add_executable(${PROJECT_NAME} ${SRC})
 target_compile_definitions(${PROJECT_NAME} PRIVATE
+    BLADERF_HIL_CAPTURE_DIR="${CMAKE_BINARY_DIR}/hil-captures"
     BLADERF_TEST_GTEST_SOURCE="${googletest_SOURCE_DIR}"
 )
 
@@ -61,6 +62,7 @@ add_custom_target(test
                   COMMAND ${CMAKE_COMMAND} -E echo "Available test targets:"
                   COMMAND ${CMAKE_COMMAND} -E echo "  make test_all        - Run all tests"
                   COMMAND ${CMAKE_COMMAND} -E echo "  make test_cli        - Run tests with filter 'cli*'"
+                  COMMAND ${CMAKE_COMMAND} -E echo "  make test_hil        - Run selected two-device hardware tests"
                   COMMAND ${CMAKE_COMMAND} -E echo "  make test_hdl        - Run tests with filter 'hdl*'"
                   COMMAND ${CMAKE_COMMAND} -E echo "  make test_libbladeRF - Run tests with filter 'libbladeRF*'"
                   COMMAND ${CMAKE_COMMAND} -E echo "  make test_synthesis  - Run tests with filter 'synthesize*'"
@@ -89,6 +91,21 @@ add_custom_target(test_cli
                   COMMAND ${PROJECT_NAME} --gtest_filter="cli*" --gtest_output="json"
                   DEPENDS ${PROJECT_NAME}
                   WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+
+set(BLADERF_HIL_DEVICES "" CACHE STRING
+    "Optional two full serials for test_hil; defaults to first two discovered")
+set(BLADERF_HIL_ENV)
+if(BLADERF_HIL_DEVICES)
+    list(APPEND BLADERF_HIL_ENV "BLADERF_HIL_DEVICES=${BLADERF_HIL_DEVICES}")
+endif()
+
+add_custom_target(test_hil
+                  COMMAND ${CMAKE_COMMAND} -E env ${BLADERF_HIL_ENV}
+                          $<TARGET_FILE:${PROJECT_NAME}>
+                          --gtest_filter="iq_mode/hil_corrections.*:hil.*" --gtest_output="json:hil.json"
+                  DEPENDS ${PROJECT_NAME}
+                  WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
+                  USES_TERMINAL)
 
 add_custom_target(test_synthesis
                   COMMAND ${PROJECT_NAME} --gtest_filter="environment.synthesis"
@@ -124,8 +141,6 @@ if(NOT DEFINED BUILD_BLADERF_CLI OR BUILD_BLADERF_CLI)
         USES_TERMINAL)
     if(NOT TARGET test_hil)
         add_custom_target(test_hil DEPENDS test_cli_hil)
-    else()
-        add_dependencies(test_hil test_cli_hil)
     endif()
 endif()
 

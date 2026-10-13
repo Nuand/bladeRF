@@ -48,6 +48,12 @@
  * From common.h
  ******************************************************************************/
 
+#define AD936X_REG_TX_ENABLE_FILTER_CTRL 0x002
+#define AD936X_REG_RX_ENABLE_FILTER_CTRL 0x003
+#define AD936X_THB2_EN (1 << 3)
+#define AD936X_THB1_EN (1 << 2)
+#define AD936X_RHB2_EN (1 << 3)
+
 #define AD936X_REG_TX1_OUT_1_PHASE_CORR 0x08E
 #define AD936X_REG_TX1_OUT_1_GAIN_CORR 0x08F
 #define AD936X_REG_TX2_OUT_1_PHASE_CORR 0x090

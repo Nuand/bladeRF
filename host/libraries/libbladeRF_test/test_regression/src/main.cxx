@@ -33,21 +33,21 @@
 #include <stdlib.h>
 #include <limits.h>
 #include <fstream>
+#include <cctype>
+#include <algorithm>
+#include <string>
+#include <array>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <complex>
+#include <filesystem>
+#include <sstream>
+#include <thread>
+#include <bladeRF2.h>
 #ifdef __linux__
 #include <unistd.h>
 #endif
-#include <bladeRF2.h>
-#include <cctype>
-#include <thread>
-#include <sstream>
-#include <filesystem>
-#include <complex>
-#include <cmath>
-#include <chrono>
-#include <atomic>
-#include <array>
-#include <algorithm>
-#include <string>
 
 #define TEST_CLI cli
 #define TEST_LIBBLADERF libbladeRF
@@ -131,6 +131,7 @@ TEST(TEST_CLI, input_selection) {
     ASSERT_EQ(0, status);
 }
 #endif
+
 
 class hil : public ::testing::Test {
 protected:
@@ -287,8 +288,12 @@ protected:
         tx_samples.assign(8192 * 4, 0);
         const int16_t tone[8] = {2047, 0, 0, 2047, -2047, 0, 0, -2047};
         for (size_t frame = 0; frame < 8192; ++frame) {
-            tx_samples[frame * 4 + lane * 2] = tone[(frame % 4) * 2];
-            tx_samples[frame * 4 + lane * 2 + 1] = tone[(frame % 4) * 2 + 1];
+            for (int ch = 0; ch < 2; ++ch) {
+                if (lane < 0 || lane == ch) {
+                    tx_samples[frame * 4 + ch * 2] = tone[(frame % 4) * 2];
+                    tx_samples[frame * 4 + ch * 2 + 1] = tone[(frame % 4) * 2 + 1];
+                }
+            }
         }
         ASSERT_EQ(0, bladerf_sync_config(device, BLADERF_TX_X2,
                      BLADERF_FORMAT_SC16_Q11, 16, 8192, 8, 3000));
@@ -324,12 +329,13 @@ protected:
         if (result != 0) {
             return {};
         }
-        std::filesystem::create_directories("hil-captures");
+        std::filesystem::create_directories(BLADERF_HIL_CAPTURE_DIR);
         const std::string name = std::string(
             ::testing::UnitTest::GetInstance()->current_test_info()->name()) +
             "-" + serials[receiver] + "-" +
             std::to_string(capture_index++) + ".sc16";
-        std::ofstream output("hil-captures/" + name, std::ios::binary);
+        std::ofstream output(std::string(BLADERF_HIL_CAPTURE_DIR) + "/" + name,
+                             std::ios::binary);
         output.write(reinterpret_cast<const char *>(samples.data()),
                      samples.size() * sizeof(samples[0]));
         EXPECT_TRUE(output.good());
@@ -564,6 +570,164 @@ TEST_F(hil, cli_tx_lock_order) {
 #endif
 
 
+TEST_F(hil, gain_isolation) {
+    for (size_t sender = 0; sender < 2; ++sender) {
+        const size_t receiver = 1 - sender;
+        auto *tx = devices[sender];
+        auto *rx = devices[receiver];
+        for (int lane = 0; lane < 2; ++lane) {
+            configure(tx, 2000000);
+            ASSERT_FALSE(HasFatalFailure());
+            configure(rx, 2000000);
+            ASSERT_FALSE(HasFatalFailure());
+            ASSERT_EQ(0, bladerf_sync_config(rx, BLADERF_RX_X2,
+                         BLADERF_FORMAT_SC16_Q11, 16, 8192, 8, 3000));
+            start_tx(sender, lane);
+            ASSERT_FALSE(HasFatalFailure());
+            ASSERT_EQ(0, bladerf_enable_module(rx, BLADERF_CHANNEL_TX(lane), true));
+            ASSERT_EQ(0, bladerf_enable_module(rx, BLADERF_CHANNEL_TX(lane), false));
+            ASSERT_EQ(0, bladerf_enable_module(rx, BLADERF_CHANNEL_RX(0), true));
+            ASSERT_EQ(0, bladerf_enable_module(rx, BLADERF_CHANNEL_RX(1), true));
+            std::vector<int16_t> samples;
+            for (int settle = 0; settle < 8; ++settle) {
+                samples = capture(receiver);
+                ASSERT_FALSE(samples.empty());
+            }
+            const double before = power(samples, lane);
+            ASSERT_GT(before, -60) << "Verify the selected RF cable path";
+            ASSERT_EQ(0, bladerf_set_gain(tx, BLADERF_CHANNEL_TX(lane), 4));
+            bladerf_gain gain;
+            ASSERT_EQ(0, bladerf_get_gain(tx, BLADERF_CHANNEL_TX(lane), &gain));
+            EXPECT_EQ(4, gain);
+            for (int settle = 0; settle < 8; ++settle) {
+                samples = capture(receiver);
+                ASSERT_FALSE(samples.empty());
+            }
+            const double delta = power(samples, lane) - before;
+            EXPECT_NEAR(-6, delta, 1.5);
+            ASSERT_EQ(0, bladerf_set_gain(tx, BLADERF_CHANNEL_TX(lane), 10));
+            for (int settle = 0; settle < 8; ++settle) {
+                samples = capture(receiver);
+                ASSERT_FALSE(samples.empty());
+            }
+            EXPECT_NEAR(0, power(samples, lane) - before, 1.0);
+            RecordProperty("delta_" + std::to_string(sender) + "_" +
+                           std::to_string(lane), std::to_string(delta));
+            stop_tx();
+        }
+    }
+}
+
+TEST_F(hil, oversample_retune) {
+    for (size_t index = 0; index < devices.size(); ++index) {
+        auto *device = devices[index];
+        configure(device, 2000000);
+        ASSERT_FALSE(HasFatalFailure());
+        ASSERT_EQ(0, bladerf_enable_feature(device,
+                                           BLADERF_FEATURE_OVERSAMPLE, true));
+        ASSERT_EQ(0, bladerf_set_frequency(device, BLADERF_CHANNEL_RX(0),
+                                          916000000));
+        bladerf_sample_rate rate;
+        ASSERT_EQ(0, bladerf_get_sample_rate(device, BLADERF_CHANNEL_RX(0),
+                                            &rate));
+        EXPECT_EQ(2000000u, rate);
+        ASSERT_EQ(0, bladerf_set_sample_rate(device, BLADERF_CHANNEL_TX(0),
+                                            96000000, nullptr));
+        ASSERT_EQ(0, bladerf_get_sample_rate(device, BLADERF_CHANNEL_TX(0),
+                                            &rate));
+        ASSERT_EQ(96000000u, rate) << "Rate must be valid before retuning";
+        ASSERT_EQ(0, bladerf_set_frequency(device, BLADERF_CHANNEL_TX(0),
+                                          122657000));
+        ASSERT_EQ(0, bladerf_get_sample_rate(device, BLADERF_CHANNEL_TX(0),
+                                            &rate));
+        EXPECT_EQ(96000000u, rate);
+        RecordProperty("retuned_rate_" + std::to_string(index),
+                       std::to_string(rate));
+    }
+}
+
+TEST_F(hil, rate_configuration) {
+    for (auto *device : devices) {
+        configure(device, 30720000);
+        ASSERT_FALSE(HasFatalFailure());
+        ASSERT_EQ(0, bladerf_enable_feature(device,
+                                           BLADERF_FEATURE_OVERSAMPLE, true));
+        bladerf_sample_rate rate;
+        ASSERT_EQ(0, bladerf_get_sample_rate(device, BLADERF_CHANNEL_TX(0),
+                                            &rate));
+        EXPECT_EQ(30720000u, rate);
+        EXPECT_EQ(BLADERF_ERR_RANGE,
+                  bladerf_set_sample_rate(device, BLADERF_CHANNEL_TX(0),
+                                          2000000, nullptr));
+        ASSERT_EQ(0, bladerf_set_sample_rate(device, BLADERF_CHANNEL_TX(0),
+                                            96000000, nullptr));
+        ASSERT_EQ(0, bladerf_enable_feature(device,
+                                           BLADERF_FEATURE_DEFAULT, true));
+        ASSERT_EQ(0, bladerf_get_sample_rate(device, BLADERF_CHANNEL_TX(0),
+                                            &rate));
+        EXPECT_EQ(96000000u, rate);
+        ASSERT_EQ(0, bladerf_set_sample_rate(device, BLADERF_CHANNEL_TX(0),
+                                            48000000, nullptr));
+        ASSERT_EQ(0, bladerf_get_sample_rate(device, BLADERF_CHANNEL_TX(0),
+                                            &rate));
+        EXPECT_EQ(48000000u, rate);
+    }
+}
+
+TEST_F(hil, rate_transition_minimum) {
+    for (auto *device : devices) {
+        for (unsigned initial : {2000000, 30720000}) {
+            for (bladerf_channel channel :
+                 {BLADERF_CHANNEL_RX(0), BLADERF_CHANNEL_TX(0)}) {
+                configure(device, initial);
+                ASSERT_FALSE(HasFatalFailure());
+                ASSERT_EQ(0, bladerf_enable_feature(device,
+                           BLADERF_FEATURE_OVERSAMPLE, true));
+                ASSERT_EQ(0, bladerf_set_sample_rate(device, channel,
+                                                    6250000, nullptr));
+                bladerf_sample_rate rate;
+                ASSERT_EQ(0, bladerf_get_sample_rate(device, channel, &rate));
+                EXPECT_EQ(6250000u, rate);
+                ASSERT_EQ(0, bladerf_enable_feature(device,
+                           BLADERF_FEATURE_DEFAULT, true));
+                EXPECT_EQ(0, bladerf_set_sample_rate(device, channel,
+                                                    3125000, nullptr));
+                ASSERT_EQ(0, bladerf_get_sample_rate(device, channel, &rate));
+                EXPECT_EQ(3125000u, rate);
+            }
+        }
+    }
+}
+
+TEST_F(hil, rx2_startup) {
+    for (size_t sender = 0; sender < devices.size(); ++sender) {
+        const size_t receiver = 1 - sender;
+        configure(devices[sender], 40000000);
+        ASSERT_FALSE(HasFatalFailure());
+        configure(devices[receiver], 40000000);
+        ASSERT_FALSE(HasFatalFailure());
+        auto *rx = devices[receiver];
+        ASSERT_EQ(0, bladerf_sync_config(rx, BLADERF_RX_X2,
+                     BLADERF_FORMAT_SC16_Q11, 16, 8192, 8, 3500));
+        start_tx(sender, -1);
+        ASSERT_FALSE(HasFatalFailure());
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        ASSERT_EQ(0, bladerf_enable_module(rx, BLADERF_CHANNEL_RX(0), true));
+        ASSERT_EQ(0, bladerf_enable_module(rx, BLADERF_CHANNEL_RX(1), true));
+        const auto samples = capture(receiver, 131072);
+        ASSERT_FALSE(samples.empty());
+        for (int lane = 0; lane < 2; ++lane) {
+            const double early = power(samples, lane, 0, 32768);
+            const double late = power(samples, lane, 32768, 32768);
+            EXPECT_GT(late, -60);
+            EXPECT_GT(early - late, -6);
+            EXPECT_LT(early - late, 3);
+            RecordProperty("startup_delta_" + std::to_string(sender) + "_" +
+                           std::to_string(lane), std::to_string(early - late));
+        }
+        stop_tx();
+    }
+}
 
 TEST(TEST_LIBBLADERF, version) {
     status = std::system("./output/libbladeRF_test_version");

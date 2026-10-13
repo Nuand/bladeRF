@@ -74,6 +74,9 @@ static int bladerf2_read_flash_vctcxo_trim(struct bladerf *dev, uint16_t *trim);
 /* Constants */
 /******************************************************************************/
 
+/* AD9361 SPI data is left-aligned in the backend's 64-bit transfer word. */
+#define AD936X_SPI_FIRST_BYTE_SHIFT 56
+
 // clang-format off
 
 /* REFIN frequency range */
@@ -1027,7 +1030,106 @@ static int bladerf2_set_rational_sample_rate(
                                              &actual_integer_rate));
 
     if (actual != NULL) {
-        CHECK_STATUS(dev->board->get_rational_sample_rate(dev, ch, actual));
+        actual->integer = actual_integer_rate;
+        actual->num     = 0;
+        actual->den     = 1;
+    }
+
+    return 0;
+}
+
+static int bladerf2_set_rfic_register_locked(struct bladerf *dev,
+                                             uint16_t address,
+                                             uint8_t value)
+{
+    uint64_t data = ((uint64_t)value) << AD936X_SPI_FIRST_BYTE_SHIFT;
+
+    address |= AD936X_WRITE | AD936X_CNT(1);
+    CHECK_AD936X(dev->backend->ad9361_spi_write(dev, address, data));
+
+    return 0;
+}
+
+static int bladerf2_configure_oversample(struct bladerf *dev)
+{
+    static struct {
+        uint16_t address;
+        uint8_t value;
+    } const registers[] = {
+        /* RX Enable and Filter Control */
+        { AD936X_REG_RX_ENABLE_FILTER_CTRL, 0xd4 },
+        /* TX Enable and Filter Control */
+        { AD936X_REG_TX_ENABLE_FILTER_CTRL, 0xc0 },
+        { 0x0c2, 0x9f }, /* TX BBF R1 */
+        { 0x0c3, 0x9f }, /* TX BBF R2 */
+        { 0x0c4, 0x9f }, /* TX BBF R3 */
+        { 0x0c5, 0x9f }, /* TX BBF R4 */
+        { 0x0c6, 0x9f }, /* TX BBF RP */
+        { 0x0c7, 0x00 }, /* TX BBF C1 */
+        { 0x0c8, 0x00 }, /* TX BBF C2 */
+        { 0x0c9, 0x00 }, /* TX BBF Cp */
+        { 0x1e0, 0x00 }, /* RX1 BBF R1A */
+        { 0x1e1, 0x00 }, /* RX2 BBF R1A */
+        { 0x1e2, 0x00 }, /* RX1 Tune Control */
+        { 0x1e3, 0x00 }, /* RX2 Tune Control */
+        { 0x1e4, 0x00 }, /* RX1 BBF R5 */
+        { 0x1e5, 0x00 }, /* RX2 BBF R5 */
+        { 0x1e6, 0x00 }, /* RX BBF R2346 */
+        { 0x1e7, 0x00 }, /* RX BBF C1 MSB */
+        { 0x1e8, 0x00 }, /* RX BBF C1 LSB */
+        { 0x1e9, 0x00 }, /* RX BBF C2 MSB */
+        { 0x1ea, 0x00 }, /* RX BBF C2 LSB */
+        { 0x1eb, 0x00 }, /* RX BBF C3 MSB */
+        { 0x1ec, 0x00 }, /* RX BBF C3 LSB */
+        { 0x1ed, 0x00 }, /* RX BBF CC1 Control */
+        { 0x1ee, 0x00 }, /* RX BBF Power RZ Byte 0 */
+        { 0x1ef, 0x00 }, /* RX BBF CC2 Control */
+        { 0x3f6, 0x03 }, /* BIST and Data Port Test Config */
+    };
+    size_t i;
+
+    for (i = 0; i < ARRAY_SIZE(registers); ++i) {
+        CHECK_STATUS(bladerf2_set_rfic_register_locked(
+            dev, registers[i].address, registers[i].value));
+    }
+
+    return 0;
+}
+
+static int bladerf2_get_applied_sample_rate(struct bladerf *dev,
+                                            bladerf_channel ch,
+                                            bladerf_sample_rate *rate,
+                                            bool *oversample_applied)
+{
+    CHECK_BOARD_STATE(STATE_INITIALIZED);
+    NULL_CHECK(rate);
+
+    struct bladerf2_board_data *board_data = dev->board_data;
+    uint16_t filter_control_register = AD936X_REG_RX_ENABLE_FILTER_CTRL;
+    uint8_t oversample_halfband_mask = AD936X_RHB2_EN;
+    uint64_t filter_control_readback;
+    uint8_t applied_filter_control;
+
+    if (BLADERF_CHANNEL_IS_TX(ch)) {
+        filter_control_register = AD936X_REG_TX_ENABLE_FILTER_CTRL;
+        oversample_halfband_mask = AD936X_THB1_EN | AD936X_THB2_EN;
+    }
+
+    CHECK_STATUS(board_data->rfic->get_sample_rate(dev, ch, rate));
+    CHECK_AD936X(dev->backend->ad9361_spi_read(
+        dev, filter_control_register | AD936X_READ | AD936X_CNT(1),
+        &filter_control_readback));
+
+    applied_filter_control =
+        filter_control_readback >> AD936X_SPI_FIRST_BYTE_SHIFT;
+
+    /* Oversample clears TX THB1/THB2 or RX RHB2. In that applied state, the
+     * interface rate is twice the rate reported by the AD9361 clock model.
+     * Read hardware because the feature flag can change before the filters. */
+    *oversample_applied =
+        (applied_filter_control & oversample_halfband_mask) == 0;
+    if (*oversample_applied) {
+        *rate *= 2;
     }
 
     return 0;
@@ -1037,21 +1139,8 @@ static int bladerf2_get_sample_rate(struct bladerf *dev,
                                     bladerf_channel ch,
                                     bladerf_sample_rate *rate)
 {
-    CHECK_BOARD_STATE(STATE_INITIALIZED);
-    NULL_CHECK(rate);
-
-    struct bladerf2_board_data *board_data = dev->board_data;
-    bladerf_sample_rate double_rate;
-    CHECK_STATUS(board_data->rfic->get_sample_rate(dev, ch, rate));
-
-    /* OVERSAMPLE feature reports half of the actual
-       sample rate so we have to double it on return */
-    if (dev->feature == BLADERF_FEATURE_OVERSAMPLE) {
-        double_rate = *rate*2;
-        *rate = double_rate;
-    }
-
-    return 0;
+    bool oversample_applied;
+    return bladerf2_get_applied_sample_rate(dev, ch, rate, &oversample_applied);
 }
 
 static int bladerf2_set_sample_rate(struct bladerf *dev,
@@ -1064,7 +1153,7 @@ static int bladerf2_set_sample_rate(struct bladerf *dev,
     struct bladerf2_board_data *board_data = dev->board_data;
     struct controller_fns const *rfic      = board_data->rfic;
     struct bladerf_range const *range      = NULL;
-    bladerf_sample_rate current;
+    bladerf_sample_rate current, rfic_rate;
     bool old_low, new_low;
     bladerf_rfic_rxfir rxfir;
     bladerf_rfic_txfir txfir;
@@ -1147,6 +1236,13 @@ static int bladerf2_set_sample_rate(struct bladerf *dev,
         }
     }
 
+    if (dev->feature == BLADERF_FEATURE_DEFAULT) {
+        CHECK_STATUS(rfic->get_sample_rate(dev, ch, &rfic_rate));
+        if (current != rfic_rate && rate == rfic_rate) {
+            CHECK_STATUS(rfic->set_sample_rate(dev, ch, rate - rate / 4));
+        }
+    }
+
     /* The AD9361 doubles the sampling rate in OVERSAMPLE mode
        so we must halve the sampling rate prior to setting */
     if (dev->feature == BLADERF_FEATURE_OVERSAMPLE) {
@@ -1171,9 +1267,16 @@ static int bladerf2_set_sample_rate(struct bladerf *dev,
         }
     }
 
+    if (dev->feature == BLADERF_FEATURE_OVERSAMPLE) {
+        CHECK_STATUS(bladerf2_configure_oversample(dev));
+    }
+
     /* If requested, fetch the new sample rate and return it. */
     if (actual != NULL) {
-        CHECK_STATUS(dev->board->get_sample_rate(dev, ch, actual));
+        CHECK_STATUS(rfic->get_sample_rate(dev, ch, actual));
+        if (dev->feature == BLADERF_FEATURE_OVERSAMPLE) {
+            *actual *= 2;
+        }
     }
 
     /* Warn the user if this isn't achievable */
@@ -1275,8 +1378,21 @@ static int bladerf2_set_frequency(struct bladerf *dev,
     CHECK_BOARD_STATE(STATE_INITIALIZED);
 
     struct bladerf2_board_data *board_data = dev->board_data;
+    bladerf_sample_rate sample_rate;
+    bool oversample_applied = false;
 
-    return board_data->rfic->set_frequency(dev, ch, frequency);
+    if (dev->feature == BLADERF_FEATURE_OVERSAMPLE) {
+        CHECK_STATUS(bladerf2_get_applied_sample_rate(
+            dev, ch, &sample_rate, &oversample_applied));
+    }
+
+    CHECK_STATUS(board_data->rfic->set_frequency(dev, ch, frequency));
+
+    if (oversample_applied) {
+        CHECK_STATUS(bladerf2_set_sample_rate(dev, ch, sample_rate, NULL));
+    }
+
+    return 0;
 }
 
 
@@ -3074,7 +3190,7 @@ int bladerf_get_rfic_register(struct bladerf *dev,
 
         CHECK_AD936X_LOCKED(dev->backend->ad9361_spi_read(dev, address, &data));
 
-        *val = (data >> 56) & 0xff;
+        *val = (uint8_t)(data >> AD936X_SPI_FIRST_BYTE_SHIFT);
     });
 
     return 0;
@@ -3088,7 +3204,7 @@ int bladerf_set_rfic_register(struct bladerf *dev,
     CHECK_BOARD_STATE(STATE_FPGA_LOADED);
 
     WITH_MUTEX(&dev->lock, {
-        uint64_t data = (((uint64_t)val) << 56);
+        uint64_t data = ((uint64_t)val) << AD936X_SPI_FIRST_BYTE_SHIFT;
 
         address |= (AD936X_WRITE | AD936X_CNT(1));
 
