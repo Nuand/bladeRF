@@ -238,6 +238,7 @@ int sync_init(struct bladerf_sync *sync,
     sync->stream_config.timeout_ms = stream_timeout;
     sync->stream_config.bytes_per_sample = bytes_per_sample;
 
+    memset(&sync->meta, 0, sizeof(sync->meta));
     sync->meta.state = SYNC_META_STATE_HEADER;
     sync->meta.msg_size = msg_size;
     sync->meta.msg_per_buf = msg_per_buf(msg_size, buffer_size, bytes_per_sample);

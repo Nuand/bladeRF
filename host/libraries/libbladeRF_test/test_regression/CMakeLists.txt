@@ -102,7 +102,7 @@ endif()
 add_custom_target(test_hil
                   COMMAND ${CMAKE_COMMAND} -E env ${BLADERF_HIL_ENV}
                           $<TARGET_FILE:${PROJECT_NAME}>
-                          --gtest_filter="iq_mode/hil_corrections.*:hil.*" --gtest_output="json:hil.json"
+                          --gtest_filter="iq_mode/hil_corrections.*:hil.*:hil_capture.*" --gtest_output="json:hil.json"
                   DEPENDS ${PROJECT_NAME}
                   WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
                   USES_TERMINAL)
