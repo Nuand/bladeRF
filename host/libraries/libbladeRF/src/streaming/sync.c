@@ -1265,8 +1265,9 @@ int sync_tx(struct bladerf_sync *s,
                                         __FUNCTION__, user_meta->timestamp,
                                         s->meta.curr_timestamp, delta);
 
-                            if (delta < left_in_msg(s)) {
-                                to_zero = (size_t)delta;
+                            if (delta < left_in_msg(s) /
+                                        s->meta.samples_per_ts) {
+                                to_zero = (size_t)delta * s->meta.samples_per_ts;
 
                                 log_verbose("%s: Padded subset of msg "
                                             "(%" PRIu64 " samples)\n",
@@ -1303,7 +1304,8 @@ int sync_tx(struct bladerf_sync *s,
                              * appropriately at the following message.
                              */
                             if (to_zero < 3 && left_in_msg(s) == 0) {
-                                s->meta.curr_timestamp += to_zero;
+                                s->meta.curr_timestamp +=
+                                    to_zero / s->meta.samples_per_ts;
                                 log_verbose("Ended msg with < 3 zero samples. "
                                             "Padding into next message.\n");
                             } else {
