@@ -1019,7 +1019,7 @@ TEST_F(hil, tx_now_continuity) {
     }
 }
 
-TEST_F(hil, DISABLED_scheduled_bursts) {
+TEST_F(hil, scheduled_bursts) {
     const int16_t tone[8] = {2047, 0, 0, 2047, -2047, 0, 0, -2047};
     const std::array<std::pair<bool, unsigned>, 4> profiles{{
         {false, 50000}, {false, 10000}, {true, 50000}, {true, 10000}}};
