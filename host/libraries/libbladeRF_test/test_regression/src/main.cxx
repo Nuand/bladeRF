@@ -1021,15 +1021,20 @@ TEST_F(hil, tx_now_continuity) {
 
 TEST_F(hil, DISABLED_scheduled_bursts) {
     const int16_t tone[8] = {2047, 0, 0, 2047, -2047, 0, 0, -2047};
+    const std::array<std::pair<bool, unsigned>, 4> profiles{{
+        {false, 50000}, {false, 10000}, {true, 50000}, {true, 10000}}};
     for (size_t sender = 0; sender < devices.size(); ++sender) {
         const size_t receiver = 1 - sender;
         auto *tx = devices[sender];
         auto *rx = devices[receiver];
-        for (bool mimo : {false, true}) {
+        for (const auto &profile : profiles) {
+            const bool mimo = profile.first;
+            const unsigned period = profile.second;
             for (int lane = 0; lane < 2; ++lane) {
                 SCOPED_TRACE("sender=" + std::to_string(sender) +
                              " lane=" + std::to_string(lane) +
-                             " mimo=" + std::to_string(mimo));
+                             " mimo=" + std::to_string(mimo) +
+                             " period=" + std::to_string(period));
                 configure(tx, 5000000);
                 ASSERT_FALSE(HasFatalFailure());
                 configure(rx, 5000000);
@@ -1071,12 +1076,22 @@ TEST_F(hil, DISABLED_scheduled_bursts) {
                 ASSERT_EQ(0, bladerf_get_timestamp(tx, BLADERF_TX, &start));
                 start += 500000;
                 tx_status = 0;
-                transmitter = std::thread([this, tx, start] {
+                transmitter = std::thread([this, tx, start, period] {
                     for (unsigned burst = 0; burst < 10; ++burst) {
                         bladerf_metadata meta{};
-                        meta.timestamp = start + burst * 50000;
-                        meta.flags = BLADERF_META_FLAG_TX_BURST_START |
-                                     BLADERF_META_FLAG_TX_BURST_END;
+                        meta.timestamp = start + burst * period;
+                        if (period == 50000) {
+                            meta.flags = BLADERF_META_FLAG_TX_BURST_START |
+                                         BLADERF_META_FLAG_TX_BURST_END;
+                        } else {
+                            meta.flags = BLADERF_META_FLAG_TX_UPDATE_TIMESTAMP;
+                            if (burst == 0) {
+                                meta.flags = BLADERF_META_FLAG_TX_BURST_START;
+                            }
+                            if (burst == 9) {
+                                meta.flags |= BLADERF_META_FLAG_TX_BURST_END;
+                            }
+                        }
                         const int result = bladerf_sync_tx(tx, tx_samples.data(),
                                               tx_samples.size() / 2, &meta, 3000);
                         if (result != 0) {
@@ -1105,7 +1120,7 @@ TEST_F(hil, DISABLED_scheduled_bursts) {
                                              << " mimo=" << mimo;
                 for (size_t index = 0; index < edges.size(); ++index) {
                     EXPECT_NEAR(8192, edges[index].second - edges[index].first, 16);
-                    EXPECT_NEAR(index * 50000,
+                    EXPECT_NEAR(index * period,
                                 edges[index].first - edges[0].first, 16);
                 }
                 ASSERT_GT(edges[0].second - edges[0].first, 128u);
