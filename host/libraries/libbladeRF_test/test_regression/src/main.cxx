@@ -33,7 +33,6 @@
 #include <stdlib.h>
 #include <limits.h>
 #include <fstream>
-#include <string>
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -41,6 +40,7 @@
 #include <complex>
 #include <filesystem>
 #include <sstream>
+#include <string>
 #include <thread>
 #include <bladeRF2.h>
 #include <algorithm>
@@ -134,19 +134,23 @@ TEST(TEST_CLI, input_selection) {
 #endif
 
 
-size_t phase_slips(const std::vector<int16_t> &samples, int lane) {
+size_t phase_slips(const std::vector<int16_t> &samples, int lane,
+                   unsigned channels = 2) {
+    const size_t stride = channels * 2;
     double energy = 0;
-    for (size_t frame = 0; frame < samples.size() / 4; ++frame) {
-        const std::complex<double> value(samples[frame * 4 + lane * 2],
-                                         samples[frame * 4 + lane * 2 + 1]);
+    for (size_t frame = 0; frame < samples.size() / stride; ++frame) {
+        const std::complex<double> value(
+            samples[frame * stride + lane * 2],
+            samples[frame * stride + lane * 2 + 1]);
         energy += std::norm(value);
     }
-    energy /= samples.size() / 4;
+    energy /= samples.size() / stride;
     std::complex<double> previous(samples[lane * 2], samples[lane * 2 + 1]);
     size_t errors = 0;
-    for (size_t frame = 1; frame < samples.size() / 4; ++frame) {
-        const std::complex<double> current(samples[frame * 4 + lane * 2],
-                                           samples[frame * 4 + lane * 2 + 1]);
+    for (size_t frame = 1; frame < samples.size() / stride; ++frame) {
+        const std::complex<double> current(
+            samples[frame * stride + lane * 2],
+            samples[frame * stride + lane * 2 + 1]);
         const double error = std::arg(current * std::conj(previous) *
                                       std::complex<double>(0, -1));
         if (std::abs(error) > std::acos(-1) / 4 ||
@@ -457,33 +461,54 @@ protected:
     }
 
     void start_tx(size_t sender, int lane,
-                  bladerf_format format = BLADERF_FORMAT_SC16_Q11) {
+                  bladerf_format format = BLADERF_FORMAT_SC16_Q11,
+                  unsigned channels = 2) {
         auto *device = devices[sender];
-        tx_samples.assign(8192 * 4, 0);
+        const size_t stride = channels * 2;
+        tx_samples.assign(8192 * stride, 0);
         const int16_t tone[8] = {2047, 0, 0, 2047, -2047, 0, 0, -2047};
         for (size_t frame = 0; frame < 8192; ++frame) {
-            for (int ch = 0; ch < 2; ++ch) {
-                if (lane < 0 || lane == ch) {
-                    tx_samples[frame * 4 + ch * 2] = tone[(frame % 4) * 2];
-                    tx_samples[frame * 4 + ch * 2 + 1] = tone[(frame % 4) * 2 + 1];
+            for (int ch = 0; ch < int(channels); ++ch) {
+                if (channels == 1 || lane < 0 || lane == ch) {
+                    tx_samples[frame * stride + ch * 2] = tone[(frame % 4) * 2];
+                    tx_samples[frame * stride + ch * 2 + 1] =
+                        tone[(frame % 4) * 2 + 1];
                 }
             }
         }
-        ASSERT_EQ(0, bladerf_sync_config(device, BLADERF_TX_X2,
+        bladerf_channel_layout layout = BLADERF_TX_X2;
+        if (channels == 1) {
+            layout = BLADERF_TX_X1;
+        }
+        ASSERT_EQ(0, bladerf_sync_config(device, layout,
                                          format, 16, 8192, 8, 3000));
-        ASSERT_EQ(0, bladerf_enable_module(device, BLADERF_CHANNEL_TX(0), true));
-        ASSERT_EQ(0, bladerf_enable_module(device, BLADERF_CHANNEL_TX(1), true));
+        for (int ch = 0; ch < 2; ++ch) {
+            if (channels == 2 || ch == lane) {
+                ASSERT_EQ(0, bladerf_enable_module(device,
+                             BLADERF_CHANNEL_TX(ch), true));
+            }
+        }
         stop = false;
         tx_status = 0;
-        transmitter = std::thread([this, device, format] {
+        transmitter = std::thread([this, device, format, channels] {
+            std::vector<int8_t> raw;
+            const void *buffer = tx_samples.data();
+            if (format == BLADERF_FORMAT_SC8_Q7 ||
+                format == BLADERF_FORMAT_SC8_Q7_META) {
+                raw.resize(tx_samples.size());
+                std::transform(tx_samples.begin(), tx_samples.end(), raw.begin(),
+                               [](int16_t value) { return int8_t(value / 16); });
+                buffer = raw.data();
+            }
             bladerf_metadata meta{};
             meta.flags = BLADERF_META_FLAG_TX_NOW | BLADERF_META_FLAG_TX_BURST_START;
             bladerf_metadata *metadata = nullptr;
-            if (format == BLADERF_FORMAT_SC16_Q11_META) {
+            if (format == BLADERF_FORMAT_SC16_Q11_META ||
+                format == BLADERF_FORMAT_SC8_Q7_META) {
                 metadata = &meta;
             }
             while (!stop) {
-                int result = bladerf_sync_tx(device, tx_samples.data(),
+                int result = bladerf_sync_tx(device, buffer,
                               tx_samples.size() / 2, metadata, 3000);
                 meta.flags = 0;
                 if (result != 0) {
@@ -494,7 +519,7 @@ protected:
             if (metadata != nullptr && tx_status == 0) {
                 std::array<int16_t, 8> zeros{};
                 meta.flags = BLADERF_META_FLAG_TX_BURST_END;
-                tx_status = bladerf_sync_tx(device, zeros.data(), 4,
+                tx_status = bladerf_sync_tx(device, zeros.data(), channels * 2,
                                             &meta, 3000);
             }
         });
@@ -509,16 +534,19 @@ protected:
     }
 
     std::vector<int16_t> capture(size_t receiver, unsigned frames = 32768,
-                                 bladerf_metadata *meta = nullptr) {
-        std::vector<int16_t> samples(frames * 4);
+                                 bladerf_metadata *meta = nullptr,
+                                 unsigned channels = 2) {
+        std::vector<int16_t> samples(frames * channels * 2);
         std::vector<int8_t> raw;
         void *buffer = samples.data();
-        if (rx_formats[receiver] == BLADERF_FORMAT_SC8_Q7) {
-            raw.resize(frames * 4);
+        if (rx_formats[receiver] == BLADERF_FORMAT_SC8_Q7 ||
+            rx_formats[receiver] == BLADERF_FORMAT_SC8_Q7_META) {
+            raw.resize(samples.size());
             buffer = raw.data();
         }
         const int result =
-            bladerf_sync_rx(devices[receiver], buffer, frames * 2, meta, 3000);
+            bladerf_sync_rx(devices[receiver], buffer, frames * channels,
+                            meta, 3000);
         EXPECT_EQ(0, result) << bladerf_strerror(result);
         if (result != 0) {
             return {};
@@ -537,7 +565,7 @@ protected:
                      samples.size() * sizeof(samples[0]));
         EXPECT_TRUE(output.good());
         if (meta != nullptr) {
-            EXPECT_EQ(frames * 2, meta->actual_count);
+            EXPECT_EQ(frames * channels, meta->actual_count);
             EXPECT_EQ(0u, meta->status & (BLADERF_META_STATUS_OVERRUN |
                                          BLADERF_META_STATUS_UNDERRUN));
             uint64_t timestamp;
@@ -553,17 +581,18 @@ protected:
     }
 
     double power(const std::vector<int16_t> &samples, int lane,
-                 size_t first = 0, size_t count = 0) {
+                 size_t first = 0, size_t count = 0, unsigned channels = 2) {
+        const size_t stride = channels * 2;
         if (count == 0) {
-            count = samples.size() / 4 - first;
+            count = samples.size() / stride - first;
         }
         double total = 0;
         double peak = 0;
         std::complex<double> correlation{};
         std::complex<double> previous{};
         for (size_t frame = first; frame < first + count; ++frame) {
-            const double i = samples[frame * 4 + lane * 2];
-            const double q = samples[frame * 4 + lane * 2 + 1];
+            const double i = samples[frame * stride + lane * 2];
+            const double q = samples[frame * stride + lane * 2 + 1];
             const std::complex<double> current(i, q);
             if (frame != first) {
                 correlation += current * std::conj(previous);
@@ -826,6 +855,109 @@ TEST_F(hil, cli_tx_lock_order) {
 }
 #endif
 
+
+TEST_F(hil, sampling_formats) {
+    const std::array<bladerf_format, 5> formats{
+        BLADERF_FORMAT_SC16_Q11, BLADERF_FORMAT_SC16_Q11_META,
+        BLADERF_FORMAT_SC8_Q7, BLADERF_FORMAT_SC8_Q7_META,
+        BLADERF_FORMAT_SC16_Q11_PACKED};
+    const std::array<std::pair<size_t, int>, 6> profiles{{
+        {0, -1}, {1, -1}, {0, 0}, {0, 1}, {1, 0}, {1, 1}}};
+    for (const auto &profile : profiles) {
+        const size_t sender = profile.first;
+        const int selected_lane = profile.second;
+        unsigned channels = 1;
+        if (selected_lane < 0) {
+            channels = 2;
+        }
+        const size_t receiver = 1 - sender;
+        auto *tx = devices[sender];
+        auto *rx = devices[receiver];
+        std::array<double, 2> reference{};
+        for (const auto format : formats) {
+            for (bool transmit : {false, true}) {
+                bladerf_format tx_format = BLADERF_FORMAT_SC16_Q11;
+                bladerf_format rx_format = BLADERF_FORMAT_SC16_Q11;
+                unsigned tx_channels = 2, rx_channels = 2;
+                if (transmit) {
+                    tx_format = format;
+                    tx_channels = channels;
+                } else {
+                    rx_format = format;
+                    rx_channels = channels;
+                }
+                SCOPED_TRACE("sender=" + std::to_string(sender) +
+                             " channels=" + std::to_string(channels) +
+                             " lane=" + std::to_string(selected_lane) +
+                             " tx_format=" + std::to_string(tx_format) +
+                             " rx_format=" + std::to_string(rx_format));
+                configure(tx, 2000000);
+                ASSERT_FALSE(HasFatalFailure());
+                configure(rx, 2000000);
+                ASSERT_FALSE(HasFatalFailure());
+                rx_formats[receiver] = rx_format;
+                bladerf_channel_layout layout = BLADERF_RX_X2;
+                if (rx_channels == 1) {
+                    layout = BLADERF_RX_X1;
+                }
+                ASSERT_EQ(0, bladerf_sync_config(rx, layout,
+                             rx_format, 64, 8192, 8, 3000));
+                start_tx(sender, selected_lane, tx_format, tx_channels);
+                ASSERT_FALSE(HasFatalFailure());
+                for (int ch = 0; ch < 2; ++ch) {
+                    if (rx_channels == 2 || ch == selected_lane) {
+                        ASSERT_EQ(0, bladerf_enable_module(rx,
+                                     BLADERF_CHANNEL_RX(ch), true));
+                    }
+                }
+                bladerf_metadata meta{};
+                meta.flags = BLADERF_META_FLAG_RX_NOW;
+                bladerf_metadata *metadata = nullptr;
+                if (rx_format == BLADERF_FORMAT_SC16_Q11_META ||
+                    rx_format == BLADERF_FORMAT_SC8_Q7_META) {
+                    metadata = &meta;
+                }
+                uint64_t next = 0;
+                std::vector<int16_t> samples;
+                for (unsigned block = 0; block < 8; ++block) {
+                    samples = capture(receiver, 8192, metadata, rx_channels);
+                    ASSERT_FALSE(samples.empty());
+                    if (metadata != nullptr) {
+                        EXPECT_EQ(8192 * rx_channels, meta.actual_count);
+                        if (block > 0) {
+                            EXPECT_EQ(next, meta.timestamp);
+                        }
+                    }
+                    next = meta.timestamp + 8192;
+                }
+                for (int lane = 0; lane < 2; ++lane) {
+                    if (selected_lane >= 0 && lane != selected_lane) {
+                        continue;
+                    }
+                    int sample_lane = lane;
+                    if (rx_channels == 1) {
+                        sample_lane = 0;
+                    }
+                    const double level =
+                        power(samples, sample_lane, 0, 0, rx_channels);
+                    EXPECT_GT(level, -60);
+                    EXPECT_EQ(0u, phase_slips(samples, sample_lane, rx_channels));
+                    if (format == BLADERF_FORMAT_SC16_Q11) {
+                        reference[lane] = level;
+                    } else {
+                        EXPECT_NEAR(reference[lane], level, 1.0);
+                    }
+                    RecordProperty("power_" + std::to_string(sender) + "_" +
+                        std::to_string(tx_format) + "_" +
+                        std::to_string(rx_format) + "_" +
+                        std::to_string(lane) + "_x" + std::to_string(channels),
+                        std::to_string(level));
+                }
+                stop_tx();
+            }
+        }
+    }
+}
 
 TEST_F(hil, gain_isolation) {
     for (size_t sender = 0; sender < 2; ++sender) {
