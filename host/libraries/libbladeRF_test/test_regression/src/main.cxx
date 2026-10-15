@@ -1246,6 +1246,58 @@ TEST_F(hil, rate_transition_minimum) {
     }
 }
 
+TEST_F(hil, DISABLED_oversample_bandwidth) {
+    for (size_t index = 0; index < devices.size(); ++index) {
+        auto *device = devices[index];
+        configure(device, 30720000);
+        ASSERT_FALSE(HasFatalFailure());
+        ASSERT_EQ(0, bladerf_enable_feature(device,
+                     BLADERF_FEATURE_OVERSAMPLE, true));
+        ASSERT_EQ(0, bladerf_set_sample_rate(device, BLADERF_CHANNEL_RX(0),
+                                             122880000, nullptr));
+        for (const auto ch : {BLADERF_CHANNEL_RX(0), BLADERF_CHANNEL_TX(0)}) {
+            bladerf_bandwidth before, after;
+            bladerf_sample_rate rate_before, rate_after;
+            ASSERT_EQ(0, bladerf_get_bandwidth(device, ch, &before));
+            ASSERT_EQ(0, bladerf_get_sample_rate(device, ch, &rate_before));
+            bladerf_bandwidth actual = 0;
+            ASSERT_NE(before, 6000000u);
+            EXPECT_EQ(0, bladerf_set_bandwidth(device, ch, 6000000, nullptr));
+            EXPECT_EQ(0, bladerf_set_bandwidth(device, ch, 6000000, &actual));
+            EXPECT_EQ(before, actual);
+            ASSERT_EQ(0, bladerf_get_bandwidth(device, ch, &after));
+            ASSERT_EQ(0, bladerf_get_sample_rate(device, ch, &rate_after));
+            EXPECT_EQ(before, after);
+            EXPECT_EQ(rate_before, rate_after);
+        }
+        ASSERT_EQ(0, bladerf_enable_feature(device,
+                     BLADERF_FEATURE_OVERSAMPLE, false));
+        ASSERT_EQ(0, bladerf_set_sample_rate(device, BLADERF_CHANNEL_RX(0),
+                                             61440000, nullptr));
+        ASSERT_EQ(0, bladerf_sync_config(device, BLADERF_RX_X1,
+                     BLADERF_FORMAT_SC16_Q11_META, 512, 122880, 32, 3500));
+        ASSERT_EQ(0, bladerf_enable_module(device, BLADERF_CHANNEL_RX(0), true));
+        std::vector<int16_t> samples(61440 * 2);
+        uint64_t next = 0;
+        unsigned int reads = 0;
+        const auto deadline = std::chrono::steady_clock::now() +
+                              std::chrono::seconds(10);
+        do {
+            bladerf_metadata meta{};
+            meta.flags = BLADERF_META_FLAG_RX_NOW;
+            ASSERT_EQ(0, bladerf_sync_rx(device, samples.data(), 61440,
+                                         &meta, 3500));
+            EXPECT_EQ(61440u, meta.actual_count);
+            EXPECT_GE(meta.timestamp, next);
+            next = meta.timestamp + meta.actual_count;
+            ++reads;
+        } while (std::chrono::steady_clock::now() < deadline);
+        EXPECT_GT(reads, 1u);
+        RecordProperty("native_reads_" + std::to_string(index), reads);
+        ASSERT_EQ(0, bladerf_enable_module(device, BLADERF_CHANNEL_RX(0), false));
+    }
+}
+
 TEST_F(hil, rx2_startup) {
     for (size_t sender = 0; sender < devices.size(); ++sender) {
         const size_t receiver = 1 - sender;
