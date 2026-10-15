@@ -24,6 +24,7 @@
  */
 
 #include "board/board.h"
+#include "driver/fpga_trigger.h"
 
 #include <errno.h>
 #include <stdio.h>
@@ -32,6 +33,12 @@
 
 static const struct bladerf_range expected_range = { .min = 0 };
 static unsigned int unlocked_callbacks;
+
+static int trigger_read_error(struct bladerf *dev, bladerf_channel ch,
+                              bladerf_trigger_signal signal, uint8_t *value)
+{
+    return BLADERF_ERR_TIMEOUT;
+}
 
 static int get_range(struct bladerf *dev, bladerf_channel ch,
                      const struct bladerf_range **range)
@@ -73,9 +80,22 @@ int main(int argc, char **argv)
         .get_gain_stage_range = get_stage_range,
         .get_sample_rate_range = get_range,
     };
+    static const struct backend_fns backend = { .read_trigger = trigger_read_error };
     struct bladerf dev = { .board = &board };
     const struct bladerf_range *range = NULL;
+    dev.backend = &backend;
     MUTEX_INIT(&dev.lock);
+    if (argc == 2 && strcmp(argv[1], "--trigger-errors") == 0) {
+        const struct bladerf_trigger trigger = {
+            .channel = BLADERF_CHANNEL_RX(0),
+            .signal = BLADERF_TRIGGER_J51_1,
+        };
+        bool fired = true;
+        const int first = fpga_trigger_state(&dev, &trigger, NULL, &fired, NULL);
+        const int second = fpga_trigger_state(&dev, &trigger, NULL, NULL, NULL);
+        MUTEX_DESTROY(&dev.lock);
+        return first != BLADERF_ERR_TIMEOUT || second != BLADERF_ERR_TIMEOUT || fired;
+    }
     if (argc == 2 && strcmp(argv[1], "--features") == 0) {
         unsigned int failures = 0;
         for (int invalid = -1; invalid <= 2; invalid += 3) {

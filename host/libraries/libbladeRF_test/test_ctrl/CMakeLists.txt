@@ -68,7 +68,8 @@ add_executable(libbladeRF_test_ctrl ${SRC})
 target_link_libraries(libbladeRF_test_ctrl ${LIBS})
 
 if(UNIX)
-    add_executable(libbladeRF_test_config_lock src/test_config_lock.c)
+    add_executable(libbladeRF_test_config_lock src/test_config_lock.c
+        ${libbladeRF_SOURCE_DIR}/src/driver/fpga_trigger.c)
     target_include_directories(libbladeRF_test_config_lock PRIVATE
         ${libbladeRF_SOURCE_DIR}/src)
     target_link_libraries(libbladeRF_test_config_lock ${LIBS})
