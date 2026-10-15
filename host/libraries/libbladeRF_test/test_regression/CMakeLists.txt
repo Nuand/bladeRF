@@ -56,6 +56,7 @@ add_custom_target(test
                   COMMAND ${CMAKE_COMMAND} -E echo "  make test_all        - Run all tests"
                   COMMAND ${CMAKE_COMMAND} -E echo "  make test_cli        - Run tests with filter 'cli*'"
                   COMMAND ${CMAKE_COMMAND} -E echo "  make test_hil        - Run selected two-device hardware tests"
+                  COMMAND ${CMAKE_COMMAND} -E echo "  make test_python     - Run Python bindings unit tests"
                   COMMAND ${CMAKE_COMMAND} -E echo "  make test_hdl        - Run tests with filter 'hdl*'"
                   COMMAND ${CMAKE_COMMAND} -E echo "  make test_libbladeRF - Run tests with filter 'libbladeRF*'"
                   COMMAND ${CMAKE_COMMAND} -E echo "  make test_synthesis  - Run tests with filter 'synthesize*'"
@@ -96,6 +97,16 @@ if(BLADERF_TEST_PYTHON AND UNIX)
     execute_process(COMMAND ${BLADERF_TEST_PYTHON} -c "import cffi"
         RESULT_VARIABLE cffi_status OUTPUT_QUIET ERROR_QUIET)
     if(cffi_status EQUAL 0)
+        add_custom_target(test_python
+            COMMAND ${CMAKE_COMMAND} -E env
+                "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/../../libbladeRF_bindings/python"
+                "LD_LIBRARY_PATH=$<TARGET_FILE_DIR:libbladerf_shared>"
+                "DYLD_LIBRARY_PATH=$<TARGET_FILE_DIR:libbladerf_shared>"
+                ${BLADERF_TEST_PYTHON} -B -m unittest discover
+                -s "${CMAKE_CURRENT_SOURCE_DIR}/../../libbladeRF_bindings/python/tests" -v
+            DEPENDS libbladerf_shared
+            WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
+            VERBATIM)
         target_compile_definitions(${PROJECT_NAME} PRIVATE
             BLADERF_TEST_PYTHON="${BLADERF_TEST_PYTHON}"
             BLADERF_TEST_CMAKE="${CMAKE_COMMAND}"

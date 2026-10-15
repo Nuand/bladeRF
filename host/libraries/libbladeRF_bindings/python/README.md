@@ -8,6 +8,19 @@ interface.
 - To install system-wide: `sudo python3 setup.py install`
 - To install for your user: `python3 setup.py install`
 
+# Tests #
+
+On Unix, with Python 3 and CFFI installed, run from the repository root:
+
+```sh
+cmake -S host -B host/build -DTEST_REGRESSION=ON
+make -C host/build test_python
+```
+
+This builds the in-tree library and discovers unit tests in `tests/`.
+No device is required. The format ABI regression also runs in
+`test_libbladeRF` and `test_hil`.
+
 # Usage: Python module #
 
 A Python module is provided. To use, `import bladerf` and then instantiate the
