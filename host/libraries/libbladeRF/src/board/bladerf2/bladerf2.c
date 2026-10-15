@@ -1319,11 +1319,21 @@ static int bladerf2_set_bandwidth(struct bladerf *dev,
 {
     CHECK_BOARD_STATE(STATE_INITIALIZED);
 
-    if (dev->feature == BLADERF_FEATURE_OVERSAMPLE) {
-        log_warning("bandwidth assignements with oversample feature enabled yields unkown results\n");
-    }
-
     struct bladerf2_board_data *board_data = dev->board_data;
+
+    if (dev->feature == BLADERF_FEATURE_OVERSAMPLE) {
+        if (board_data->tuning_mode == BLADERF_TUNING_MODE_FPGA &&
+            !is_within_range(&bladerf2_bandwidth_range, bandwidth)) {
+            return BLADERF_ERR_RANGE;
+        }
+
+        log_warning("Oversampling controls the RF filters; "
+                    "ignoring the requested bandwidth.\n");
+        if (actual != NULL) {
+            return board_data->rfic->get_bandwidth(dev, ch, actual);
+        }
+        return 0;
+    }
 
     return board_data->rfic->set_bandwidth(dev, ch, bandwidth, actual);
 }

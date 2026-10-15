@@ -1157,6 +1157,11 @@ typedef unsigned int bladerf_bandwidth;
  * caller should check the `actual` parameter to determine which of these
  * discrete bandwidth values is actually used for the requested bandwidth.
  *
+ * @note On bladeRF2, ::BLADERF_FEATURE_OVERSAMPLE fixes the RF filter
+ *       configuration. A valid request in this mode logs a warning and
+ *       preserves the filters. If supplied, actual receives the current
+ *       bandwidth reported by bladerf_get_bandwidth().
+ *
  * @see Use bladerf_get_bandwidth_range() to determine the range of supported
  *      bandwidths.
  *
