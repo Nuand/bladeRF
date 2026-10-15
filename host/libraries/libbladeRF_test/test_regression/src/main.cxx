@@ -1246,7 +1246,7 @@ TEST_F(hil, rate_transition_minimum) {
     }
 }
 
-TEST_F(hil, DISABLED_oversample_bandwidth) {
+TEST_F(hil, oversample_bandwidth) {
     for (size_t index = 0; index < devices.size(); ++index) {
         auto *device = devices[index];
         configure(device, 30720000);
