@@ -176,7 +176,7 @@ string(CONCAT BLADERF_HIL_FILTER
     "libbladeRF.dc_calibration:libbladeRF.rfic_queue:libbladeRF.tuning_mode:"
     "libbladeRF.loopback_modes:libbladeRF.rx_loss_status:libbladeRF.rx_hardware_status:"
     "libbladeRF.rfic_responses:libbladeRF.stream_events:"
-    "libbladeRF.windows_*")
+    "libbladeRF.windows_*:libbladeRF.trigger_errors")
 add_custom_target(test_hil
                   COMMAND ${CMAKE_COMMAND} -E env ${BLADERF_HIL_ENV}
                           $<TARGET_FILE:${PROJECT_NAME}>

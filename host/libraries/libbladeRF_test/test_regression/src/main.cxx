@@ -2176,6 +2176,9 @@ TEST(TEST_LIBBLADERF, python_formats) {
 TEST(TEST_LIBBLADERF, configuration_ranges) {
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_CONFIG_LOCK "\""));
 }
+TEST(TEST_LIBBLADERF, trigger_errors) {
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_CONFIG_LOCK "\" --trigger-errors"));
+}
 
 TEST(TEST_LIBBLADERF, feature_assignments) {
 #ifdef BLADERF_TEST_VALGRIND
