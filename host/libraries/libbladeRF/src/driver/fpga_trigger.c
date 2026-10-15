@@ -170,7 +170,9 @@ int fpga_trigger_state(struct bladerf *dev, const struct bladerf_trigger *trigge
 
     status = fpga_trigger_read(dev, trigger->channel, trigger->signal, &regval);
     if (status != 0) {
-        *fired = false;
+        if (fired != NULL) {
+            *fired = false;
+        }
         return status;
     }
 
