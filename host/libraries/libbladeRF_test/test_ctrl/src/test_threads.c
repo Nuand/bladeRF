@@ -36,7 +36,9 @@ struct sync_task {
     bladerf_direction direction;
     THREAD thread;
     MUTEX lock;
+    COND cond;
     bool launched;
+    bool ready;
     bool run;
     int status;
 };
@@ -50,7 +52,8 @@ struct thread_test_case {
 struct thread_state {
     bool launched;
     struct bladerf *dev;
-    struct app_params *p;
+    struct app_params p;
+    MUTEX *tuning_lock;
     failure_count failures;
     struct thread_test_case const *tc;
     THREAD thread;
@@ -117,6 +120,12 @@ static void *stream_task(void *arg)
                      bladerf_strerror(status));
         }
 
+        if (status == 0) {
+            MUTEX_LOCK(&t->lock);
+            t->ready = true;
+            COND_SIGNAL(&t->cond);
+            MUTEX_UNLOCK(&t->lock);
+        }
         get_sync_task_state(t, &run);
     }
 
@@ -131,6 +140,8 @@ out:
     free(samples);
     MUTEX_LOCK(&t->lock);
     t->status = status;
+    t->ready  = true;
+    COND_SIGNAL(&t->cond);
     MUTEX_UNLOCK(&t->lock);
     return NULL;
 }
@@ -141,10 +152,12 @@ static void init_task(struct sync_task *t,
 {
     t->dev       = dev;
     t->launched  = false;
+    t->ready     = false;
     t->run       = true;
     t->status    = 0;
     t->direction = dir;
     MUTEX_INIT(&t->lock);
+    COND_INIT(&t->cond);
 }
 
 static int launch_task(struct sync_task *t)
@@ -176,10 +189,19 @@ static inline int deinit_task(struct sync_task *t)
 void *run_test_fn(void *arg)
 {
     struct thread_state *s = (struct thread_state *)arg;
+    size_t const iterations = s->p.fast_test ? 1 : s->tc->iterations;
+    bool const tunes = s->tc->test == &test_case_gain ||
+                       s->tc->test == &test_case_frequency;
     size_t i;
 
-    for (i = 0; i < s->tc->iterations; i++) {
-        s->failures += s->tc->test->fn(s->dev, s->p, s->tc->quiet);
+    for (i = 0; i < iterations; i++) {
+        if (tunes) {
+            MUTEX_LOCK(s->tuning_lock);
+        }
+        s->failures += s->tc->test->fn(s->dev, &s->p, s->tc->quiet);
+        if (tunes) {
+            MUTEX_UNLOCK(s->tuning_lock);
+        }
     }
 
     return NULL;
@@ -190,27 +212,12 @@ failure_count test_threads(struct bladerf *dev, struct app_params *p, bool quiet
     size_t const num_threads = ARRAY_SIZE(tc);
 
     struct sync_task rx, tx;
+    struct sync_task *tasks[] = { &rx, &tx };
     struct thread_state *threads = NULL;
+    MUTEX tuning_lock;
     size_t i;
     failure_count failures = 0;
     int status;
-
-    // Workaround for https://github.com/Nuand/bladeRF/issues/705
-    if (0 == strcmp(bladerf_get_board_name(dev), "bladerf2")) {
-        bladerf_tuning_mode mode;
-
-        status = bladerf_get_tuning_mode(dev, &mode);
-        if (status < 0 && status != BLADERF_ERR_UNSUPPORTED) {
-            PR_ERROR("  Could not get current tuning mode\n");
-            return 1;
-        }
-
-        if (mode != BLADERF_TUNING_MODE_FPGA) {
-            PR_ERROR("  Cannot successfully run this test with host-based "
-                     "tuning on the bladerf2 (bug #705)\n");
-            return 1;
-        }
-    }
 
     PRINT("%s: Running full-duplex stream with multiple control threads...\n",
           __FUNCTION__);
@@ -226,10 +233,12 @@ failure_count test_threads(struct bladerf *dev, struct app_params *p, bool quiet
         return 1;
     }
 
+    MUTEX_INIT(&tuning_lock);
     for (i = 0; i < ARRAY_SIZE(tc); i++) {
+        threads[i].tuning_lock = &tuning_lock;
         threads[i].launched = false;
         threads[i].dev      = dev;
-        threads[i].p        = p;
+        threads[i].p        = *p;
         threads[i].failures = 0;
         threads[i].tc       = &tc[i];
     }
@@ -249,6 +258,20 @@ failure_count test_threads(struct bladerf *dev, struct app_params *p, bool quiet
     if (launch_task(&tx) != 0) {
         PR_ERROR("%s: Failed to launch TX thread\n", __FUNCTION__);
         goto out;
+    }
+
+    for (i = 0; i < ARRAY_SIZE(tasks); ++i) {
+        struct sync_task *t = tasks[i];
+        MUTEX_LOCK(&t->lock);
+        while (!t->ready) {
+            COND_WAIT(&t->cond, &t->lock);
+        }
+        status = t->status;
+        MUTEX_UNLOCK(&t->lock);
+        if (status != 0) {
+            failures++;
+            goto out;
+        }
     }
 
     for (i = 0; i < num_threads; i++) {
@@ -278,8 +301,24 @@ failure_count test_threads(struct bladerf *dev, struct app_params *p, bool quiet
     }
 
 out:
-    deinit_task(&rx);
-    deinit_task(&tx);
+    MUTEX_LOCK(&rx.lock);
+    rx.run = false;
+    MUTEX_UNLOCK(&rx.lock);
+    MUTEX_LOCK(&tx.lock);
+    tx.run = false;
+    MUTEX_UNLOCK(&tx.lock);
+
+    status = deinit_task(&rx);
+    if (status != 0) {
+        PR_ERROR("RX stream failed: %s\n", bladerf_strerror(status));
+        failures++;
+    }
+
+    status = deinit_task(&tx);
+    if (status != 0) {
+        PR_ERROR("TX stream failed: %s\n", bladerf_strerror(status));
+        failures++;
+    }
 
     p->module_enabled = false;
 
@@ -289,6 +328,7 @@ out:
         failures++;
     }
 
+    MUTEX_DESTROY(&tuning_lock);
     free(threads);
     return failures;
 }

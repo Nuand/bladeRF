@@ -33,6 +33,7 @@
 #include <stdlib.h>
 #include <limits.h>
 #include <memory>
+#include <numeric>
 #include <fstream>
 #include <array>
 #include <atomic>
@@ -1457,6 +1458,182 @@ TEST_F(hil, stream_counters) {
 #else
     FAIL() << "Stream counter observation is unavailable";
 #endif
+}
+
+TEST_F(hil, async_tx_high_rate) {
+    std::vector<unsigned> rates{76800000u, 100000000u, 122880000u};
+    const char *selection = std::getenv("BLADERF_HIL_ASYNC_RATE");
+    if (selection != nullptr) {
+        std::istringstream input(selection);
+        unsigned rate = 0;
+        ASSERT_TRUE(input >> rate);
+        ASSERT_TRUE(input.eof());
+        ASSERT_NE(rates.end(), std::find(rates.begin(), rates.end(), rate));
+        rates = {rate};
+        RecordProperty("selected_rate", rate);
+    }
+    for (size_t sender = 0; sender < devices.size(); ++sender) {
+        const size_t receiver = 1 - sender;
+        auto *tx = devices[sender];
+        auto *rx = devices[receiver];
+        for (unsigned rate : rates) {
+            SCOPED_TRACE("sender=" + std::to_string(sender) +
+                         " rate=" + std::to_string(rate));
+            for (auto *device : devices) {
+                for (int channel = 0; channel < 4; ++channel) {
+                    ASSERT_EQ(0, bladerf_enable_module(device, channel, false));
+                }
+                ASSERT_EQ(0, bladerf_enable_feature(device,
+                             BLADERF_FEATURE_DEFAULT, true));
+                configure(device, 2000000);
+                ASSERT_FALSE(HasFatalFailure());
+            }
+            ASSERT_EQ(0, bladerf_set_bandwidth(tx, BLADERF_CHANNEL_TX(0),
+                                               56000000, nullptr));
+            ASSERT_EQ(0, bladerf_enable_feature(tx,
+                         BLADERF_FEATURE_OVERSAMPLE, true));
+            bladerf_sample_rate actual;
+            ASSERT_EQ(0, bladerf_set_sample_rate(tx, BLADERF_CHANNEL_TX(0),
+                                                rate, &actual));
+            ASSERT_EQ(rate, actual);
+            ASSERT_EQ(0, bladerf_set_frequency(tx, BLADERF_CHANNEL_TX(0),
+                                               915000000));
+            ASSERT_EQ(0, bladerf_set_gain(tx, BLADERF_CHANNEL_TX(0), 30));
+            ASSERT_EQ(0, bladerf_set_frequency(rx, BLADERF_CHANNEL_RX(0),
+                                               915000000 + actual / 4 - 500000));
+            ASSERT_EQ(0, bladerf_set_gain(rx, BLADERF_CHANNEL_RX(0), 0));
+            ASSERT_EQ(0, bladerf_sync_config(rx, BLADERF_RX_X1,
+                         BLADERF_FORMAT_SC16_Q11_META, 64, 32768, 16, 3000));
+            rx_formats[receiver] = BLADERF_FORMAT_SC16_Q11_META;
+            ASSERT_EQ(0, bladerf_set_stream_timeout(tx, BLADERF_TX, 3000));
+            struct async_state {
+                std::atomic<bool> *stop;
+                std::atomic<uint64_t> samples{0};
+                std::chrono::steady_clock::time_point last_callback{};
+                uint64_t maximum_callback_gap_ns = 0;
+                void **buffers = nullptr;
+                size_t index = 0;
+            } state;
+            state.stop = &stop;
+            struct bladerf_stream *stream = nullptr;
+            auto callback = [](bladerf *, struct bladerf_stream *, bladerf_metadata *,
+                               void *, size_t count, void *opaque) -> void * {
+                auto *state = static_cast<async_state *>(opaque);
+                if (state->stop->load()) {
+                    return BLADERF_STREAM_SHUTDOWN;
+                }
+                const auto now = std::chrono::steady_clock::now();
+                if (state->samples != 0) {
+                    state->maximum_callback_gap_ns = std::max(
+                        state->maximum_callback_gap_ns,
+                        uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                            now - state->last_callback).count()));
+                }
+                state->last_callback = now;
+                state->samples += count;
+                void *buffer = state->buffers[state->index];
+                state->index = (state->index + 1) % 64;
+                return buffer;
+            };
+            ASSERT_EQ(0, bladerf_init_stream(&stream, tx, callback,
+                         &state.buffers, 64, BLADERF_FORMAT_SC8_Q7,
+                         65536, 32, &state));
+            const int8_t tone[] = {127, 0, 0, 127, -127, 0, 0, -127};
+            for (unsigned buffer = 0; buffer < 64; ++buffer) {
+                auto *samples = static_cast<int8_t *>(state.buffers[buffer]);
+                for (size_t sample = 0; sample < 65536 * 2; sample += 8) {
+                    std::copy(std::begin(tone), std::end(tone), samples + sample);
+                }
+            }
+            int result = bladerf_enable_module(rx, BLADERF_CHANNEL_RX(0), true);
+            EXPECT_EQ(0, result);
+            if (result == 0) {
+                result = bladerf_enable_module(tx, BLADERF_CHANNEL_TX(0), true);
+                EXPECT_EQ(0, result);
+            }
+            if (result != 0) {
+                bladerf_deinit_stream(stream);
+                return;
+            }
+            stop = false;
+            tx_status = 0;
+            transmitter = std::thread([this, stream] {
+                tx_status = bladerf_stream(stream, BLADERF_TX_X1);
+            });
+            std::vector<int16_t> samples(8192 * 2);
+            bladerf_metadata meta{};
+            meta.flags = BLADERF_META_FLAG_RX_NOW;
+            for (unsigned settle = 0; settle < 288; ++settle) {
+                result = bladerf_sync_rx(rx, samples.data(), 8192, &meta, 3000);
+                EXPECT_EQ(0, result);
+                if (result != 0) {
+                    break;
+                }
+            }
+#ifdef BLADERF_TEST_STREAM_COUNTERS
+            bladerf_stream_counters before{}, after{};
+            const int counters = bladerf_get_stream_counters(tx, BLADERF_TX, &before);
+            EXPECT_TRUE(counters == 0 || counters == BLADERF_ERR_UNSUPPORTED);
+#endif
+            const double reference_power = power(samples, 0, 0, 0, 1);
+            EXPECT_GT(reference_power, -60);
+            std::filesystem::create_directories(capture_dir);
+            std::ofstream recording(capture_dir + "/async-" +
+                std::to_string(sender) + "-" + std::to_string(rate) + ".sc16",
+                std::ios::binary);
+            const uint64_t sent = state.samples;
+            const auto start = std::chrono::steady_clock::now();
+            uint64_t received = 0;
+            double minimum_power = 0;
+            while (result == 0 && std::chrono::steady_clock::now() - start <
+                                  std::chrono::seconds(3)) {
+                result = bladerf_sync_rx(rx, samples.data(), 8192, &meta, 3000);
+                EXPECT_EQ(0, result);
+                if (result != 0) {
+                    break;
+                }
+                EXPECT_EQ(8192u, meta.actual_count);
+                EXPECT_EQ(0u, meta.status & BLADERF_META_STATUS_OVERRUN);
+                received += meta.actual_count;
+                recording.write(reinterpret_cast<const char *>(samples.data()),
+                                samples.size() * sizeof(samples[0]));
+                power(samples, 0, 0, 0, 1);
+                for (size_t first = 0; first < 8192; first += 256) {
+                    const auto begin = samples.begin() + first * 2;
+                    const double energy = std::inner_product(
+                        begin, begin + 512, begin, 0.0);
+                    const double level = 10 * std::log10(std::max(
+                        energy / 256 / (2048.0 * 2048), 1e-20));
+                    minimum_power = std::min(minimum_power, level);
+                }
+            }
+            const double elapsed = std::chrono::duration<double>(
+                std::chrono::steady_clock::now() - start).count();
+            const uint64_t transmitted = state.samples.load() - sent;
+#ifdef BLADERF_TEST_STREAM_COUNTERS
+            if (counters == 0) {
+                EXPECT_EQ(0, bladerf_get_stream_counters(tx, BLADERF_TX, &after));
+                EXPECT_EQ(before.underruns, after.underruns);
+                RecordProperty("underruns_" + std::to_string(sender) + "_" +
+                               std::to_string(rate),
+                               std::to_string(after.underruns - before.underruns));
+            }
+#endif
+            stop_tx();
+            RecordProperty("callback_gap_ns_" + std::to_string(sender) + "_" +
+                std::to_string(rate), std::to_string(state.maximum_callback_gap_ns));
+            bladerf_deinit_stream(stream);
+            EXPECT_TRUE(recording.good());
+            EXPECT_GT(minimum_power, reference_power - 6);
+            EXPECT_GT(transmitted, actual * elapsed * .90);
+            EXPECT_GT(received, 2000000 * elapsed * .90);
+            RecordProperty("async_" + std::to_string(sender) + "_" +
+                           std::to_string(rate),
+                           std::to_string(transmitted) + " samples in " +
+                           std::to_string(elapsed) + " s, minimum " +
+                           std::to_string(minimum_power) + " dBFS");
+        }
+    }
 }
 
 TEST_F(hil, oversample_retune) {

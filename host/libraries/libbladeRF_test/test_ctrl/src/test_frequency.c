@@ -29,6 +29,7 @@ DECLARE_TEST_CASE(frequency);
 
 static failure_count check_rx_band_boundary(struct bladerf *dev,
                                             bladerf_channel ch,
+                                            bool module_enabled,
                                             bool quiet)
 {
     bladerf_frequency crossover = 2538000000ULL;
@@ -85,9 +86,10 @@ static failure_count check_rx_band_boundary(struct bladerf *dev,
         }
     }
 
-    status = bladerf_enable_module(dev, ch, false);
+    status = bladerf_enable_module(dev, ch, module_enabled);
     if (status != 0) {
-        PR_ERROR("Failed to disable RX: %s\n", bladerf_strerror(status));
+        PR_ERROR("Failed to restore RX enable state: %s\n",
+                 bladerf_strerror(status));
         failures++;
     }
 
@@ -239,7 +241,8 @@ failure_count test_frequency(struct bladerf *dev,
             PRINT("%s: Testing %s...\n", __FUNCTION__, direction2str(dir));
 
             if (dir == BLADERF_RX) {
-                failures += check_rx_band_boundary(dev, ch, quiet);
+                failures += check_rx_band_boundary(dev, ch, p->module_enabled,
+                                                   quiet);
             }
 
             status = bladerf_get_frequency_range(dev, ch, &range);
