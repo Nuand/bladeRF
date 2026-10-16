@@ -533,6 +533,8 @@ bool _rfic_cmd_wr_frequency(struct rfic_state *state,
     uint32_t reg;
     size_t i;
 
+    CHECK_BOOL(ad9361_fastlock_exit_foreign(state->phy,
+                                           BLADERF_CHANNEL_IS_TX(channel)));
     reg = rffe_csr_read();
 
     /* We have to do this for all the channels sharing the same LO. */

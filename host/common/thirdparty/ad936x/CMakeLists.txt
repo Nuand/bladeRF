@@ -178,13 +178,13 @@ foreach(patchfile IN ITEMS ${LIBAD936X_PATCHES})
         COMMAND ${Patcher_EXECUTABLE} -p3
         INPUT_FILE ${LIBAD936X_PATCH_DIR}/${patchfile}
         WORKING_DIRECTORY "${LIBAD936X_UPSTREAM_BUILD_DIR}"
-        OUTPUT_QUIET
+        OUTPUT_VARIABLE patch_output
         RESULT_VARIABLE resultcode
         ERROR_VARIABLE errvar
     )
 
     if(resultcode)
-        message(FATAL_ERROR "Failed to apply ${patchfile}: ${errvar}")
+        message(FATAL_ERROR "Failed to apply ${patchfile}: ${patch_output}${errvar}")
     endif(resultcode)
 endforeach(patchfile)
 

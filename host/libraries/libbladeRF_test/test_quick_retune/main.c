@@ -56,6 +56,29 @@ typedef struct {
 /* Number of hop frequencies to generate */
 #define NUM_FREQS            16
 
+#define BLADERF2_QUICK_TUNE_PROFILES 256
+
+#define CHECK_STATUS(fn)                                                   \
+    do {                                                                   \
+        status = (fn);                                                     \
+        if (status != 0) {                                                 \
+            fprintf(stderr, "%s failed: %s\n", #fn,                      \
+                    bladerf_strerror(status));                             \
+            goto out;                                                      \
+        }                                                                  \
+    } while (0)
+
+#define CHECK_EXPECTED_STATUS(fn, expected)                                \
+    do {                                                                   \
+        status = (fn);                                                     \
+        if (status != (expected)) {                                        \
+            fprintf(stderr, "%s returned %s instead of %s\n", #fn,       \
+                    bladerf_strerror(status), bladerf_strerror(expected)); \
+            status = BLADERF_ERR_UNEXPECTED;                               \
+            goto out;                                                      \
+        }                                                                  \
+    } while (0)
+
 /* Spacing between hop frequencies */
 #define FREQ_INCREMENT       ((bladerf_frequency) 0.500e6)
 
@@ -73,7 +96,7 @@ void sig_handler(int signo)
     }
 }
 
-int run_test(struct bladerf *dev, uint32_t iterations)
+int run_test(struct bladerf *dev, uint32_t iterations, bool test_update)
 {
     const char *board_name;
     int status;
@@ -81,6 +104,7 @@ int run_test(struct bladerf *dev, uint32_t iterations)
     //int hopseq[] = {7, 2, 14, 1, 11, 15, 3, 5, 12, 13, 0, 4, 6, 8, 9, 10};
     int hopseq[] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15};
     int16_t *samples = NULL;
+    int16_t tone[] = { 2047, 0, 0, 2047, -2047, 0, 0, -2047 };
     unsigned int i, f;
     bladerf_frequency center_freq;
 
@@ -90,9 +114,9 @@ int run_test(struct bladerf *dev, uint32_t iterations)
         return BLADERF_ERR_MEM;
     }
 
-    /* Just send a carrier tone */
-    for (i = 0; i < (2 * BUF_LEN); i += 2) {
-        samples[i] = samples[i+1] = 1448;;
+    /* Send a carrier tone at one quarter of the sample rate */
+    for (i = 0; i < (2 * BUF_LEN); i++) {
+        samples[i] = tone[i % ARRAY_SIZE(tone)];
     }
 
     status = bladerf_sync_config(dev, BLADERF_TX_X1,
@@ -151,6 +175,114 @@ int run_test(struct bladerf *dev, uint32_t iterations)
         }
     }
 
+    if (test_update) {
+#if LIBBLADERF_API_VERSION >= 0x02070000
+        struct bladerf_quick_tune original = freqs[0].qt;
+        struct bladerf_quick_tune other = freqs[1].qt;
+        struct bladerf_quick_tune invalid;
+        struct bladerf_quick_tune extra;
+        struct bladerf_quick_tune rx_profile;
+        bladerf_timestamp timestamp;
+        unsigned int actual;
+
+        if (strcmp(board_name, "bladerf2") != 0) {
+            fprintf(stderr, "Quick-tune update test requires bladeRF 2.\n");
+            status = BLADERF_ERR_UNSUPPORTED;
+            goto out;
+        }
+
+        CHECK_STATUS(bladerf_set_sample_rate(dev, BLADERF_CHANNEL_TX(0),
+                                             2000000, &actual));
+        CHECK_STATUS(bladerf_set_gain(dev, BLADERF_CHANNEL_TX(0), 30));
+        CHECK_STATUS(bladerf_set_frequency(dev, BLADERF_CHANNEL_TX(0),
+                                           freqs[NUM_FREQS - 1].f));
+        CHECK_STATUS(bladerf_update_quick_tune(dev, BLADERF_CHANNEL_TX(0),
+                                               &freqs[0].qt));
+
+        if (freqs[0].qt.nios_profile != original.nios_profile ||
+            freqs[0].qt.rffe_profile != original.rffe_profile ||
+            (freqs[0].qt.port == original.port &&
+             freqs[0].qt.spdt == original.spdt)) {
+            fprintf(stderr, "Quick-tune update did not preserve its index "
+                            "and refresh its RF path.\n");
+            status = BLADERF_ERR_UNEXPECTED;
+            goto out;
+        }
+
+        CHECK_STATUS(bladerf_set_frequency(dev, BLADERF_CHANNEL_TX(0),
+                                           freqs[0].f));
+        CHECK_STATUS(bladerf_update_quick_tune(dev, BLADERF_CHANNEL_TX(0),
+                                               &freqs[0].qt));
+        CHECK_STATUS(bladerf_schedule_retune(dev, BLADERF_CHANNEL_TX(0),
+                                             BLADERF_RETUNE_NOW, 0,
+                                             &freqs[0].qt));
+        CHECK_STATUS(bladerf_schedule_retune(dev, BLADERF_CHANNEL_TX(0),
+                                             BLADERF_RETUNE_NOW, 0, &other));
+        CHECK_STATUS(bladerf_get_timestamp(dev, BLADERF_TX, &timestamp));
+        CHECK_STATUS(bladerf_schedule_retune(dev, BLADERF_CHANNEL_TX(0),
+                                             timestamp + 200000, 0,
+                                             &freqs[0].qt));
+        CHECK_STATUS(bladerf_schedule_retune(dev, BLADERF_CHANNEL_TX(0),
+                                             timestamp + 400000, 0, &other));
+        CHECK_STATUS(bladerf_cancel_scheduled_retunes(
+            dev, BLADERF_CHANNEL_TX(0)));
+
+        for (f = NUM_FREQS; f < BLADERF2_QUICK_TUNE_PROFILES; f++) {
+            CHECK_STATUS(bladerf_get_quick_tune(dev, BLADERF_CHANNEL_TX(0),
+                                                &extra));
+        }
+
+        CHECK_EXPECTED_STATUS(
+            bladerf_update_quick_tune(dev, BLADERF_CHANNEL_TX(0), &freqs[0].qt),
+            BLADERF_ERR_INVAL);
+        CHECK_STATUS(bladerf_set_frequency(dev, BLADERF_CHANNEL_TX(0),
+                                           freqs[0].f));
+        CHECK_STATUS(bladerf_update_quick_tune(dev, BLADERF_CHANNEL_TX(0),
+                                               &freqs[0].qt));
+        CHECK_EXPECTED_STATUS(
+            bladerf_get_quick_tune(dev, BLADERF_CHANNEL_TX(0), &extra),
+            BLADERF_ERR_UNEXPECTED);
+
+        invalid = freqs[0].qt;
+        invalid.nios_profile = BLADERF2_QUICK_TUNE_PROFILES;
+        CHECK_EXPECTED_STATUS(
+            bladerf_update_quick_tune(dev, BLADERF_CHANNEL_TX(0), &invalid),
+            BLADERF_ERR_INVAL);
+
+        invalid = freqs[0].qt;
+        invalid.rffe_profile++;
+        CHECK_EXPECTED_STATUS(
+            bladerf_update_quick_tune(dev, BLADERF_CHANNEL_TX(0), &invalid),
+            BLADERF_ERR_INVAL);
+
+        CHECK_STATUS(bladerf_get_quick_tune(dev, BLADERF_CHANNEL_RX(0),
+                                            &rx_profile));
+        CHECK_STATUS(bladerf_update_quick_tune(dev, BLADERF_CHANNEL_RX(0),
+                                               &rx_profile));
+        CHECK_EXPECTED_STATUS(
+            bladerf_update_quick_tune(dev, BLADERF_CHANNEL_RX(0),
+                                      &freqs[0].qt),
+            BLADERF_ERR_INVAL);
+        CHECK_EXPECTED_STATUS(
+            bladerf_update_quick_tune(dev, BLADERF_CHANNEL_TX(0), NULL),
+            BLADERF_ERR_INVAL);
+
+        if (iterations > 0) {
+            CHECK_STATUS(bladerf_set_frequency(dev, BLADERF_CHANNEL_TX(0),
+                                               freqs[NUM_FREQS - 1].f));
+            CHECK_STATUS(bladerf_update_quick_tune(
+                dev, BLADERF_CHANNEL_TX(0), &freqs[0].qt));
+        }
+
+        printf("Quick-tune update checks passed.\n");
+        status = 0;
+#else
+        fprintf(stderr, "Quick-tune profile refresh is unavailable.\n");
+        status = BLADERF_ERR_UNSUPPORTED;
+        goto out;
+#endif
+    }
+
     /* Enable and run! */
 
     status = bladerf_enable_module(dev, BLADERF_CHANNEL_TX(0), true);
@@ -162,6 +294,11 @@ int run_test(struct bladerf *dev, uint32_t iterations)
 
     for (i = 0; i < iterations; i++) {
         for( f = 0; f < NUM_FREQS; f++ ) {
+            unsigned int profile = hopseq[f];
+
+            if (test_update) {
+                profile = 0;
+            }
 
             if (!is_running) {
                 fprintf(stderr, "Stopping test...\n");
@@ -170,22 +307,22 @@ int run_test(struct bladerf *dev, uint32_t iterations)
             }
 
             if( DWELL_TIME_US > 999999 ) {
-                printf("hopseq[%u] = %u\n", f, hopseq[f]);
+                printf("hopseq[%u] = %u\n", f, profile);
 
                 if (strcmp(board_name, "bladerf2") == 0) {
                     printf("nios_profile = %u, rffe_profile = %u\n",
-                           freqs[hopseq[f]].qt.nios_profile,
-                           freqs[hopseq[f]].qt.rffe_profile);
+                           freqs[profile].qt.nios_profile,
+                           freqs[profile].qt.rffe_profile);
                 }
             }
 
             status = bladerf_schedule_retune(dev, BLADERF_CHANNEL_TX(0),
                                              BLADERF_RETUNE_NOW, 0,
-                                             &freqs[hopseq[f]].qt);
+                                             &freqs[profile].qt);
 
             if (status != 0) {
                 fprintf(stderr, "Failed to perform quick tune to index %u: "
-                        "%s\n", hopseq[f], bladerf_strerror(status));
+                        "%s\n", profile, bladerf_strerror(status));
                 goto out;
             }
 
@@ -206,11 +343,12 @@ out:
     return status;
 }
 
-#define OPTARG "i:d:v:h"
+#define OPTARG "i:d:v:uh"
 static struct option long_options[] = {
     { "iterations", required_argument,  NULL,   'i' },
     { "device",     required_argument,  NULL,   'd' },
     { "verbosity",  required_argument,  NULL,   'v' },
+    { "test-update", no_argument,        NULL,   'u' },
     { "help",       no_argument,        NULL,   'h' },
     { NULL,         0,                  NULL,   0   },
 };
@@ -225,6 +363,7 @@ int main(int argc, char *argv[])
     struct bladerf *dev = NULL;
     bladerf_log_level log_level;
     const char *devstr = NULL;
+    bool test_update = false;
 
     while (opt != -1) {
         opt = getopt_long(argc, argv, OPTARG, long_options, &opt_ind);
@@ -252,10 +391,15 @@ int main(int argc, char *argv[])
                 bladerf_log_set_verbosity(log_level);
                 break;
 
+            case 'u':
+                test_update = true;
+                break;
+
             case 'h':
                 printf("TX a tone across %d frequencies.\n", NUM_FREQS);
                 printf("  -d, --device <str>    Specify device to open.\n");
                 printf("  -v, --verbosity <l>   Set libbladeRF verbosity level.\n");
+                printf("  -u, --test-update     Test in-place profile updates.\n");
                 printf("  -h, --help            Show this text.\n");
                 printf("\n");
                 return EXIT_SUCCESS;
@@ -279,7 +423,7 @@ int main(int argc, char *argv[])
     }
 
     printf("Iterations: %d\n", iterations);
-    status = run_test(dev, iterations);
+    status = run_test(dev, iterations, test_update);
 
     bladerf_close(dev);
     return status;

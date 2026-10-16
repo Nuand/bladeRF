@@ -51,7 +51,7 @@
  *
  *  https://github.com/Nuand/bladeRF/blob/master/doc/development/versioning.md
  */
-#define LIBBLADERF_API_VERSION (0x02060100)
+#define LIBBLADERF_API_VERSION (0x02070000)
 
 #ifdef __cplusplus
 extern "C" {
@@ -1840,7 +1840,8 @@ typedef uint64_t bladerf_timestamp;
  *       are sensitive to changes in the operating environment (e.g.,
  *       temperature).
  *
- * This structure should be filled in via bladerf_get_quick_tune().
+ * This structure should be filled in via bladerf_get_quick_tune() and may be
+ * refreshed via bladerf_update_quick_tune().
  */
 struct bladerf_quick_tune {
     union {
@@ -1925,7 +1926,9 @@ int CALL_CONV bladerf_cancel_scheduled_retunes(struct bladerf *dev,
  *
  * @note These parameters are sensitive to changes in the operating environment,
  *       and should be "refreshed" if planning to use the "quick retune"
- *       functionality over a long period of time.
+ *       functionality over a long period of time. On bladeRF 2.0, use
+ *       bladerf_update_quick_tune() to refresh an existing profile without
+ *       consuming another profile slot.
  *
  * @pre bladerf_set_frequency() or bladerf_schedule_retune() have previously
  *      been used to retune to the desired frequency.
@@ -1940,6 +1943,41 @@ API_EXPORT
 int CALL_CONV bladerf_get_quick_tune(struct bladerf *dev,
                                      bladerf_channel ch,
                                      struct bladerf_quick_tune *quick_tune);
+
+/**
+ * Replace an existing quick-tune profile with parameters for the current
+ * frequency.
+ *
+ * This refreshes or retargets a bladeRF 2.0 quick-tune profile without
+ * allocating another of the device's finite profile slots. The profile's Nios
+ * and RFFE indices are preserved, while its RF path settings and stored
+ * fast-lock data are replaced.
+ *
+ * Pending scheduled retunes reference the stored profile rather than a copy of
+ * its data. Callers must therefore allow pending uses to complete or cancel
+ * them before updating the profile.
+ *
+ * @pre bladerf_set_frequency() has retuned to the desired frequency since the
+ *      last fastlock recall. Refreshing while a fastlock profile is active
+ *      returns ::BLADERF_ERR_INVAL without changing the profile.
+ * @pre `quick_tune` was returned by bladerf_get_quick_tune() for the same
+ *      device session and direction.
+ *
+ * @param       dev         Device handle
+ * @param[in]   ch          Channel
+ * @param[in,out] quick_tune Existing quick-retune profile to replace
+ *
+ * @return 0 on success, ::BLADERF_ERR_UNSUPPORTED on bladeRF 1, or another
+ *         value from the \ref RETCODES list on failure
+ *
+ * @note If an error occurs, `quick_tune` is unchanged. Device-side replacement
+ *       is not atomic if a hardware operation partially completes.
+ */
+API_EXPORT
+int CALL_CONV bladerf_update_quick_tune(
+    struct bladerf *dev,
+    bladerf_channel ch,
+    struct bladerf_quick_tune *quick_tune);
 
 /**
  * @brief Prints the quick retune parameters for a bladeRF device.

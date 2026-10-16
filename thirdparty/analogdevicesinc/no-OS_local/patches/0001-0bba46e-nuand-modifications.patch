@@ -143,7 +143,31 @@ index fb41cec..b82d6f3 100644
  	//	ad9361_spi_write(spi, REG_DIGITAL_IO_CTRL, pd->port_ctrl.digital_io_ctrl);
  	ad9361_spi_write(spi, REG_LVDS_INVERT_CTRL1, pd->port_ctrl.lvds_invert[0]);
  	ad9361_spi_write(spi, REG_LVDS_INVERT_CTRL2, pd->port_ctrl.lvds_invert[1]);
-@@ -4893,26 +4962,49 @@ int32_t ad9361_mcs(struct ad9361_rf_phy *phy, int32_t step)
+@@ -4785,4 +4854,23 @@
+ }
+
++int32_t ad9361_fastlock_exit_foreign(struct ad9361_rf_phy *phy, bool tx)
++{
++    uint32_t offset = 0;
++    int32_t setup;
++
++    if (tx) {
++        offset = REG_TX_FAST_LOCK_SETUP - REG_RX_FAST_LOCK_SETUP;
++    }
++    setup = ad9361_spi_read(phy->spi, REG_RX_FAST_LOCK_SETUP + offset);
++    if (setup < 0) {
++        return setup;
++    }
++    if (!(setup & RX_FAST_LOCK_MODE_ENABLE)) {
++        return 0;
++    }
++    phy->fastlock.current_profile[tx] = (setup >> 5) + 1;
++    return ad9361_fastlock_prepare(phy, tx, 0, false);
++}
++
+ /**
+  * Fastlock recall.
+@@ -4893,26 +4981,49 @@ int32_t ad9361_mcs(struct ad9361_rf_phy *phy, int32_t step)
  			MCS_REFCLK_SCALE_EN, 1);
  		break;
  	case 2:
@@ -193,7 +217,7 @@ index fb41cec..b82d6f3 100644
  	case 5:
  		ad9361_spi_writef(phy->spi, REG_MULTICHIP_SYNC_AND_TX_MON_CTRL,
  			mcs_mask, MCS_RF_ENABLE);
-@@ -5758,10 +5850,20 @@ int32_t ad9361_validate_enable_fir(struct ad9361_rf_phy *phy)
+@@ -5758,10 +5869,20 @@ int32_t ad9361_validate_enable_fir(struct ad9361_rf_phy *phy)
  #else
  		int32_t i;
  		uint32_t num;
@@ -258,6 +282,10 @@ index 376978d..03aea32 100644
  	struct clk 		*clk_refin;
  	struct clk 		*clks[NUM_AD9361_CLKS];
  	struct refclk_scale *ref_clk_scale[NUM_AD9361_CLKS];
+@@ -3480,2 +3498,3 @@
+ int32_t ad9361_fastlock_recall(struct ad9361_rf_phy *phy, bool tx, uint32_t profile);
++int32_t ad9361_fastlock_exit_foreign(struct ad9361_rf_phy *phy, bool tx);
+ int32_t ad9361_fastlock_load(struct ad9361_rf_phy *phy, bool tx,
 diff --git a/ad9361/sw/ad9361_api.c b/ad9361/sw/ad9361_api.c
 index f565163..180315d 100644
 --- a/ad9361/sw/ad9361_api.c

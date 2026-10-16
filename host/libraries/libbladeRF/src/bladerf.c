@@ -902,7 +902,20 @@ int bladerf_get_quick_tune(struct bladerf *dev,
     int status;
     MUTEX_LOCK(&dev->lock);
 
-    status = dev->board->get_quick_tune(dev, ch, quick_tune);
+    status = dev->board->get_quick_tune(dev, ch, quick_tune, false);
+
+    MUTEX_UNLOCK(&dev->lock);
+    return status;
+}
+
+int bladerf_update_quick_tune(struct bladerf *dev,
+                              bladerf_channel ch,
+                              struct bladerf_quick_tune *quick_tune)
+{
+    int status;
+    MUTEX_LOCK(&dev->lock);
+
+    status = dev->board->get_quick_tune(dev, ch, quick_tune, true);
 
     MUTEX_UNLOCK(&dev->lock);
     return status;

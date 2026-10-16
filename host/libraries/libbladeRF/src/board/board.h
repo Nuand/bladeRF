@@ -320,7 +320,8 @@ struct board_fns {
     /* Scheduled Tuning */
     int (*get_quick_tune)(struct bladerf *dev,
                           bladerf_channel ch,
-                          struct bladerf_quick_tune *quick_tune);
+                          struct bladerf_quick_tune *quick_tune,
+                          bool update);
     int (*schedule_retune)(struct bladerf *dev,
                            bladerf_channel ch,
                            bladerf_timestamp timestamp,

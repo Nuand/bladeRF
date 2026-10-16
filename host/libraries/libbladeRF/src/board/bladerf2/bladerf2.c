@@ -1560,7 +1560,8 @@ static int bladerf2_get_rf_ports(struct bladerf *dev,
 
 static int bladerf2_get_quick_tune(struct bladerf *dev,
                                    bladerf_channel ch,
-                                   struct bladerf_quick_tune *quick_tune)
+                                   struct bladerf_quick_tune *quick_tune,
+                                   bool update)
 {
     CHECK_BOARD_STATE(STATE_INITIALIZED);
     NULL_CHECK(quick_tune);
@@ -1568,6 +1569,9 @@ static int bladerf2_get_quick_tune(struct bladerf *dev,
     struct bladerf2_board_data *board_data = dev->board_data;
     struct controller_fns const *rfic      = board_data->rfic;
     struct band_port_map const *pm         = NULL;
+    struct bladerf_quick_tune next;
+    uint16_t *profile_count;
+    bool is_tx;
 
     bladerf_frequency freq;
 
@@ -1576,83 +1580,117 @@ static int bladerf2_get_quick_tune(struct bladerf *dev,
         RETURN_INVAL_ARG("channel", ch, "is not valid");
     }
 
+    is_tx = BLADERF_CHANNEL_IS_TX(ch);
+    if (is_tx) {
+        profile_count = &board_data->quick_tune_tx_profile;
+    } else {
+        profile_count = &board_data->quick_tune_rx_profile;
+    }
+
+    if (update) {
+        uint16_t address = AD936X_REG_RX_FAST_LOCK_SETUP;
+        uint64_t data;
+
+        next = *quick_tune;
+
+        if (next.nios_profile >= *profile_count) {
+            log_error("Quick-tune Nios profile %u has not been allocated.\n",
+                      next.nios_profile);
+            return BLADERF_ERR_INVAL;
+        }
+
+        if (next.rffe_profile !=
+            next.nios_profile % NUM_RFFE_FASTLOCK_PROFILES) {
+            log_error("Quick-tune RFFE profile is inconsistent with its Nios "
+                      "profile.\n");
+            return BLADERF_ERR_INVAL;
+        }
+
+        if ((is_tx &&
+             (next.port & NIOS_PKT_RETUNE2_PORT_IS_RX_MASK) != 0) ||
+            (!is_tx &&
+             (next.port & NIOS_PKT_RETUNE2_PORT_IS_RX_MASK) == 0)) {
+            log_error("Quick-tune profile direction does not match channel.\n");
+            return BLADERF_ERR_INVAL;
+        }
+
+        if (is_tx) {
+            address = AD936X_REG_TX_FAST_LOCK_SETUP;
+        }
+        address |= AD936X_READ | AD936X_CNT(1);
+        CHECK_AD936X(dev->backend->ad9361_spi_read(dev, address, &data));
+        if ((data >> AD936X_SPI_FIRST_BYTE_SHIFT) &
+            AD936X_FAST_LOCK_MODE_ENABLE) {
+            log_error("Set the frequency before refreshing a quick-tune "
+                      "profile.\n");
+            return BLADERF_ERR_INVAL;
+        }
+    } else {
+        memset(&next, 0, sizeof(next));
+        if (*profile_count >= NUM_BBP_FASTLOCK_PROFILES) {
+            if (is_tx) {
+                log_error("Reached maximum number of TX quick tune profiles.\n");
+            } else {
+                log_error("Reached maximum number of RX quick tune profiles.\n");
+            }
+            return BLADERF_ERR_UNEXPECTED;
+        }
+
+        next.nios_profile = *profile_count;
+        next.rffe_profile =
+            next.nios_profile % NUM_RFFE_FASTLOCK_PROFILES;
+        log_verbose("Quick tune assigned Nios fast lock index: %u\n",
+                    next.nios_profile);
+        log_verbose("Quick tune assigned RFFE fast lock index: %u\n",
+                    next.rffe_profile);
+    }
+
     CHECK_STATUS(dev->board->get_frequency(dev, ch, &freq));
 
     const bladerf_frequency rx_switchover_hz =
         board_data->tuning_mode == BLADERF_TUNING_MODE_HOST
             ? board_data->rx_switchover_hz : 0;
     pm = _get_band_port_map_by_freq(ch, freq, gain_cal_rx_crossover(dev->gain_tbls, rx_switchover_hz));
-
-    if (BLADERF_CHANNEL_IS_TX(ch)) {
-        if (board_data->quick_tune_tx_profile < NUM_BBP_FASTLOCK_PROFILES) {
-            /* Assign Nios and RFFE profile numbers */
-            quick_tune->nios_profile = board_data->quick_tune_tx_profile++;
-            log_verbose("Quick tune assigned Nios TX fast lock index: %u\n",
-                        quick_tune->nios_profile);
-            quick_tune->rffe_profile =
-                quick_tune->nios_profile % NUM_RFFE_FASTLOCK_PROFILES;
-            log_verbose("Quick tune assigned RFFE TX fast lock index: %u\n",
-                        quick_tune->rffe_profile);
-        } else {
-            log_error("Reached maximum number of TX quick tune profiles.");
-            return BLADERF_ERR_UNEXPECTED;
-        }
-
-        /* Create a fast lock profile in the RFIC */
-        CHECK_STATUS(
-            rfic->store_fastlock_profile(dev, ch, quick_tune->rffe_profile));
-
-        /* Save a copy of the TX fast lock profile to the Nios */
-        dev->backend->rffe_fastlock_save(dev, true, quick_tune->rffe_profile,
-                                         quick_tune->nios_profile);
-
-        /* Set the TX band */
-        quick_tune->port = (pm->rfic_port << 6);
-
-        /* Set the TX SPDTs */
-        quick_tune->spdt = (pm->spdt << 6) | (pm->spdt << 4);
-
-    } else {
-        if (board_data->quick_tune_rx_profile < NUM_BBP_FASTLOCK_PROFILES) {
-            /* Assign Nios and RFFE profile numbers */
-            quick_tune->nios_profile = board_data->quick_tune_rx_profile++;
-            log_verbose("Quick tune assigned Nios RX fast lock index: %u\n",
-                        quick_tune->nios_profile);
-            quick_tune->rffe_profile =
-                quick_tune->nios_profile % NUM_RFFE_FASTLOCK_PROFILES;
-            log_verbose("Quick tune assigned RFFE RX fast lock index: %u\n",
-                        quick_tune->rffe_profile);
-        } else {
-            log_error("Reached maximum number of RX quick tune profiles.");
-            return BLADERF_ERR_UNEXPECTED;
-        }
-
-        /* Create a fast lock profile in the RFIC */
-        CHECK_STATUS(
-            rfic->store_fastlock_profile(dev, ch, quick_tune->rffe_profile));
-
-        /* Save a copy of the RX fast lock profile to the Nios */
-        dev->backend->rffe_fastlock_save(dev, false, quick_tune->rffe_profile,
-                                         quick_tune->nios_profile);
-
-        /* Set the RX bit */
-        quick_tune->port = NIOS_PKT_RETUNE2_PORT_IS_RX_MASK;
-
-        /* Set the RX band */
-        if (pm->rfic_port < 3) {
-            quick_tune->port |= (3 << (pm->rfic_port << 1));
-        } else {
-            quick_tune->port |= (1 << (pm->rfic_port - 3));
-        }
-
-        /* Set the RX SPDTs */
-        quick_tune->spdt = (pm->spdt << 2) | (pm->spdt);
+    if (pm == NULL) {
+        log_error("No RF path supports frequency %" PRIu64 ".\n", freq);
+        return BLADERF_ERR_UNEXPECTED;
     }
+
+    CHECK_STATUS(rfic->store_fastlock_profile(dev, ch, next.rffe_profile));
 
     /* Workaround: the RFIC can end up in a bad state after fastlock use, and
      * needs to be reset and re-initialized. This is likely due to our direct
      * SPI writes causing state incongruence. */
     board_data->rfic_reset_on_close = true;
+
+    CHECK_STATUS(dev->backend->rffe_fastlock_save(
+        dev, is_tx, next.rffe_profile, next.nios_profile));
+
+    if (is_tx) {
+        /* Set the TX band */
+        next.port = (pm->rfic_port << 6);
+
+        /* Set the TX SPDTs */
+        next.spdt = (pm->spdt << 6) | (pm->spdt << 4);
+    } else {
+        /* Set the RX bit */
+        next.port = NIOS_PKT_RETUNE2_PORT_IS_RX_MASK;
+
+        /* Set the RX band */
+        if (pm->rfic_port < 3) {
+            next.port |= (3 << (pm->rfic_port << 1));
+        } else {
+            next.port |= (1 << (pm->rfic_port - 3));
+        }
+
+        /* Set the RX SPDTs */
+        next.spdt = (pm->spdt << 2) | (pm->spdt);
+    }
+
+    *quick_tune = next;
+    if (!update) {
+        (*profile_count)++;
+    }
 
     return 0;
 }

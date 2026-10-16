@@ -2398,9 +2398,14 @@ static int bladerf1_get_rf_ports(struct bladerf *dev,
 
 static int bladerf1_get_quick_tune(struct bladerf *dev,
                                    bladerf_channel ch,
-                                   struct bladerf_quick_tune *quick_tune)
+                                   struct bladerf_quick_tune *quick_tune,
+                                   bool update)
 {
     CHECK_BOARD_STATE(STATE_INITIALIZED);
+
+    if (update) {
+        return BLADERF_ERR_UNSUPPORTED;
+    }
 
     return lms_get_quick_tune(dev, ch, quick_tune);
 }

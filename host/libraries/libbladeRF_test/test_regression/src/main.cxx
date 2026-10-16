@@ -1186,6 +1186,163 @@ TEST_F(hil, gain_isolation) {
     }
 }
 
+TEST_F(hil, quick_tune_refresh) {
+#if LIBBLADERF_API_VERSION >= 0x02070000
+    const bladerf_frequency original_frequency = 2997000000;
+    const bladerf_frequency refreshed_frequency = 3004000000;
+    RecordProperty("control_modes", "host fpga");
+    for (auto mode : {BLADERF_TUNING_MODE_HOST, BLADERF_TUNING_MODE_FPGA}) {
+        SCOPED_TRACE("control_mode=" + std::to_string(mode));
+        for (auto *device : devices) {
+            for (int channel = 0; channel < 4; ++channel) {
+                ASSERT_EQ(0, bladerf_enable_module(device, channel, false));
+            }
+            ASSERT_EQ(0, bladerf_set_tuning_mode(device, mode));
+        }
+        for (bladerf_direction direction : {BLADERF_RX, BLADERF_TX}) {
+            for (size_t sender = 0; sender < devices.size(); ++sender) {
+                const size_t receiver = 1 - sender;
+                auto *tx = devices[sender];
+                auto *rx = devices[receiver];
+                for (int lane = 0; lane < 2; ++lane) {
+                    configure(tx, 2000000);
+                    ASSERT_FALSE(HasFatalFailure());
+                    configure(rx, 2000000);
+                    ASSERT_FALSE(HasFatalFailure());
+                    auto *tuned = tx;
+                    bladerf_channel channel = BLADERF_CHANNEL_TX(lane);
+                    bladerf_format format = BLADERF_FORMAT_SC16_Q11;
+                    uint16_t setup_address = 0x29a;
+                    if (direction == BLADERF_RX) {
+                        tuned = rx;
+                        channel = BLADERF_CHANNEL_RX(lane);
+                        format = BLADERF_FORMAT_SC16_Q11_META;
+                        setup_address = 0x25a;
+                    }
+                    ASSERT_EQ(0, bladerf_set_frequency(tuned, channel,
+                                                       original_frequency));
+                    bladerf_quick_tune refreshed{}, retained{};
+                    ASSERT_EQ(0, bladerf_get_quick_tune(tuned, channel, &refreshed));
+                    ASSERT_EQ(0, bladerf_get_quick_tune(tuned, channel, &retained));
+                    const auto identity = refreshed;
+                    ASSERT_EQ(0, bladerf_set_frequency(tuned, channel,
+                                                       refreshed_frequency));
+                    for (unsigned refresh = 0; refresh < 300; ++refresh) {
+                        ASSERT_EQ(0, bladerf_update_quick_tune(tuned, channel,
+                                                               &refreshed));
+                        ASSERT_EQ(identity.nios_profile, refreshed.nios_profile);
+                        ASSERT_EQ(identity.rffe_profile, refreshed.rffe_profile);
+                    }
+                    ASSERT_EQ(0, bladerf_sync_config(rx, BLADERF_RX_X2,
+                                 format, 64, 8192, 8, 3000));
+                    rx_formats[receiver] = format;
+                    ASSERT_EQ(0, bladerf_enable_module(rx, BLADERF_CHANNEL_RX(0), true));
+                    ASSERT_EQ(0, bladerf_enable_module(rx, BLADERF_CHANNEL_RX(1), true));
+                    start_tx(sender, lane, BLADERF_FORMAT_SC16_Q11_META);
+                    ASSERT_FALSE(HasFatalFailure());
+                    for (unsigned hop = 0; hop < 7; ++hop) {
+                        SCOPED_TRACE("direction=" + std::to_string(direction) +
+                                     " sender=" + std::to_string(sender) +
+                                     " lane=" + std::to_string(lane) +
+                                     " hop=" + std::to_string(hop));
+                        bladerf_quick_tune *profile = &retained;
+                        bladerf_frequency frequency = original_frequency;
+                        if (hop % 2 != 0) {
+                            profile = &refreshed;
+                            frequency = refreshed_frequency;
+                        }
+                        if (direction == BLADERF_TX) {
+                            ASSERT_EQ(0, bladerf_set_frequency(rx,
+                                         BLADERF_CHANNEL_RX(lane), frequency));
+                        } else {
+                            ASSERT_EQ(0, bladerf_set_frequency(tx,
+                                         BLADERF_CHANNEL_TX(lane), frequency));
+                        }
+                        if (hop == 4 || hop == 6) {
+                            ASSERT_EQ(0, bladerf_set_frequency(tuned, channel,
+                                                               frequency));
+                        } else {
+                            bladerf_timestamp timestamp = BLADERF_RETUNE_NOW;
+                            if (hop >= 2) {
+                                ASSERT_EQ(0, bladerf_get_timestamp(tuned, direction,
+                                                                  &timestamp));
+                                timestamp += 200000;
+                            }
+                            ASSERT_EQ(0, bladerf_schedule_retune(tuned, channel,
+                                                                 timestamp, 0, profile));
+                            if (hop >= 2) {
+                                const auto deadline = std::chrono::steady_clock::now() +
+                                                      std::chrono::seconds(2);
+                                bladerf_timestamp now = 0;
+                                while (now < timestamp) {
+                                    ASSERT_LT(std::chrono::steady_clock::now(),
+                                              deadline);
+                                    std::this_thread::sleep_for(
+                                        std::chrono::milliseconds(1));
+                                    ASSERT_EQ(0, bladerf_get_timestamp(tuned, direction,
+                                                                      &now));
+                                }
+                            }
+                        }
+                        uint8_t fastlock_setup;
+                        ASSERT_EQ(0, bladerf_get_rfic_register(tuned, setup_address,
+                                                               &fastlock_setup));
+                        RecordProperty("fastlock_" + std::to_string(mode) + "_" +
+                                       std::to_string(direction) + "_" +
+                                       std::to_string(sender) + "_" +
+                                       std::to_string(lane) + "_" + std::to_string(hop),
+                                       unsigned(fastlock_setup));
+                        if (hop == 4 || hop == 6) {
+                            EXPECT_EQ(0u, fastlock_setup & 1u);
+                        }
+                        bladerf_metadata metadata{};
+                        metadata.flags = BLADERF_META_FLAG_RX_NOW;
+                        bladerf_metadata *meta = nullptr;
+                        if (direction == BLADERF_RX) {
+                            meta = &metadata;
+                            std::vector<int16_t> discarded(65536 * 2);
+                            for (unsigned settle = 0; settle < 8; ++settle) {
+                                ASSERT_EQ(0, bladerf_sync_rx(rx, discarded.data(),
+                                                             65536, meta, 3000));
+                                ASSERT_GT(meta->actual_count, 0u);
+                            }
+                        }
+                        std::vector<int16_t> samples;
+                        for (unsigned settle = 0; settle < 8; ++settle) {
+                            samples = capture(receiver, 32768, meta);
+                            ASSERT_FALSE(samples.empty());
+                        }
+                        EXPECT_GT(power(samples, lane), -60);
+                        if (hop == 0) {
+                            const auto saved = *profile;
+                            EXPECT_EQ(BLADERF_ERR_INVAL,
+                                      bladerf_update_quick_tune(tuned, channel,
+                                                                 profile));
+                            EXPECT_EQ(saved.nios_profile, profile->nios_profile);
+                            EXPECT_EQ(saved.rffe_profile, profile->rffe_profile);
+                            EXPECT_EQ(saved.port, profile->port);
+                            EXPECT_EQ(saved.spdt, profile->spdt);
+                            ASSERT_EQ(0, bladerf_schedule_retune(tuned, channel,
+                                         BLADERF_RETUNE_NOW, 0, profile));
+                            for (unsigned settle = 0; settle < 8; ++settle) {
+                                samples = capture(receiver, 32768, meta);
+                                ASSERT_FALSE(samples.empty());
+                            }
+                            EXPECT_GT(power(samples, lane), -60);
+                        }
+                    }
+                    stop_tx();
+                    ASSERT_EQ(0, bladerf_cancel_scheduled_retunes(tuned, channel));
+                }
+            }
+        }
+    }
+
+#else
+    FAIL() << "Quick-tune profile refresh is unavailable";
+#endif
+}
+
 TEST_F(hil, oversample_retune) {
     for (size_t index = 0; index < devices.size(); ++index) {
         auto *device = devices[index];
@@ -2216,6 +2373,12 @@ TEST(TEST_LIBBLADERF, repeated_stream) {
 TEST(TEST_LIBBLADERF, quick_retune) {
     status = std::system("./output/libbladeRF_test_quick_retune -i 100");
     ASSERT_EQ(0, status);
+    std::string board;
+    ASSERT_EQ(0, get_test_board(board));
+    if (board == "bladerf2") {
+        status = std::system("./output/libbladeRF_test_quick_retune -i 1 -u");
+        ASSERT_EQ(0, status);
+    }
 }
 
 TEST(TEST_LIBBLADERF, tune_timing) {
