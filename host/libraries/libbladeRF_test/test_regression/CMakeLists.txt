@@ -180,7 +180,7 @@ string(CONCAT BLADERF_HIL_FILTER
     "libbladeRF.rational_ranges:libbladeRF.rx_dc_fields:"
     "libbladeRF.loopback_modes:libbladeRF.rx_loss_status:libbladeRF.rx_hardware_status:"
     "libbladeRF.rfic_responses:libbladeRF.rx_enable_idempotent:"
-    "libbladeRF.stream_events:"
+    "libbladeRF.stream_events:libbladeRF.rx_reorder_backpressure:"
     "libbladeRF.windows_*:libbladeRF.trigger_errors")
 add_custom_target(test_hil
                   COMMAND ${CMAKE_COMMAND} -E env ${BLADERF_HIL_ENV}

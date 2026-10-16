@@ -2659,6 +2659,10 @@ TEST(TEST_LIBBLADERF, rx_loss_status) {
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_SYNC_TS_REMAINING "\" --rx-status"));
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_SYNC_TS_REMAINING "\" --rx-seek"));
 }
+TEST(TEST_LIBBLADERF, rx_reorder_backpressure) {
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_SYNC_TS_REMAINING
+                             "\" --rx-reorder"));
+}
 TEST(TEST_LIBBLADERF, rx_hardware_status) {
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_SYNC_TS_REMAINING "\" --rx-hardware"));
 }
