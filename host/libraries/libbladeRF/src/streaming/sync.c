@@ -212,6 +212,12 @@ int sync_init(struct bladerf_sync *sync,
     }
 
     /* Deinitialize sync handle if it's initialized */
+    if (sync->initialized &&
+        (layout & BLADERF_DIRECTION_MASK) == BLADERF_TX) {
+        MUTEX_LOCK(&sync->worker->stream->lock);
+        sync->worker->stream->drain_on_shutdown = true;
+        MUTEX_UNLOCK(&sync->worker->stream->lock);
+    }
     sync_deinit(sync);
 
     MUTEX_INIT(&sync->lock);

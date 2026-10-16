@@ -286,6 +286,7 @@ protected:
     std::array<bladerf_tuning_mode, 2> tuning_modes{};
     std::array<uint32_t, 2> gpios{};
     std::array<uint8_t, 2> data_ports{};
+    std::array<uint8_t, 2> rf_ports{};
     std::array<bool, 2> fpga_changed{};
     std::array<clock_state, 2> clocks{};
     std::array<std::string, 2> serials;
@@ -392,6 +393,8 @@ protected:
             }
             ASSERT_EQ(0, bladerf_get_rfic_register(device, 0x3f6,
                                                    &data_ports[index]));
+            ASSERT_EQ(0, bladerf_get_rfic_register(device, 0x004,
+                                                   &rf_ports[index]));
             std::ostringstream initial;
             initial << features[index] << " " << tuning_modes[index] << " "
                     << loopbacks[index] << " "
@@ -720,6 +723,8 @@ protected:
                 EXPECT_EQ(0, bladerf_config_gpio_write(device, gpios[index]));
                 EXPECT_EQ(0, bladerf_set_rfic_register(device, 0x3f6,
                                                        data_ports[index]));
+                EXPECT_EQ(0, bladerf_set_rfic_register(device, 0x004,
+                                                       rf_ports[index]));
                 for (int ch = 0; ch < 4; ++ch) {
                     channel_state actual{};
                     const auto &state = saved[index][ch];
@@ -765,6 +770,8 @@ protected:
                 EXPECT_EQ(0,
                           bladerf_get_rfic_register(device, 0x3f6, &data_port));
                 EXPECT_EQ(data_ports[index], data_port);
+                EXPECT_EQ(0, bladerf_get_rfic_register(device, 0x004, &data_port));
+                EXPECT_EQ(rf_ports[index], data_port);
             }
             bladerf_close(device);
         }
@@ -1567,6 +1574,131 @@ TEST_F(hil, control_threads) {
     }
 }
 #endif
+
+TEST_F(hil, tx_reconfiguration) {
+    unsigned rate = 61440000;
+    const char *requested = std::getenv("BLADERF_HIL_TX_RECONFIG_RATE");
+    if (requested != nullptr) {
+        std::istringstream input(requested);
+        ASSERT_TRUE(input >> rate);
+        ASSERT_TRUE(input.eof());
+        ASSERT_TRUE(rate == 2000000 || rate == 61440000);
+    }
+    RecordProperty("selected_rate", rate);
+    for (size_t index = 0; index < devices.size(); ++index) {
+        auto *device = devices[index];
+        for (const auto mode : {BLADERF_TUNING_MODE_HOST,
+                                BLADERF_TUNING_MODE_FPGA}) {
+            SCOPED_TRACE("serial=" + serials[index] +
+                         " mode=" + std::to_string(mode));
+            ASSERT_EQ(0, bladerf_set_tuning_mode(device, mode));
+            ASSERT_EQ(0, bladerf_set_sample_rate(device, BLADERF_CHANNEL_RX(0),
+                                                rate, nullptr));
+            ASSERT_EQ(0, bladerf_sync_config(device, BLADERF_RX_X1,
+                BLADERF_FORMAT_SC16_Q11_META, 16, 8192, 8, 1000));
+            ASSERT_EQ(0, bladerf_enable_module(device, BLADERF_CHANNEL_RX(0), true));
+            ASSERT_EQ(0, bladerf_enable_module(device, BLADERF_CHANNEL_TX(0), true));
+            std::atomic<bool> stop{false};
+            std::atomic<int> rx_status{0};
+            std::atomic<uint64_t> received{0};
+            std::thread reader([&] {
+                std::vector<int16_t> samples(16384);
+                uint64_t next = 0;
+                bool started = false;
+                while (!stop) {
+                    bladerf_metadata meta{};
+                    meta.flags = BLADERF_META_FLAG_RX_NOW;
+                    const int status = bladerf_sync_rx(device, samples.data(),
+                                                       8192, &meta, 1000);
+                    if (status != 0) {
+                        rx_status = status;
+                        break;
+                    }
+                    if (rate == 2000000 &&
+                        ((meta.status & BLADERF_META_STATUS_OVERRUN) != 0 ||
+                         (started && meta.timestamp != next))) {
+                        rx_status = BLADERF_ERR_UNEXPECTED;
+                        break;
+                    }
+                    next = meta.timestamp + meta.actual_count;
+                    started = true;
+                    received += meta.actual_count;
+                }
+            });
+            int tx_status = 0;
+            unsigned rounds = 0;
+            std::vector<int16_t> samples(16384);
+            const auto start = std::chrono::steady_clock::now();
+            while (std::chrono::steady_clock::now() - start <
+                   std::chrono::seconds(10)) {
+                tx_status = bladerf_sync_config(device, BLADERF_TX_X1,
+                    BLADERF_FORMAT_SC16_Q11_META, 16, 8192, 8, 1000);
+                if (tx_status != 0) break;
+                for (unsigned buffer = 0; buffer < 28; ++buffer) {
+                    bladerf_metadata meta{};
+                    if (buffer == 0) {
+                        meta.flags = BLADERF_META_FLAG_TX_BURST_START |
+                                     BLADERF_META_FLAG_TX_NOW;
+                    }
+                    tx_status = bladerf_sync_tx(device, samples.data(), 8192,
+                                                &meta, 1000);
+                    if (tx_status != 0) break;
+                }
+                if (tx_status != 0) break;
+                ++rounds;
+                std::this_thread::sleep_for(std::chrono::microseconds(250));
+            }
+            stop = true;
+            reader.join();
+            EXPECT_EQ(0, tx_status);
+            EXPECT_EQ(0, rx_status.load());
+            EXPECT_GE(rounds, 10u);
+            EXPECT_GE(received.load(), 8192u);
+            const auto suffix = "_" + std::to_string(index) + "_" +
+                                std::to_string(mode);
+            RecordProperty("tx_reconfigurations" + suffix, rounds);
+            RecordProperty("rx_samples" + suffix, std::to_string(received.load()));
+            ASSERT_EQ(0, bladerf_enable_module(device, BLADERF_CHANNEL_TX(0), false));
+            ASSERT_EQ(0, bladerf_enable_module(device, BLADERF_CHANNEL_RX(0), false));
+        }
+    }
+}
+
+TEST_F(hil, future_tx_teardown) {
+    for (auto *device : devices) {
+        ASSERT_EQ(0, bladerf_set_sample_rate(device, BLADERF_CHANNEL_TX(0),
+                                            2000000, nullptr));
+        ASSERT_EQ(0, bladerf_sync_config(device, BLADERF_TX_X1,
+            BLADERF_FORMAT_SC16_Q11_META, 16, 8192, 8, 5000));
+        ASSERT_EQ(0, bladerf_enable_module(device, BLADERF_CHANNEL_TX(0), true));
+        std::vector<int16_t> samples(16384);
+        bladerf_metadata meta{};
+        ASSERT_EQ(0, bladerf_get_timestamp(device, BLADERF_TX, &meta.timestamp));
+        const uint64_t before = meta.timestamp;
+        meta.timestamp += 20000000;
+        meta.flags = BLADERF_META_FLAG_TX_BURST_START;
+        for (unsigned buffer = 0; buffer < 12; ++buffer) {
+            ASSERT_EQ(0, bladerf_sync_tx(device, samples.data(), 8192, &meta, 1000));
+            meta.flags = 0;
+        }
+        ASSERT_EQ(BLADERF_ERR_INVAL, bladerf_sync_config(device, BLADERF_TX_X1,
+            BLADERF_FORMAT_SC16_Q11_META, 16, 8192, 16, 1000));
+        ASSERT_EQ(0, bladerf_sync_tx(device, samples.data(), 1, &meta, 1000));
+        ASSERT_EQ(BLADERF_ERR_INVAL, bladerf_sync_config(device, BLADERF_TX_X1,
+            static_cast<bladerf_format>(-1), 16, 8192, 8, 1000));
+        ASSERT_EQ(0, bladerf_sync_tx(device, samples.data(), 1, &meta, 1000));
+        const auto start = std::chrono::steady_clock::now();
+        ASSERT_EQ(0, bladerf_sync_config(device, BLADERF_TX_X1,
+            BLADERF_FORMAT_SC16_Q11_META, 16, 8192, 8, 1000));
+        const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - start).count();
+        EXPECT_LT(elapsed, 8000);
+        uint64_t after;
+        ASSERT_EQ(0, bladerf_get_timestamp(device, BLADERF_TX, &after));
+        EXPECT_GE(after, before);
+        ASSERT_EQ(0, bladerf_enable_module(device, BLADERF_CHANNEL_TX(0), false));
+    }
+}
 
 TEST_F(hil, async_tx_high_rate) {
     std::vector<unsigned> rates{76800000u, 100000000u, 122880000u};
@@ -2698,6 +2830,10 @@ TEST(TEST_LIBBLADERF, rx_enable_idempotent) {
 #ifdef BLADERF_TEST_STREAM_EVENTS
 TEST(TEST_LIBBLADERF, stream_events) {
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_STREAM_EVENTS "\""));
+}
+TEST(TEST_LIBBLADERF, tx_reconfigure_drain) {
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_STREAM_EVENTS
+                              "\" --tx-reconfigure"));
 }
 #endif
 

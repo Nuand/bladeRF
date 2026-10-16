@@ -26,10 +26,12 @@
 #include <libusb.h>
 
 static int LIBUSB_CALL submit_transfer_mock(struct libusb_transfer *transfer);
+static int LIBUSB_CALL cancel_transfer_mock(struct libusb_transfer *transfer);
 int handle_events_mock(libusb_context *context, struct timeval *timeout);
 static int handle_completed_mock(libusb_context *context, struct timeval *timeout,
                                   int *completed);
 #define libusb_submit_transfer submit_transfer_mock
+#define libusb_cancel_transfer cancel_transfer_mock
 #define libusb_handle_events_timeout handle_events_mock
 #define libusb_handle_events_timeout_completed handle_completed_mock
 #include "backend/usb/libusb.c"
@@ -40,6 +42,14 @@ static struct bladerf_stream *active_stream;
 static int16_t samples[2048];
 static unsigned int submissions, waits, unnecessary_waits, stale_flags;
 static bool stop_on_start, stop_without_callback;
+static unsigned int cancellations;
+
+static int LIBUSB_CALL cancel_transfer_mock(struct libusb_transfer *transfer)
+{
+    (void)transfer;
+    ++cancellations;
+    return 0;
+}
 
 static int LIBUSB_CALL submit_transfer_mock(struct libusb_transfer *transfer)
 {
@@ -111,7 +121,7 @@ static void *callback(struct bladerf *dev, struct bladerf_stream *stream,
     return samples;
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
     struct libusb_transfer transfer = { .dev_handle = NULL };
     struct libusb_transfer *transfers[] = { &transfer };
@@ -132,6 +142,45 @@ int main(void)
     MUTEX_INIT(&stream.lock);
     COND_INIT(&stream.can_submit_buffer);
     unsigned int failures = 0;
+    if (argc == 2 && strcmp(argv[1], "--tx-reconfigure") == 0) {
+        for (unsigned int run = 0; run < 6; ++run) {
+            stream.state = STREAM_RUNNING;
+            stream.layout = BLADERF_TX_X1;
+            stream.transfer_timeout = 1000;
+            stream.error_code = 0;
+            stream.drain_on_shutdown = run == 1 || run == 2 || run == 3 || run == 5;
+            if (run == 2) stream.error_code = BLADERF_ERR_IO;
+            if (run == 3) stream.transfer_timeout = 0;
+            if (run == 4) stream.layout = BLADERF_RX_X1;
+            data.num_avail = 0;
+            status[0] = TRANSFER_IN_FLIGHT;
+            cancellations = 0;
+            MUTEX_LOCK(&stream.lock);
+            lusb_submit_stream_buffer(NULL, &stream, BLADERF_STREAM_SHUTDOWN,
+                                      NULL, 0, false);
+            MUTEX_UNLOCK(&stream.lock);
+            const unsigned int expected = run != 1 && run != 5;
+            if (cancellations != expected) {
+                fprintf(stderr, "run=%u cancellations=%u expected=%u\n",
+                        run, cancellations, expected);
+                ++failures;
+            }
+            transfer.user_data = &stream;
+            transfer.status = LIBUSB_TRANSFER_COMPLETED;
+            if (run == 5) transfer.status = LIBUSB_TRANSFER_TIMED_OUT;
+            transfer.actual_length = transfer.length;
+            lusb_stream_cb(&transfer);
+            if (run == 5 && stream.error_code != BLADERF_ERR_TIMEOUT) {
+                ++failures;
+            }
+            if (stream.state != STREAM_DONE || data.num_avail != 1) {
+                ++failures;
+            }
+        }
+        pthread_cond_destroy(&stream.can_submit_buffer);
+        MUTEX_DESTROY(&stream.lock);
+        return failures != 0;
+    }
     for (unsigned int run = 0; run < 4; ++run) {
         stream.state = STREAM_RUNNING;
         stop_on_start = run == 2;

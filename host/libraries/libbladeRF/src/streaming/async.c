@@ -98,6 +98,7 @@ int async_init_stream(struct bladerf_stream **stream,
 
     lstream->dev = dev;
     lstream->error_code = 0;
+    lstream->drain_on_shutdown = false;
     lstream->state = STREAM_IDLE;
     lstream->samples_per_buffer = samples_per_buffer;
     lstream->num_buffers = num_buffers;

@@ -17,6 +17,7 @@
  */
 
 #include <errno.h>
+#include <limits.h>
 #include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
@@ -405,6 +406,15 @@ void sync_worker_deinit(struct sync_worker *w,
         return;
     }
 
+    unsigned int stop_timeout = 3000;
+    if (w->stream->drain_on_shutdown) {
+        if (w->stream->transfer_timeout > UINT_MAX - stop_timeout) {
+            stop_timeout = UINT_MAX;
+        } else {
+            stop_timeout += w->stream->transfer_timeout;
+        }
+    }
+
     log_verbose("%s: Requesting worker %p to stop...\n", __FUNCTION__, w);
 
     sync_worker_submit_request(w, SYNC_WORKER_STOP);
@@ -415,7 +425,7 @@ void sync_worker_deinit(struct sync_worker *w,
         MUTEX_UNLOCK(lock);
     }
 
-    status = sync_worker_wait_for_state(w, SYNC_WORKER_STATE_STOPPED, 3000);
+    status = sync_worker_wait_for_state(w, SYNC_WORKER_STATE_STOPPED, stop_timeout);
 
     if (status != 0) {
         log_warning("Timed out while stopping worker. Canceling thread.\n");
