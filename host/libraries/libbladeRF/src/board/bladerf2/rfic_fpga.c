@@ -338,6 +338,11 @@ static int _rfic_fpga_enable_module(struct bladerf *dev,
         CHECK_STATUS(dev->backend->enable_module(dev, dir, false));
     }
 
+    /* Warn the user if the sample rate isn't reasonable */
+    if (ch_pending && ch_enable) {
+        check_total_sample_rate(dev);
+    }
+
     /* Perform backend setup */
     if (be_setup) {
         if (dir == BLADERF_RX) {
@@ -349,11 +354,6 @@ static int _rfic_fpga_enable_module(struct bladerf *dev,
         }
 
         CHECK_STATUS(dev->backend->enable_module(dev, dir, true));
-    }
-
-    /* Warn the user if the sample rate isn't reasonable */
-    if (ch_pending && ch_enable) {
-        check_total_sample_rate(dev);
     }
 
 #ifdef BLADERF_HEADLESS_C_DEBUG

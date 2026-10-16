@@ -320,6 +320,11 @@ static int _rfic_host_enable_module(struct bladerf *dev,
         CHECK_STATUS(dev->board->set_frequency(dev, ch, freq));
     }
 
+    /* Warn the user if the sample rate isn't reasonable */
+    if (ch_pending && enable) {
+        check_total_sample_rate(dev);
+    }
+
     /* Backend Setup/Teardown/Reset */
     if (dir_pending || backend_clear) {
         if (!dir_enable || backend_clear) {
@@ -337,11 +342,6 @@ static int _rfic_host_enable_module(struct bladerf *dev,
 
             CHECK_STATUS(dev->backend->enable_module(dev, dir, true));
         }
-    }
-
-    /* Warn the user if the sample rate isn't reasonable */
-    if (ch_pending && enable) {
-        check_total_sample_rate(dev);
     }
 
 #ifdef BLADERF_HOSTED_C_DEBUG
