@@ -28,6 +28,7 @@
 #include <cstdlib>
 #include <getopt.h>
 #include <gtest/gtest.h>
+#include <gtest/gtest-spi.h>
 #include <libbladeRF.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -621,6 +622,7 @@ protected:
         double total = 0;
         double peak = 0;
         std::complex<double> correlation{};
+        std::complex<double> period_correlation{};
         std::complex<double> previous{};
         for (size_t frame = first; frame < first + count; ++frame) {
             const double i = samples[frame * stride + lane * 2];
@@ -629,12 +631,20 @@ protected:
             if (frame != first) {
                 correlation += current * std::conj(previous);
             }
+            if (frame >= first + 4) {
+                const std::complex<double> lagged(
+                    samples[(frame - 4) * stride + lane * 2],
+                    samples[(frame - 4) * stride + lane * 2 + 1]);
+                period_correlation += current * std::conj(lagged);
+            }
             previous = current;
             total += i * i + q * q;
             peak = std::max(peak, std::max(std::abs(i), std::abs(q)));
         }
         EXPECT_LT(peak, 2047);
-        EXPECT_NEAR(.25, std::arg(correlation) / (2 * std::acos(-1)), .005);
+        EXPECT_GT(std::abs(period_correlation), total * .5);
+        EXPECT_NEAR(.25, std::arg(correlation) / (2 * std::acos(-1)), .125);
+        EXPECT_NEAR(0, std::arg(period_correlation) / (8 * std::acos(-1)), .005);
         return 10 * std::log10(std::max(total / count / (2048.0 * 2048), 1e-20));
     }
 
@@ -891,6 +901,65 @@ TEST_F(hil, cli_tx_lock_order) {
 }
 #endif
 
+
+class hil_power : public hil {
+    void SetUp() override {}
+    void TearDown() override {}
+};
+
+TEST_F(hil_power, colored_interference) {
+    std::vector<int16_t> samples(8192 * 2);
+    for (size_t frame = 0; frame < 8192; ++frame) {
+        const auto tone = std::polar(400.0, 2 * std::acos(-1) * frame / 4);
+        const auto interference = std::polar(80.0, 2 * std::acos(-1) * frame / 1000);
+        samples[frame * 2] = std::lround(tone.real() + interference.real());
+        samples[frame * 2 + 1] = std::lround(tone.imag() + interference.imag());
+    }
+    EXPECT_GT(power(samples, 0, 0, 0, 1), -20);
+}
+
+TEST_F(hil_power, frequency_fault_controls) {
+    for (double frequency : {0.0, -.25, .1, .15, .2, .244, .256,
+                             .3, .35, .4, .5}) {
+        SCOPED_TRACE(frequency);
+        std::vector<int16_t> samples(8192 * 2);
+        for (size_t frame = 0; frame < 8192; ++frame) {
+            const auto tone = std::polar(400.0,
+                2 * std::acos(-1) * frame * frequency);
+            samples[frame * 2] = std::lround(tone.real());
+            samples[frame * 2 + 1] = std::lround(tone.imag());
+        }
+        ::testing::TestPartResultArray failures;
+        {
+            using ::testing::ScopedFakeTestPartResultReporter;
+            ScopedFakeTestPartResultReporter reporter(
+                ScopedFakeTestPartResultReporter::INTERCEPT_ONLY_CURRENT_THREAD,
+                &failures);
+            power(samples, 0, 0, 0, 1);
+        }
+        EXPECT_GT(failures.size(), 0);
+    }
+}
+
+TEST_F(hil_power, chirp_fault_control) {
+    std::vector<int16_t> samples(8192 * 2);
+    for (size_t frame = 0; frame < 8192; ++frame) {
+        const double phase = 2 * std::acos(-1) *
+            (.125 * frame + .25 * frame * frame / (2 * 8192));
+        const auto tone = std::polar(400.0, phase);
+        samples[frame * 2] = std::lround(tone.real());
+        samples[frame * 2 + 1] = std::lround(tone.imag());
+    }
+    ::testing::TestPartResultArray failures;
+    {
+        using ::testing::ScopedFakeTestPartResultReporter;
+        ScopedFakeTestPartResultReporter reporter(
+            ScopedFakeTestPartResultReporter::INTERCEPT_ONLY_CURRENT_THREAD,
+            &failures);
+        power(samples, 0, 0, 0, 1);
+    }
+    EXPECT_GT(failures.size(), 0);
+}
 
 TEST_F(hil, sampling_formats) {
     const std::array<bladerf_format, 5> formats{
