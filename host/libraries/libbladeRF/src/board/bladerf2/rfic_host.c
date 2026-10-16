@@ -306,7 +306,8 @@ static int _rfic_host_enable_module(struct bladerf *dev,
     }
 
     /* Reset FIFO if we are enabling an additional RX channel */
-    backend_clear = enable && !dir_pending && BLADERF_RX == dir && !mimo_enabled;
+    backend_clear = enable && ch_pending && !dir_pending &&
+                    BLADERF_RX == dir && !mimo_enabled;
 
     /* Write RFFE control register */
     if (reg_old != reg) {

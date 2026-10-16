@@ -116,6 +116,9 @@ if(BUILD_AD936X)
             set_target_properties(libbladeRF_test_${fixture} PROPERTIES
                 LINK_FLAGS "-Wl,--gc-sections")
         endforeach()
+        target_sources(libbladeRF_test_rfic_queue PRIVATE
+            ${BLADERF_FPGA_COMMON_SOURCE_DIR}/bladerf2_common.c
+            ${BLADERF_HOST_COMMON_SOURCE_DIR}/range.c)
         target_sources(libbladeRF_test_tuning_mode PRIVATE
             ${BLADERF_FPGA_COMMON_SOURCE_DIR}/ad936x_params.c)
     endif()

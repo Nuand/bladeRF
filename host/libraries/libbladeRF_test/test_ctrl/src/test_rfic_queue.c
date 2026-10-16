@@ -20,6 +20,7 @@
  */
 
 #include "board/bladerf2/rfic_fpga.c"
+#include "board/bladerf2/rfic_host.c"
 #include "backend/usb/nios_access.c"
 
 static uint64_t pending_status, final_status;
@@ -98,8 +99,90 @@ static int bulk_transfer(void *driver, uint8_t endpoint, void *buffer,
     return state->read_error;
 }
 
+static uint32_t rffe_control;
+static unsigned int backend_changes, primes, unexpected_callbacks;
+
+static int read_rffe(struct bladerf *dev, uint32_t *value)
+{
+    *value = rffe_control;
+    return 0;
+}
+
+static int enable_backend(struct bladerf *dev, bladerf_direction dir, bool enable)
+{
+    ++backend_changes;
+    return 0;
+}
+
+void sync_deinit(struct bladerf_sync *sync)
+{
+    ++unexpected_callbacks;
+}
+
+int sync_prime_stream(struct bladerf_sync *sync, unsigned int timeout_ms)
+{
+    ++primes;
+    return 0;
+}
+
+int set_ad9361_port_by_freq(struct ad9361_rf_phy *phy, bladerf_channel ch,
+                            bool enable, bladerf_frequency frequency,
+                            bladerf_frequency rx_switchover_hz)
+{
+    ++unexpected_callbacks;
+    return BLADERF_ERR_UNEXPECTED;
+}
+
 int main(int argc, char **argv)
 {
+    if (argc == 2 && strcmp(argv[1], "--rx-enable") == 0) {
+        const struct backend_fns backend = {
+            .rffe_control_read = read_rffe,
+            .enable_module = enable_backend,
+        };
+        struct bladerf2_board_data data;
+        struct bladerf dev = { .backend = &backend };
+        unsigned int failures = 0;
+        memset(&data, 0, sizeof(data));
+        dev.board_data = &data;
+        for (int mode = 0; mode < 2; ++mode) {
+            for (int dir = BLADERF_RX; dir <= BLADERF_TX; ++dir) {
+                for (int mimo = 0; mimo <= 1; ++mimo) {
+                    for (int enable = 0; enable <= 1; ++enable) {
+                        const bladerf_channel channel = dir;
+                        rffe_control = 0;
+                        if (enable) {
+                            rffe_control =
+                                1u << _get_rffe_control_bit_for_ch(channel);
+                            rffe_control |= 1u << _get_rffe_control_bit_for_dir(dir);
+                            if (mimo) {
+                                rffe_control |= 1u <<
+                                    _get_rffe_control_bit_for_ch(channel + 2);
+                            }
+                        }
+                        data.sync[dir].initialized = true;
+                        data.sync[dir].stream_config.layout = dir | (mimo << 1);
+                        backend_changes = primes = unexpected_callbacks = 0;
+                        int status;
+                        if (mode == 0) {
+                            status = _rfic_host_enable_module(&dev, channel, enable);
+                        } else {
+                            status = _rfic_fpga_enable_module(&dev, channel, enable);
+                        }
+                        if (status != 0 || backend_changes != 0 || primes != 0 ||
+                            unexpected_callbacks != 0) {
+                            fprintf(stderr, "mode=%d dir=%d mimo=%d enable=%d: "
+                                    "status=%d backend=%u prime=%u unexpected=%u\n",
+                                    mode, dir, mimo, enable, status,
+                                    backend_changes, primes, unexpected_callbacks);
+                            ++failures;
+                        }
+                    }
+                }
+            }
+        }
+        return failures != 0;
+    }
     if (argc == 2 && strcmp(argv[1], "--responses") == 0) {
         const struct {
             unsigned int mismatch;
