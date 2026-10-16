@@ -298,8 +298,22 @@ protected:
     std::atomic<int> tx_status{0};
     std::vector<int16_t> tx_samples;
     unsigned capture_index = 0;
+    bladerf_gain tx_gain = 10, rx_gain = 20;
 
     void SetUp() override {
+        const std::pair<const char *, bladerf_gain *> gain_options[] = {
+            {"BLADERF_HIL_TX_GAIN", &tx_gain},
+            {"BLADERF_HIL_RX_GAIN", &rx_gain},
+        };
+        for (const auto &option : gain_options) {
+            const char *value = std::getenv(option.first);
+            if (value != nullptr) {
+                std::istringstream input(value);
+                ASSERT_TRUE(input >> *option.second);
+                ASSERT_TRUE(input.eof());
+                RecordProperty(option.first, std::to_string(*option.second));
+            }
+        }
         std::string tuning = "host";
         const char *requested_tuning = std::getenv("BLADERF_HIL_TUNING");
         if (requested_tuning != nullptr) {
@@ -470,9 +484,9 @@ protected:
             if (!BLADERF_CHANNEL_IS_TX(ch)) {
                 ASSERT_EQ(0, bladerf_set_gain_mode(device, ch, BLADERF_GAIN_MGC));
             }
-            bladerf_gain gain = 20;
+            bladerf_gain gain = rx_gain;
             if (BLADERF_CHANNEL_IS_TX(ch)) {
-                gain = 10;
+                gain = tx_gain;
             }
             ASSERT_EQ(0, bladerf_set_gain(device, ch, gain));
         }
@@ -1164,17 +1178,17 @@ TEST_F(hil, gain_isolation) {
             }
             const double before = power(samples, lane);
             ASSERT_GT(before, -60) << "Verify the selected RF cable path";
-            ASSERT_EQ(0, bladerf_set_gain(tx, BLADERF_CHANNEL_TX(lane), 4));
+            ASSERT_EQ(0, bladerf_set_gain(tx, BLADERF_CHANNEL_TX(lane), tx_gain - 6));
             bladerf_gain gain;
             ASSERT_EQ(0, bladerf_get_gain(tx, BLADERF_CHANNEL_TX(lane), &gain));
-            EXPECT_EQ(4, gain);
+            EXPECT_EQ(tx_gain - 6, gain);
             for (int settle = 0; settle < 8; ++settle) {
                 samples = capture(receiver);
                 ASSERT_FALSE(samples.empty());
             }
             const double delta = power(samples, lane) - before;
             EXPECT_NEAR(-6, delta, 1.5);
-            ASSERT_EQ(0, bladerf_set_gain(tx, BLADERF_CHANNEL_TX(lane), 10));
+            ASSERT_EQ(0, bladerf_set_gain(tx, BLADERF_CHANNEL_TX(lane), tx_gain));
             for (int settle = 0; settle < 8; ++settle) {
                 samples = capture(receiver);
                 ASSERT_FALSE(samples.empty());
@@ -1460,6 +1474,31 @@ TEST_F(hil, stream_counters) {
 #endif
 }
 
+#if defined(__linux__) && defined(BLADERF_TEST_CTRL)
+TEST_F(hil, control_threads) {
+    std::filesystem::create_directories(capture_dir);
+    for (size_t index = 0; index < devices.size(); ++index) {
+        for (const auto *mode : {"host", "fpga"}) {
+            SCOPED_TRACE("serial=" + serials[index] + " mode=" + mode);
+            bladerf_close(devices[index]);
+            devices[index] = nullptr;
+            const std::string log = capture_dir + "/control-" +
+                                    serials[index] + "-" + mode + ".log";
+            const std::string command = "timeout 120 \"" BLADERF_TEST_CTRL
+                "\" -d '*:serial=" + serials[index] +
+                "' -t threads --fast -T " + mode + " > '" + log + "' 2>&1";
+            const int result = std::system(command.c_str());
+            ASSERT_EQ(0, bladerf_open(&devices[index],
+                                     ("*:serial=" + serials[index]).c_str()));
+            std::ifstream input(log);
+            std::ostringstream text;
+            text << input.rdbuf();
+            EXPECT_EQ(0, result) << text.str();
+        }
+    }
+}
+#endif
+
 TEST_F(hil, async_tx_high_rate) {
     std::vector<unsigned> rates{76800000u, 100000000u, 122880000u};
     const char *selection = std::getenv("BLADERF_HIL_ASYNC_RATE");
@@ -1501,7 +1540,11 @@ TEST_F(hil, async_tx_high_rate) {
             ASSERT_EQ(0, bladerf_set_gain(tx, BLADERF_CHANNEL_TX(0), 30));
             ASSERT_EQ(0, bladerf_set_frequency(rx, BLADERF_CHANNEL_RX(0),
                                                915000000 + actual / 4 - 500000));
-            ASSERT_EQ(0, bladerf_set_gain(rx, BLADERF_CHANNEL_RX(0), 0));
+            bladerf_gain receive_gain = 0;
+            if (std::getenv("BLADERF_HIL_RX_GAIN") != nullptr) {
+                receive_gain = rx_gain;
+            }
+            ASSERT_EQ(0, bladerf_set_gain(rx, BLADERF_CHANNEL_RX(0), receive_gain));
             ASSERT_EQ(0, bladerf_sync_config(rx, BLADERF_RX_X1,
                          BLADERF_FORMAT_SC16_Q11_META, 64, 32768, 16, 3000));
             rx_formats[receiver] = BLADERF_FORMAT_SC16_Q11_META;
@@ -2609,6 +2652,11 @@ TEST(TEST_LIBBLADERF, windows_headers) {
 TEST(TEST_LIBBLADERF, tuning_mode) {
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_TUNING_MODE "\""));
 }
+TEST(TEST_LIBBLADERF, stream_admission) {
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_TUNING_MODE
+                              "\" --stream-admission"));
+}
+
 TEST(TEST_LIBBLADERF, loopback_modes) {
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_TUNING_MODE "\" --loopbacks"));
 }

@@ -84,7 +84,8 @@ set(LIBBLADERF_REGRESSION_TARGETS
     libbladeRF_test_scheduled_retune libbladeRF_test_gain_calibration
     libbladeRF_test_flash_id)
 
-foreach(fixture sync_ts_remaining rfic_port lms_dc config_lock rfic_queue tuning_mode stream_events)
+foreach(fixture ctrl sync_ts_remaining rfic_port lms_dc config_lock
+                rfic_queue tuning_mode stream_events)
     if(TARGET libbladeRF_test_${fixture})
         list(APPEND BLADERF_HIL_HOST_TARGETS libbladeRF_test_${fixture})
         string(TOUPPER "${fixture}" fixture_name)
@@ -175,6 +176,7 @@ string(CONCAT BLADERF_HIL_FILTER
     "libbladeRF.rfic_port:libbladeRF.lms_dc:libbladeRF.python_formats:"
     "libbladeRF.configuration_ranges:libbladeRF.feature_assignments:"
     "libbladeRF.dc_calibration:libbladeRF.rfic_queue:libbladeRF.tuning_mode:"
+    "libbladeRF.stream_admission:"
     "libbladeRF.loopback_modes:libbladeRF.rx_loss_status:libbladeRF.rx_hardware_status:"
     "libbladeRF.rfic_responses:libbladeRF.rx_enable_idempotent:"
     "libbladeRF.stream_events:"

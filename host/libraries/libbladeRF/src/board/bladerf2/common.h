@@ -170,6 +170,7 @@ struct bladerf2_board_data {
 
     /* Synchronous interface handles */
     struct bladerf_sync sync[2];
+    MUTEX sync_admission[2];
 
     /* VCTCXO trim state */
     enum bladerf2_vctcxo_trim_source trim_source;

@@ -283,6 +283,9 @@ static int bladerf2_open(struct bladerf *dev, struct bladerf_devinfo *devinfo)
     dev->board_data = board_data;
     board_data->phy = NULL;
     board_data->rfic_init_params = (void *)&bladerf2_rfic_init_params;
+    for (i = 0; i < ARRAY_SIZE(board_data->sync_admission); ++i) {
+        MUTEX_INIT(&board_data->sync_admission[i]);
+    }
 
     /* Allocate flash architecture */
     dev->flash_arch = calloc(1, sizeof(struct bladerf_flash_arch));
@@ -536,7 +539,9 @@ static void bladerf2_close(struct bladerf *dev)
 
                 FOR_EACH_CHANNEL(dir, 1, idx, ch)
                 {
-                    sync_deinit(&board_data->sync[ch]);
+                    WITH_MUTEX(&board_data->sync_admission[ch], {
+                        sync_deinit(&board_data->sync[ch]);
+                    });
 
                     /* Cancel scheduled retunes here to avoid the device
                      * retuning underneath the user should they open it again in
@@ -572,6 +577,10 @@ static void bladerf2_close(struct bladerf *dev)
                 }
             }
 
+            FOR_EACH_DIRECTION(dir)
+            {
+                MUTEX_DESTROY(&board_data->sync_admission[dir]);
+            }
             free(board_data);
             board_data = NULL;
         }
@@ -755,7 +764,17 @@ static int bladerf2_enable_module(struct bladerf *dev,
 
     struct bladerf2_board_data *board_data = dev->board_data;
 
-    return board_data->rfic->enable_module(dev, ch, enable);
+    if (enable) {
+        return board_data->rfic->enable_module(dev, ch, enable);
+    }
+
+    const bladerf_direction dir =
+        BLADERF_CHANNEL_IS_TX(ch) ? BLADERF_TX : BLADERF_RX;
+    int status;
+    WITH_MUTEX(&board_data->sync_admission[dir], {
+        status = board_data->rfic->enable_module(dev, ch, enable);
+    });
+    return status;
 }
 
 
@@ -1196,6 +1215,7 @@ static int bladerf2_set_sample_rate(struct bladerf *dev,
             rfic->get_filter(dev, BLADERF_CHANNEL_TX(0), NULL, &txfir));
     }
 
+    MUTEX_LOCK(&board_data->sync_admission[dir]);
     if (sync->initialized) {
         MUTEX_LOCK(&sync->lock);
         sync_locked = true;
@@ -1297,6 +1317,7 @@ error:
     if (sync_locked) {
         MUTEX_UNLOCK(&sync->lock);
     }
+    MUTEX_UNLOCK(&board_data->sync_admission[dir]);
     return status;
 }
 
@@ -2373,6 +2394,7 @@ static int bladerf2_sync_config(struct bladerf *dev,
             return -EINVAL;
     }
 
+    MUTEX_LOCK(&board_data->sync_admission[dir]);
     status = perform_format_config(dev, dir, format);
     if (0 == status) {
         status = sync_init(&board_data->sync[dir], dev, layout, format,
@@ -2393,6 +2415,7 @@ static int bladerf2_sync_config(struct bladerf *dev,
         }
     }
 
+    MUTEX_UNLOCK(&board_data->sync_admission[dir]);
     return status;
 }
 
@@ -2407,7 +2430,7 @@ static int bladerf2_sync_tx(struct bladerf *dev,
     struct bladerf2_board_data *board_data = dev->board_data;
 
     bool initialized;
-    WITH_MUTEX(&dev->lock, {
+    WITH_MUTEX(&board_data->sync_admission[BLADERF_TX], {
         initialized = board_data->sync[BLADERF_TX].initialized;
     });
     if (!initialized) {
@@ -2429,7 +2452,7 @@ static int bladerf2_sync_rx(struct bladerf *dev,
     struct bladerf2_board_data *board_data = dev->board_data;
 
     bool initialized;
-    WITH_MUTEX(&dev->lock, {
+    WITH_MUTEX(&board_data->sync_admission[BLADERF_RX], {
         initialized = board_data->sync[BLADERF_RX].initialized;
     });
     if (!initialized) {

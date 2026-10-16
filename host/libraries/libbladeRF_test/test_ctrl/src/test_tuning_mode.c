@@ -55,6 +55,39 @@ const struct controller_fns rfic_fpga_control = {
     .deinitialize = deinitialize,
 };
 
+struct stream_probe {
+    struct bladerf *dev;
+    MUTEX lock;
+    COND complete;
+    bool done;
+    int rx_status, tx_status;
+};
+
+int sync_rx(struct bladerf_sync *sync, void *samples, unsigned int count,
+             struct bladerf_metadata *metadata, unsigned int timeout_ms)
+{
+    return 0;
+}
+
+int sync_tx(struct bladerf_sync *sync, void const *samples, unsigned int count,
+             struct bladerf_metadata *metadata, unsigned int timeout_ms)
+{
+    return 0;
+}
+
+static void *probe_streams(void *argument)
+{
+    struct stream_probe *probe = argument;
+    int16_t samples[2] = { 0 };
+    probe->rx_status = bladerf2_sync_rx(probe->dev, samples, 1, NULL, 1000);
+    probe->tx_status = bladerf2_sync_tx(probe->dev, samples, 1, NULL, 1000);
+    MUTEX_LOCK(&probe->lock);
+    probe->done = true;
+    COND_SIGNAL(&probe->complete);
+    MUTEX_UNLOCK(&probe->lock);
+    return NULL;
+}
+
 int main(int argc, char **argv)
 {
     const struct board_fns board = { .set_tuning_mode = bladerf2_set_tuning_mode };
@@ -86,6 +119,48 @@ int main(int argc, char **argv)
         return failures != 0;
     }
     MUTEX_INIT(&dev.lock);
+    if (argc == 2 && strcmp(argv[1], "--stream-admission") == 0) {
+        struct stream_probe probe = { .dev = &dev };
+        THREAD thread;
+        int wait_status = 0;
+        data.sync[BLADERF_RX].initialized = true;
+        data.sync[BLADERF_TX].initialized = true;
+#ifdef BLADERF_TEST_STREAM_ADMISSION
+        MUTEX_INIT(&data.sync_admission[BLADERF_RX]);
+        MUTEX_INIT(&data.sync_admission[BLADERF_TX]);
+#endif
+        MUTEX_INIT(&probe.lock);
+        COND_INIT(&probe.complete);
+        MUTEX_LOCK(&dev.lock);
+        const int status = THREAD_CREATE(&thread, probe_streams, &probe);
+        if (status == THREAD_SUCCESS) {
+            MUTEX_LOCK(&probe.lock);
+            while (!probe.done && wait_status == 0) {
+                wait_status = COND_TIMED_WAIT(&probe.complete, &probe.lock, 1000);
+            }
+            failures += !probe.done;
+            MUTEX_UNLOCK(&probe.lock);
+        } else {
+            ++failures;
+        }
+        MUTEX_UNLOCK(&dev.lock);
+        if (status == THREAD_SUCCESS) {
+            THREAD_JOIN(thread, NULL);
+            failures += probe.rx_status != 0 || probe.tx_status != 0;
+        }
+        pthread_cond_destroy(&probe.complete);
+        MUTEX_DESTROY(&probe.lock);
+#ifdef BLADERF_TEST_STREAM_ADMISSION
+        MUTEX_DESTROY(&data.sync_admission[BLADERF_RX]);
+        MUTEX_DESTROY(&data.sync_admission[BLADERF_TX]);
+#endif
+        MUTEX_DESTROY(&dev.lock);
+        if (failures != 0) {
+            fprintf(stderr, "Sync data paths blocked by RF control: wait=%d "
+                    "RX=%d TX=%d\n", wait_status, probe.rx_status, probe.tx_status);
+        }
+        return failures != 0;
+    }
     for (int active = -1; active < 2; ++active) {
         for (int mode = BLADERF_TUNING_MODE_HOST;
              mode <= BLADERF_TUNING_MODE_FPGA; ++mode) {
