@@ -1042,6 +1042,14 @@ static int bladerf2_set_rational_sample_rate(
     CHECK_BOARD_STATE(STATE_INITIALIZED);
     NULL_CHECK(rate);
 
+    if (rate->den == 0) {
+        RETURN_INVAL("rate", "has a zero denominator");
+    }
+    if (rate->integer > UINT32_MAX ||
+        rate->num / rate->den > UINT32_MAX - rate->integer) {
+        return BLADERF_ERR_RANGE;
+    }
+
     bladerf_sample_rate integer_rate, actual_integer_rate;
 
     integer_rate = (bladerf_sample_rate)(rate->integer + rate->num / rate->den);

@@ -158,6 +158,7 @@ int main(int argc, char **argv)
     const struct board_fns board = {
         .set_tuning_mode = bladerf2_set_tuning_mode,
         .set_sample_rate = bladerf2_set_sample_rate,
+        .set_rational_sample_rate = bladerf2_set_rational_sample_rate,
         .get_sample_rate = bladerf2_get_sample_rate,
         .get_sample_rate_range = bladerf2_get_sample_rate_range,
     };
@@ -194,6 +195,65 @@ int main(int argc, char **argv)
         return failures != 0;
     }
     MUTEX_INIT(&dev.lock);
+    if (argc == 2 && strcmp(argv[1], "--rational-ranges") == 0) {
+        const struct {
+            struct bladerf_rational_rate rate;
+            int status;
+        } cases[] = {
+            {{1920000, 0, 1}, 0},
+            {{1920000, 1, 2}, 0},
+            {{1, 3839998, 2}, 0},
+            {{1919999, UINT64_MAX, UINT64_MAX}, 0},
+            {{UINT64_C(0x100000000) + 1920000, 0, 1}, BLADERF_ERR_RANGE},
+            {{UINT64_MAX, 1920001, 1}, BLADERF_ERR_RANGE},
+            {{1920000, UINT64_MAX, 1}, BLADERF_ERR_RANGE},
+            {{UINT32_MAX, 1, 1}, BLADERF_ERR_RANGE},
+            {{1920000, 0, 0}, BLADERF_ERR_INVAL},
+        };
+        raw_rate = 1920000;
+        applied_filters = 0xff;
+        rx_filter = BLADERF_RFIC_RXFIR_DEC4;
+        tx_filter = BLADERF_RFIC_TXFIR_INT4;
+        for (int dir = 0; dir < 2; ++dir) {
+            MUTEX_INIT(&data.sync_admission[dir]);
+        }
+        for (int mode = BLADERF_TUNING_MODE_HOST;
+             mode <= BLADERF_TUNING_MODE_FPGA; ++mode) {
+            data.rfic = &rfic_host_control;
+            if (mode == BLADERF_TUNING_MODE_FPGA) {
+                data.rfic = &rfic_fpga_control;
+            }
+            for (int ch = 0; ch < 4; ++ch) {
+                for (size_t i = 0; i < ARRAY_SIZE(cases); ++i) {
+                    struct bladerf_rational_rate rate = cases[i].rate;
+                    struct bladerf_rational_rate actual = {
+                        .integer = 123, .num = 456, .den = 789,
+                    };
+                    rate_writes = 0;
+                    const int result = bladerf_set_rational_sample_rate(
+                        &dev, ch, &rate, &actual);
+                    bool valid = result == cases[i].status &&
+                                 actual.integer == 123 && actual.num == 456 &&
+                                 actual.den == 789;
+                    if (cases[i].status == 0) {
+                        valid = result == 0 && actual.integer == 1920000 &&
+                                actual.num == 0 && actual.den == 1;
+                    }
+                    if (!valid || rate_writes != 0) {
+                        fprintf(stderr, "mode=%d ch=%d rational case=%zu "
+                                "status=%d writes=%u\n", mode, ch, i,
+                                result, rate_writes);
+                        ++failures;
+                    }
+                }
+            }
+        }
+        for (int dir = 0; dir < 2; ++dir) {
+            MUTEX_DESTROY(&data.sync_admission[dir]);
+        }
+        MUTEX_DESTROY(&dev.lock);
+        return failures != 0;
+    }
     if (argc == 2 && strcmp(argv[1], "--rate-idempotent") == 0) {
         const struct {
             bladerf_sample_rate initial, requested, readback;

@@ -2731,6 +2731,11 @@ TEST(TEST_LIBBLADERF, rate_idempotence) {
                               "\" --rate-idempotent"));
 }
 
+TEST(TEST_LIBBLADERF, rational_ranges) {
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_TUNING_MODE
+                              "\" --rational-ranges"));
+}
+
 TEST(TEST_LIBBLADERF, loopback_modes) {
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_TUNING_MODE "\" --loopbacks"));
 }
