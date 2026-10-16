@@ -26,10 +26,15 @@
 #include <libusb.h>
 
 static int LIBUSB_CALL submit_transfer_mock(struct libusb_transfer *transfer);
+static void *finish_stream(void *unused);
 static int LIBUSB_CALL cancel_transfer_mock(struct libusb_transfer *transfer);
 int handle_events_mock(libusb_context *context, struct timeval *timeout);
+void lock_events_mock(libusb_context *context);
+void unlock_events_mock(libusb_context *context);
 static int handle_completed_mock(libusb_context *context, struct timeval *timeout,
                                   int *completed);
+#define libusb_lock_events lock_events_mock
+#define libusb_unlock_events unlock_events_mock
 #define libusb_submit_transfer submit_transfer_mock
 #define libusb_cancel_transfer cancel_transfer_mock
 #define libusb_handle_events_timeout handle_events_mock
@@ -42,6 +47,24 @@ static struct bladerf_stream *active_stream;
 static int16_t samples[2048];
 static unsigned int submissions, waits, unnecessary_waits, stale_flags;
 static bool stop_on_start, stop_without_callback;
+static bool startup_completion, fail_first_submission;
+static int16_t startup_samples[3][2048];
+static void *startup_buffers[] = {
+    startup_samples[0], startup_samples[1], startup_samples[2],
+};
+static unsigned int startup_order[3], startup_callbacks;
+
+void lock_events_mock(libusb_context *context)
+{
+    (void)context;
+    pthread_mutex_lock(&event_lock);
+}
+
+void unlock_events_mock(libusb_context *context)
+{
+    (void)context;
+    pthread_mutex_unlock(&event_lock);
+}
 static unsigned int cancellations;
 
 static int LIBUSB_CALL cancel_transfer_mock(struct libusb_transfer *transfer)
@@ -55,13 +78,48 @@ static int LIBUSB_CALL submit_transfer_mock(struct libusb_transfer *transfer)
 {
     pending = transfer;
     ++submissions;
+    if (fail_first_submission && submissions == 1) {
+        return LIBUSB_ERROR_IO;
+    }
+    if (startup_completion) {
+        if (submissions <= ARRAY_SIZE(startup_order)) {
+            startup_order[submissions - 1] =
+                (transfer->buffer - (unsigned char *)startup_samples) /
+                sizeof(startup_samples[0]);
+        }
+        if (submissions == 1) {
+            pthread_t thread;
+            if (pthread_create(&thread, NULL, finish_stream, NULL) != 0 ||
+                pthread_join(thread, NULL) != 0) {
+                return LIBUSB_ERROR_OTHER;
+            }
+        }
+    }
     return 0;
 }
 
 static void *finish_stream(void *unused)
 {
     (void)unused;
-    if (stop_without_callback) {
+    if (startup_completion) {
+        struct lusb_stream_data *data = active_stream->backend_data;
+        pthread_mutex_lock(&event_lock);
+        for (size_t i = 0; i < data->num_transfers; ++i) {
+            struct libusb_transfer *transfer = data->transfers[i];
+            if (data->transfer_status[i] != TRANSFER_IN_FLIGHT &&
+                data->transfer_status[i] != TRANSFER_CANCEL_PENDING) {
+                continue;
+            }
+            if (data->transfer_status[i] == TRANSFER_CANCEL_PENDING) {
+                transfer->status = LIBUSB_TRANSFER_CANCELLED;
+            } else {
+                transfer->status = LIBUSB_TRANSFER_COMPLETED;
+            }
+            transfer->actual_length = transfer->length;
+            transfer->callback(transfer);
+        }
+        pthread_mutex_unlock(&event_lock);
+    } else if (stop_without_callback) {
         MUTEX_LOCK(&active_stream->lock);
         lusb_submit_stream_buffer(NULL, active_stream, BLADERF_STREAM_SHUTDOWN,
                                   NULL, 0, false);
@@ -112,6 +170,12 @@ static void *callback(struct bladerf *dev, struct bladerf_stream *stream,
     (void)meta;
     (void)num_samples;
     (void)user_data;
+    if (startup_completion) {
+        if (++startup_callbacks == 1) {
+            return startup_buffers[2];
+        }
+        return BLADERF_STREAM_SHUTDOWN;
+    }
     if (buffer != NULL || stop_on_start) {
         return BLADERF_STREAM_SHUTDOWN;
     }
@@ -124,8 +188,9 @@ static void *callback(struct bladerf *dev, struct bladerf_stream *stream,
 int main(int argc, char **argv)
 {
     struct libusb_transfer transfer = { .dev_handle = NULL };
-    struct libusb_transfer *transfers[] = { &transfer };
-    transfer_status status[] = { TRANSFER_AVAIL };
+    struct libusb_transfer second = { .dev_handle = NULL };
+    struct libusb_transfer *transfers[] = { &transfer, &second };
+    transfer_status status[] = { TRANSFER_AVAIL, TRANSFER_AVAIL };
     struct lusb_stream_data data = {
         .num_transfers = 1, .num_avail = 1,
         .transfers = transfers, .transfer_status = status,
@@ -142,6 +207,31 @@ int main(int argc, char **argv)
     MUTEX_INIT(&stream.lock);
     COND_INIT(&stream.can_submit_buffer);
     unsigned int failures = 0;
+    if (argc == 2 && (strcmp(argv[1], "--rx-startup") == 0 ||
+                      strcmp(argv[1], "--rx-startup-error") == 0)) {
+        startup_completion = true;
+        fail_first_submission = strcmp(argv[1], "--rx-startup-error") == 0;
+        stream.layout = BLADERF_RX_X1;
+        stream.state = STREAM_RUNNING;
+        stream.buffers = startup_buffers;
+        data.num_transfers = data.num_avail = 2;
+        const int result = lusb_stream(&backend, &stream, BLADERF_RX_X1);
+        bool passed = result == 0 && stream.state == STREAM_DONE &&
+            data.num_avail == 2 && submissions == 3 &&
+            startup_order[0] == 0 && startup_order[1] == 1 &&
+            startup_order[2] == 2;
+        if (fail_first_submission) {
+            passed = result == BLADERF_ERR_IO &&
+                     stream.error_code == BLADERF_ERR_IO &&
+                     stream.state == STREAM_DONE && data.num_avail == 2 &&
+                     submissions == 1 && waits == 0;
+        }
+        printf("status=%d submissions=%u order=%u,%u,%u\n", result,
+               submissions, startup_order[0], startup_order[1], startup_order[2]);
+        pthread_cond_destroy(&stream.can_submit_buffer);
+        MUTEX_DESTROY(&stream.lock);
+        return !passed;
+    }
     if (argc == 2 && strcmp(argv[1], "--tx-reconfigure") == 0) {
         for (unsigned int run = 0; run < 6; ++run) {
             stream.state = STREAM_RUNNING;
