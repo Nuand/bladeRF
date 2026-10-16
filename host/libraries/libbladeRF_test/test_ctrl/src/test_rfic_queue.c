@@ -27,6 +27,9 @@ static uint64_t pending_status, final_status;
 static unsigned int reads, writes;
 static int read_error, write_error;
 static bool read_error_once;
+static uint32_t rffe_control;
+static bool delayed_rate_read, rx_started;
+static unsigned int queued_samples, rate_reads;
 
 static int read_status(struct bladerf *dev, uint16_t address, uint64_t *value)
 {
@@ -48,6 +51,11 @@ static int write_command(struct bladerf *dev, uint16_t address, uint64_t value)
     (void)address;
     (void)value;
     ++writes;
+    if (delayed_rate_read) {
+        rffe_control =
+            1u << _get_rffe_control_bit_for_ch(BLADERF_CHANNEL_RX(0));
+        rffe_control |= 1u << _get_rffe_control_bit_for_dir(BLADERF_RX);
+    }
     return write_error;
 }
 
@@ -99,7 +107,6 @@ static int bulk_transfer(void *driver, uint8_t endpoint, void *buffer,
     return state->read_error;
 }
 
-static uint32_t rffe_control;
 static unsigned int backend_changes, primes, unexpected_callbacks;
 
 static int read_rffe(struct bladerf *dev, uint32_t *value)
@@ -111,6 +118,9 @@ static int read_rffe(struct bladerf *dev, uint32_t *value)
 static int enable_backend(struct bladerf *dev, bladerf_direction dir, bool enable)
 {
     ++backend_changes;
+    if (delayed_rate_read && dir == BLADERF_RX) {
+        rx_started = enable;
+    }
     return 0;
 }
 
@@ -133,8 +143,59 @@ int set_ad9361_port_by_freq(struct ad9361_rf_phy *phy, bladerf_channel ch,
     return BLADERF_ERR_UNEXPECTED;
 }
 
+static int read_sample_rate(struct bladerf *dev, bladerf_channel channel,
+                             bladerf_sample_rate *rate)
+{
+    ++rate_reads;
+    *rate = 11520000;
+    if (rx_started) {
+        queued_samples += *rate / 50;
+    }
+    return 0;
+}
+
+static size_t channel_count(struct bladerf *dev, bladerf_direction dir)
+{
+    return 2;
+}
+
 int main(int argc, char **argv)
 {
+    if (argc == 2 && strcmp(argv[1], "--rx-startup-latency") == 0) {
+        const struct backend_fns backend = {
+            .rffe_control_read = read_rffe,
+            .enable_module = enable_backend,
+            .rfic_command_read = read_status,
+            .rfic_command_write = write_command,
+        };
+        const struct board_fns board = {
+            .get_sample_rate = read_sample_rate,
+            .get_channel_count = channel_count,
+        };
+        const struct controller_fns rfic = { .command_mode = RFIC_COMMAND_HOST };
+        struct bladerf2_board_data data;
+        struct bladerf dev = { .backend = &backend, .board = &board };
+        memset(&data, 0, sizeof(data));
+        dev.board_data = &data;
+        data.rfic = &rfic;
+        data.sync[BLADERF_RX].initialized = true;
+        data.sync[BLADERF_RX].stream_config.layout = BLADERF_RX_X1;
+        pending_status = final_status =
+            1ULL << BLADERF_RFIC_STATUS_WQSUCCESS_SHIFT;
+        delayed_rate_read = true;
+        const int status = _rfic_fpga_enable_module(
+            &dev, BLADERF_CHANNEL_RX(0), true);
+        const unsigned int capacity = 16 * 4096;
+        if (status != 0 || queued_samples > capacity || rate_reads != 1 ||
+            backend_changes != 1 || primes != 1) {
+            fprintf(stderr, "RX startup: status=%d queued=%u capacity=%u "
+                    "rate_reads=%u backend=%u prime=%u\n", status,
+                    queued_samples, capacity, rate_reads, backend_changes,
+                    primes);
+            return 1;
+        }
+        return 0;
+    }
     if (argc == 2 && strcmp(argv[1], "--rx-enable") == 0) {
         const struct backend_fns backend = {
             .rffe_control_read = read_rffe,
