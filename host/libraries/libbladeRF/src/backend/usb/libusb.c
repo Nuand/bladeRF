@@ -58,6 +58,7 @@ typedef enum {
     TRANSFER_UNINITIALIZED = 0,
     TRANSFER_AVAIL,
     TRANSFER_IN_FLIGHT,
+    TRANSFER_COMPLETE_PENDING,
     TRANSFER_CANCEL_PENDING
 } transfer_status;
 
@@ -73,6 +74,7 @@ struct lusb_stream_data {
     * libusb 1.0.19 for Windows. Further investigation required...
     */
     bool out_of_order_event;
+    bool initial_submissions;
     int completed;
 };
 
@@ -1053,12 +1055,20 @@ static void LIBUSB_CALL lusb_stream_cb(struct libusb_transfer *transfer)
 
     transfer_i = transfer_idx(stream_data, transfer);
     assert(stream_data->transfer_status[transfer_i] == TRANSFER_IN_FLIGHT ||
+           stream_data->transfer_status[transfer_i] == TRANSFER_COMPLETE_PENDING ||
            stream_data->transfer_status[transfer_i] == TRANSFER_CANCEL_PENDING);
 
     if (transfer_i >= stream_data->num_transfers) {
         log_error("Unable to find transfer\n");
         stream->state = STREAM_SHUTTING_DOWN;
     } else {
+        if (stream_data->initial_submissions &&
+            (stream->layout & BLADERF_DIRECTION_MASK) == BLADERF_RX &&
+            transfer->status == LIBUSB_TRANSFER_COMPLETED) {
+            stream_data->transfer_status[transfer_i] = TRANSFER_COMPLETE_PENDING;
+            MUTEX_UNLOCK(&stream->lock);
+            return;
+        }
         cancel_pending = stream_data->transfer_status[transfer_i] ==
                          TRANSFER_CANCEL_PENDING;
         stream_data->transfer_status[transfer_i] = TRANSFER_AVAIL;
@@ -1280,6 +1290,7 @@ static int lusb_init_stream(void *driver, struct bladerf_stream *stream,
     stream_data->num_avail = 0;
     stream_data->i = 0;
     stream_data->out_of_order_event = false;
+    stream_data->initial_submissions = false;
 
     stream_data->transfers =
         malloc(num_transfers * sizeof(struct libusb_transfer *));
@@ -1356,7 +1367,11 @@ static int lusb_stream(void *driver, struct bladerf_stream *stream,
 
     /* Set up initial set of buffers */
     stream_data->completed = 0;
+    stream_data->initial_submissions = true;
     for (i = 0; i < stream_data->num_transfers; i++) {
+        if (stream->state != STREAM_RUNNING) {
+            break;
+        }
         if ((layout & BLADERF_DIRECTION_MASK) == BLADERF_TX) {
             buffer = stream->cb(dev,
                                 stream,
@@ -1392,16 +1407,35 @@ static int lusb_stream(void *driver, struct bladerf_stream *stream,
                status = submit_transfer(stream, buffer, async_stream_buf_bytes(stream));
             }
 
-            /* If we failed to submit any transfers, cancel everything in
-             * flight.  We'll leave the stream in the running state so we can
-             * have libusb fire off callbacks with the cancelled status*/
+            /* Cancel pending transfers after a startup submission error. */
             if (status < 0) {
                 stream->error_code = status;
+                stream->state = STREAM_SHUTTING_DOWN;
                 cancel_all_transfers(stream);
             }
         }
     }
+    stream_data->initial_submissions = false;
+    if (stream->state == STREAM_SHUTTING_DOWN &&
+        stream_data->num_avail == stream_data->num_transfers) {
+        stream->state = STREAM_DONE;
+        stream_data->completed = 1;
+    }
     MUTEX_UNLOCK(&stream->lock);
+
+    if ((layout & BLADERF_DIRECTION_MASK) == BLADERF_RX) {
+        libusb_lock_events(lusb->context);
+        for (i = 0; i < stream_data->num_transfers; i++) {
+            MUTEX_LOCK(&stream->lock);
+            const bool pending = stream_data->transfer_status[i] ==
+                                 TRANSFER_COMPLETE_PENDING;
+            MUTEX_UNLOCK(&stream->lock);
+            if (pending) {
+                lusb_stream_cb(stream_data->transfers[i]);
+            }
+        }
+        libusb_unlock_events(lusb->context);
+    }
 
     /* This loop is required so libusb can do callbacks and whatnot */
     while (true) {
