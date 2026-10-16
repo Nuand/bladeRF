@@ -213,11 +213,10 @@ static void *rx_callback(struct bladerf *dev,
 
         } else {
             if (b->reorder_len > 0) {
-                /* We're holding buffers to restore order. Skip submitting a
-                 * new transfer this time to avoid overwriting held data. */
-                next_buf = BLADERF_STREAM_NO_DATA;
-                log_verbose("%s worker: delaying submission while reorder "
-                            "queue drains\n", worker2str(s));
+                b->overrun_pending = true;
+                next_buf = BLADERF_STREAM_SHUTDOWN;
+                log_debug("%s worker: restarting after RX reorder exhaustion\n",
+                          worker2str(s));
             } else {
                 b->overrun_pending = true;
                 log_debug("RX overrun @ buffer %u\r\n", samples_idx);
@@ -547,11 +546,12 @@ static sync_worker_state exec_idle_state(struct bladerf_sync *s)
             for (i = 0; i < s->buf_mgmt.num_buffers; i++) {
                 if (i < s->stream_config.num_xfers) {
                     s->buf_mgmt.status[i] = SYNC_BUFFER_IN_FLIGHT;
-                } else if (s->buf_mgmt.status[i] == SYNC_BUFFER_IN_FLIGHT) {
+                } else {
                     s->buf_mgmt.status[i] = SYNC_BUFFER_EMPTY;
                 }
             }
 
+            s->buf_mgmt.resubmit_count = 0;
             sync_reset_sequence_tracking(&s->buf_mgmt,
                                          s->stream_config.num_xfers);
         }
@@ -582,13 +582,6 @@ static void exec_running_state(struct bladerf_sync *s)
     s->worker->err_code = status;
     MUTEX_UNLOCK(&s->worker->state_lock);
 
-    /* Wake the API-side if an error occurred, so that it can propagate
-     * the stream error code back to the API caller */
-    if (status != 0) {
-        MUTEX_LOCK(&s->buf_mgmt.lock);
-        COND_SIGNAL(&s->buf_mgmt.buf_ready);
-        MUTEX_UNLOCK(&s->buf_mgmt.lock);
-    }
 }
 
 void *sync_worker_task(void *arg)
@@ -617,6 +610,9 @@ void *sync_worker_task(void *arg)
                 exec_running_state(s);
                 state = SYNC_WORKER_STATE_IDLE;
                 set_state(s->worker, state);
+                MUTEX_LOCK(&s->buf_mgmt.lock);
+                COND_SIGNAL(&s->buf_mgmt.buf_ready);
+                MUTEX_UNLOCK(&s->buf_mgmt.lock);
                 break;
 
             case SYNC_WORKER_STATE_SHUTTING_DOWN:
