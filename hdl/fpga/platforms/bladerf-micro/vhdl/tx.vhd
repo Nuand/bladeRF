@@ -39,6 +39,7 @@ entity tx is
         timestamp_reset      : out   std_logic := '1';
         usb_speed            : in    std_logic;
         tx_underflow_led     : out   std_logic := '1';
+        tx_underflow_count   : out   unsigned(63 downto 0);
         tx_timestamp         : in    unsigned(63 downto 0);
 
         -- Triggering
@@ -240,7 +241,7 @@ begin
             out_samples         =>  dac_streams,
 
             underflow_led       =>  tx_underflow_led,
-            underflow_count     =>  open,
+            underflow_count     =>  tx_underflow_count,
             underflow_duration  =>  x"ffff"
         );
 

@@ -24,6 +24,10 @@
  */
 #include "test_ctrl.h"
 
+#if HAVE_UNISTD_H
+#include <unistd.h>
+#endif
+
 DECLARE_TEST_CASE(enable_module);
 
 
@@ -51,6 +55,11 @@ failure_count test_enable_module(struct bladerf *dev,
 {
     size_t const rx_ch = bladerf_get_channel_count(dev, BLADERF_RX);
     size_t const tx_ch = bladerf_get_channel_count(dev, BLADERF_TX);
+#ifdef BLADERF_TEST_STREAM_COUNTERS
+    struct bladerf_stream_counters rx_before, rx_after;
+    struct bladerf_stream_counters tx_before, tx_after;
+    bool counters_supported = true;
+#endif
 
     bladerf_direction dir;
     int pass;
@@ -60,6 +69,39 @@ failure_count test_enable_module(struct bladerf *dev,
 
     PRINT("%s: Enabling and disabling channels (%zu RX, %zu TX)...\n",
           __FUNCTION__, rx_ch, tx_ch);
+
+#ifdef BLADERF_TEST_STREAM_COUNTERS
+    if (bladerf_get_stream_counters(NULL, BLADERF_RX, &rx_before) !=
+            BLADERF_ERR_INVAL ||
+        bladerf_get_stream_counters(dev, BLADERF_RX, NULL) != BLADERF_ERR_INVAL ||
+        bladerf_get_stream_counters(dev, (bladerf_direction)2, &rx_before) !=
+            BLADERF_ERR_INVAL) {
+        PR_ERROR("Stream counters accepted invalid arguments.\n");
+        return 1;
+    }
+    status = bladerf_get_stream_counters(dev, BLADERF_RX, &rx_before);
+    if (status == BLADERF_ERR_UNSUPPORTED) {
+        counters_supported = false;
+    } else if (status != 0) {
+        PR_ERROR("Failed to read RX stream counters: %s\n",
+                 bladerf_strerror(status));
+        return 1;
+    }
+
+    if (counters_supported) {
+        status = bladerf_get_stream_counters(dev, BLADERF_TX, &tx_before);
+        if (status != 0) {
+            PR_ERROR("Failed to read TX stream counters: %s\n",
+                     bladerf_strerror(status));
+            return 1;
+        }
+        if (rx_before.underruns != 0 || tx_before.overruns != 0) {
+            PR_ERROR("Unavailable stream counters must be zero.\n");
+            return 1;
+        }
+    }
+
+#endif
 
     // do off, then on, then off
     for (pass = 0; pass <= 2; ++pass) {
@@ -81,7 +123,51 @@ failure_count test_enable_module(struct bladerf *dev,
                 }
             }
         }
+
+#ifdef BLADERF_TEST_STREAM_COUNTERS
+        if (enable && counters_supported) {
+            usleep(100000);
+        }
+#endif
     }
 
+#ifdef BLADERF_TEST_STREAM_COUNTERS
+    if (!counters_supported) {
+        PRINT("%s: Stream counters are not supported by this FPGA.\n",
+              __FUNCTION__);
+        return failures;
+    }
+
+    status = bladerf_get_stream_counters(dev, BLADERF_RX, &rx_after);
+    if (status != 0) {
+        PR_ERROR("Failed to read RX stream counters: %s\n",
+                 bladerf_strerror(status));
+        failures++;
+    } else if (rx_after.overruns <= rx_before.overruns) {
+        PR_ERROR("RX overrun counter did not increase: %llu -> %llu\n",
+                 (unsigned long long)rx_before.overruns,
+                 (unsigned long long)rx_after.overruns);
+        failures++;
+    }
+
+    status = bladerf_get_stream_counters(dev, BLADERF_TX, &tx_after);
+    if (status != 0) {
+        PR_ERROR("Failed to read TX stream counters: %s\n",
+                 bladerf_strerror(status));
+        failures++;
+    } else if (tx_after.underruns <= tx_before.underruns) {
+        PR_ERROR("TX underrun counter did not increase: %llu -> %llu\n",
+                 (unsigned long long)tx_before.underruns,
+                 (unsigned long long)tx_after.underruns);
+        failures++;
+    }
+
+    PRINT("%s: RX overruns %llu -> %llu, TX underruns %llu -> %llu\n",
+          __FUNCTION__, (unsigned long long)rx_before.overruns,
+          (unsigned long long)rx_after.overruns,
+          (unsigned long long)tx_before.underruns,
+          (unsigned long long)tx_after.underruns);
+
+#endif
     return failures;
 }

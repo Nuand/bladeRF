@@ -1343,6 +1343,122 @@ TEST_F(hil, quick_tune_refresh) {
 #endif
 }
 
+TEST_F(hil, stream_counters) {
+#ifdef BLADERF_TEST_STREAM_COUNTERS
+    for (size_t sender = 0; sender < devices.size(); ++sender) {
+        SCOPED_TRACE("sender=" + std::to_string(sender));
+        const size_t receiver = 1 - sender;
+        auto *tx = devices[sender];
+        auto *rx = devices[receiver];
+        bladerf_stream_counters rx_before{}, tx_before{}, rx_after{}, tx_after{};
+        const int supported =
+            bladerf_get_stream_counters(tx, BLADERF_TX, &tx_before);
+        if (supported == BLADERF_ERR_UNSUPPORTED) {
+            struct bladerf_version fpga{};
+            ASSERT_EQ(0, bladerf_fpga_version(tx, &fpga));
+            EXPECT_LT(std::make_tuple(fpga.major, fpga.minor, fpga.patch),
+                      std::make_tuple(0, 16, 1));
+            RecordProperty("counter_support_" + std::to_string(sender),
+                           "legacy FPGA");
+            continue;
+        }
+        ASSERT_EQ(0, supported);
+        RecordProperty("counter_support_" + std::to_string(sender), "available");
+        configure(tx, 2000000);
+        ASSERT_FALSE(HasFatalFailure());
+        configure(rx, 2000000);
+        ASSERT_FALSE(HasFatalFailure());
+        ASSERT_EQ(0, bladerf_get_stream_counters(rx, BLADERF_RX, &rx_before));
+        ASSERT_EQ(0, bladerf_enable_module(rx, BLADERF_CHANNEL_RX(0), true));
+        ASSERT_EQ(0, bladerf_enable_module(rx, BLADERF_CHANNEL_RX(1), true));
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        ASSERT_EQ(0, bladerf_get_stream_counters(rx, BLADERF_RX, &rx_after));
+        EXPECT_GT(rx_after.overruns, rx_before.overruns);
+        const uint64_t rx_injected = rx_after.overruns - rx_before.overruns;
+        ASSERT_EQ(0, bladerf_enable_module(rx, BLADERF_CHANNEL_RX(0), false));
+        ASSERT_EQ(0, bladerf_enable_module(rx, BLADERF_CHANNEL_RX(1), false));
+        ASSERT_EQ(0, bladerf_sync_config(rx, BLADERF_RX_X2,
+                     BLADERF_FORMAT_SC16_Q11_META, 64, 8192, 8, 3000));
+        ASSERT_EQ(0, bladerf_enable_module(rx, BLADERF_CHANNEL_RX(0), true));
+        ASSERT_EQ(0, bladerf_enable_module(rx, BLADERF_CHANNEL_RX(1), true));
+        start_tx(sender, -1);
+        ASSERT_FALSE(HasFatalFailure());
+        bladerf_metadata meta{};
+        meta.flags = BLADERF_META_FLAG_RX_NOW;
+        std::vector<int16_t> samples(65536 * 2);
+        for (unsigned settle = 0; settle < 16; ++settle) {
+            ASSERT_EQ(0, bladerf_sync_rx(rx, samples.data(), 65536, &meta, 3000));
+            ASSERT_GT(meta.actual_count, 0u);
+        }
+        samples = capture(receiver, 32768, &meta);
+        ASSERT_FALSE(samples.empty());
+        const double before = power(samples, 0);
+        ASSERT_GT(before, -60);
+        ASSERT_EQ(0, bladerf_get_stream_counters(rx, BLADERF_RX, &rx_before));
+        ASSERT_EQ(0, bladerf_get_stream_counters(tx, BLADERF_TX, &tx_before));
+        EXPECT_EQ(0u, rx_before.underruns);
+        EXPECT_EQ(0u, tx_before.overruns);
+        stop_tx();
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        ASSERT_EQ(0, bladerf_get_stream_counters(rx, BLADERF_RX, &rx_after));
+        ASSERT_EQ(0, bladerf_get_stream_counters(tx, BLADERF_TX, &tx_after));
+        EXPECT_GE(rx_after.overruns, rx_before.overruns);
+        EXPECT_GT(tx_after.underruns, tx_before.underruns);
+        EXPECT_EQ(0u, rx_after.underruns);
+        EXPECT_EQ(0u, tx_after.overruns);
+        uint32_t status = 0;
+        samples.resize(65536 * 2);
+        for (unsigned settle = 0; settle < 16; ++settle) {
+            ASSERT_EQ(0, bladerf_sync_rx(rx, samples.data(), 65536, &meta, 3000));
+            ASSERT_GT(meta.actual_count, 0u);
+            ASSERT_LE(meta.actual_count, 65536u);
+            status |= meta.status;
+        }
+        EXPECT_NE(0u, status & BLADERF_META_STATUS_OVERRUN);
+        std::ofstream starved(capture_dir + "/starved-" + serials[sender] +
+                               ".sc16", std::ios::binary);
+        starved.write(reinterpret_cast<const char *>(samples.data()),
+                      meta.actual_count * 2 * sizeof(samples[0]));
+        ASSERT_TRUE(starved.good());
+        ASSERT_GE(meta.actual_count, 8u);
+        const unsigned frames = meta.actual_count / 2;
+        const std::complex<double> rotation[4]{{1, 0}, {0, -1}, {-1, 0}, {0, 1}};
+        double quiet = 0;
+        for (unsigned frame = 0; frame + 3 < frames; frame += 4) {
+            std::complex<double> quarter_bin{};
+            for (unsigned tap = 0; tap < 4; ++tap) {
+                const unsigned offset = (frame + tap) * 4;
+                quarter_bin += std::complex<double>(samples[offset],
+                                      samples[offset + 1]) * rotation[tap];
+            }
+            quiet += std::norm(quarter_bin) / 16;
+        }
+        quiet /= (frames / 4) * (2048.0 * 2048);
+        EXPECT_LT(10 * std::log10(std::max(quiet, 1e-20)), before - 15);
+        RecordProperty("starved_tone_dbfs_" + std::to_string(sender),
+                       std::to_string(10 * std::log10(std::max(quiet, 1e-20))));
+        start_tx(sender, -1);
+        ASSERT_FALSE(HasFatalFailure());
+        for (unsigned settle = 0; settle < 8; ++settle) {
+            ASSERT_EQ(0, bladerf_sync_rx(rx, samples.data(), 65536, &meta, 3000));
+            ASSERT_GT(meta.actual_count, 0u);
+        }
+        for (unsigned settle = 0; settle < 4; ++settle) {
+            samples = capture(receiver, 32768, &meta);
+            ASSERT_FALSE(samples.empty());
+        }
+        EXPECT_NEAR(before, power(samples, 0), 1.0);
+        RecordProperty("rx_overruns_" + std::to_string(sender),
+                       std::to_string(rx_injected));
+        RecordProperty("tx_underruns_" + std::to_string(sender),
+                       std::to_string(tx_after.underruns - tx_before.underruns));
+        stop_tx();
+    }
+#else
+    FAIL() << "Stream counter observation is unavailable";
+#endif
+}
+
 TEST_F(hil, oversample_retune) {
     for (size_t index = 0; index < devices.size(); ++index) {
         auto *device = devices[index];
@@ -2640,6 +2756,11 @@ TEST_F(hdl, rx_mux_corrections) {
     ASSERT_EQ(0, status);
 }
 
+TEST_F(hdl, stream_counters_readback) {
+    status = std::system("vsim -c -do \"do stream_counters_tb.do\"");
+    ASSERT_EQ(0, status);
+}
+
 class verify : public hdl,
                public testing::WithParamInterface<std::tuple<bool,bool,bool>> {
 };
@@ -2841,6 +2962,7 @@ const std::vector<std::tuple<std::string, std::string, std::string>> fpga_images
     {"bladeRF",         "hosted",       "40"},
     {"bladeRF",         "hosted",       "115"},
     {"bladeRF-micro",   "hosted",       "A4"},
+    {"bladeRF-micro",   "hosted",       "A5"},
     {"bladeRF-micro",   "hosted",       "A9"},
     {"bladeRF-micro",   "wlan",         "A9"}
 };
@@ -2859,6 +2981,7 @@ const std::vector<std::tuple<std::string, std::string, std::string>> fpga_images
     {"bladeRF",         "qpsk_tx",      "40"},
     {"bladeRF",         "qpsk_tx",      "115"},
     {"bladeRF-micro",   "hosted",       "A4"},
+    {"bladeRF-micro",   "hosted",       "A5"},
     {"bladeRF-micro",   "hosted",       "A9"},
     {"bladeRF-micro",   "adsb",         "A4"},
     {"bladeRF-micro",   "adsb",         "A9"},
@@ -2875,6 +2998,7 @@ const std::vector<std::tuple<std::string, std::string, std::string>> fpga_images
     {"bladeRF",         "qpsk_tx",      "40"},
     {"bladeRF",         "qpsk_tx",      "115"},
     {"bladeRF-micro",   "hosted",       "A4"},
+    {"bladeRF-micro",   "hosted",       "A5"},
     {"bladeRF-micro",   "hosted",       "A9"},
     {"bladeRF-micro",   "foxhunt",      "A4"},
     {"bladeRF-micro",   "foxhunt",      "A9"},

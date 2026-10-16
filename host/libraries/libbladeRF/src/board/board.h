@@ -116,6 +116,11 @@
 #define BLADERF_CAP_FPGA_PACKET_META (1 << 12)
 
 /**
+ * FPGA v0.16.1 introduces stream overrun and underrun counters.
+ */
+#define BLADERF_CAP_FPGA_STREAM_COUNTERS (((uint64_t)1) << 13)
+
+/**
  * Firmware 1.7.1 introduced firmware-based loopback
  */
 #define BLADERF_CAP_FW_LOOPBACK (((uint64_t)1) << 32)
@@ -402,6 +407,9 @@ struct board_fns {
     int (*get_timestamp)(struct bladerf *dev,
                          bladerf_direction dir,
                          bladerf_timestamp *timestamp);
+    int (*get_stream_counters)(struct bladerf *dev,
+                               bladerf_direction dir,
+                               struct bladerf_stream_counters *counters);
 
     /* FPGA/Firmware Loading/Flashing */
     int (*load_fpga)(struct bladerf *dev, const uint8_t *buf, size_t length);

@@ -40,6 +40,7 @@ if(TARGET libbladeRF_test_loopback_errors)
         BLADERF_TEST_LOOPBACK_ERRORS="$<TARGET_FILE:libbladeRF_test_loopback_errors>")
 endif()
 target_compile_definitions(${PROJECT_NAME} PRIVATE
+    BLADERF_TEST_STREAM_COUNTERS
     BLADERF_HIL_CAPTURE_DIR="${CMAKE_BINARY_DIR}/hil-captures"
     BLADERF_TEST_GTEST_SOURCE="${googletest_SOURCE_DIR}"
     BLADERF_TEST_CMAKE="${CMAKE_COMMAND}"

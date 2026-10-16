@@ -3629,6 +3629,7 @@ const struct board_fns bladerf1_board_fns = {
     FIELD_INIT(.sync_tx, bladerf1_sync_tx),
     FIELD_INIT(.sync_rx, bladerf1_sync_rx),
     FIELD_INIT(.get_timestamp, bladerf1_get_timestamp),
+    FIELD_INIT(.get_stream_counters, NULL),
     FIELD_INIT(.load_fpga, bladerf1_load_fpga),
     FIELD_INIT(.flash_fpga, bladerf1_flash_fpga),
     FIELD_INIT(.erase_stored_fpga, bladerf1_erase_stored_fpga),

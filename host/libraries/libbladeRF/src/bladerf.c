@@ -1241,6 +1241,32 @@ int bladerf_get_timestamp(struct bladerf *dev,
     return status;
 }
 
+int bladerf_get_stream_counters(struct bladerf *dev,
+                                bladerf_direction dir,
+                                struct bladerf_stream_counters *counters)
+{
+    int status;
+
+    if (dev == NULL || counters == NULL) {
+        return BLADERF_ERR_INVAL;
+    }
+
+    if (dir != BLADERF_RX && dir != BLADERF_TX) {
+        return BLADERF_ERR_INVAL;
+    }
+
+    if (dev->board == NULL || dev->board->get_stream_counters == NULL) {
+        return BLADERF_ERR_UNSUPPORTED;
+    }
+
+    MUTEX_LOCK(&dev->lock);
+
+    status = dev->board->get_stream_counters(dev, dir, counters);
+
+    MUTEX_UNLOCK(&dev->lock);
+    return status;
+}
+
 int bladerf_interleave_stream_buffer(bladerf_channel_layout layout,
                                      bladerf_format format,
                                      unsigned int buffer_size,

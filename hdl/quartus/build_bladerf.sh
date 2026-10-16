@@ -497,7 +497,7 @@ pushd ${build_dir}/../software/bladeRF_nios/
 # should be in our PATH at this point, so we set these up here...
 
 #ELF2HEX=elf2hex.jar ELF2DAT=.jar make mem_init_generate
-make WORKDIR=${work_dir} \
+make WORKDIR=${work_dir} FPGA_REVISION=${rev} \
      mem_init_clean \
      mem_init_generate
 

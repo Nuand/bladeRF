@@ -115,6 +115,8 @@ architecture hosted_bladerf of bladerf is
 
     signal tx_underflow_led       : std_logic := '1';
     signal rx_overflow_led        : std_logic := '1';
+    signal tx_underflow_count     : unsigned(63 downto 0) := (others => '0');
+    signal rx_overflow_count      : unsigned(63 downto 0) := (others => '0');
 
     signal led1_blink             : std_logic;
 
@@ -181,6 +183,43 @@ architecture hosted_bladerf of bladerf is
     signal wbm_wb_stb_o           : std_logic;
     signal wbm_wb_ack_i           : std_logic;
     signal wbm_wb_cyc_o           : std_logic;
+
+    signal stream_counters_data   : std_logic_vector(127 downto 0);
+    signal stream_counters_req    : std_logic;
+    signal stream_counters_ack    : std_logic;
+
+    type stream_counter_readback_state_t is record
+        wb_data       : std_logic_vector(31 downto 0);
+        wb_ack        : std_logic;
+        wb_pending    : std_logic;
+        wb_address    : std_logic_vector(2 downto 0);
+        wb_write      : std_logic;
+        request       : std_logic;
+        valid         : std_logic;
+        rx_counter    : unsigned(63 downto 0);
+        tx_counter    : unsigned(63 downto 0);
+        rx_high       : unsigned(31 downto 0);
+        tx_high       : unsigned(31 downto 0);
+    end record;
+
+    constant STREAM_COUNTER_READBACK_RESET : stream_counter_readback_state_t := (
+        wb_data    => (others => '0'),
+        wb_ack     => '0',
+        wb_pending => '0',
+        wb_address => (others => '0'),
+        wb_write   => '0',
+        request    => '0',
+        valid      => '0',
+        rx_counter => (others => '0'),
+        tx_counter => (others => '0'),
+        rx_high    => (others => '0'),
+        tx_high    => (others => '0')
+    );
+
+    signal stream_counter_current : stream_counter_readback_state_t :=
+        STREAM_COUNTER_READBACK_RESET;
+    signal stream_counter_future  : stream_counter_readback_state_t :=
+        STREAM_COUNTER_READBACK_RESET;
 begin
 
     U_rx_pkt_gen : entity work.rx_packet_generator
@@ -499,6 +538,82 @@ begin
     rx_trigger_ctl <= unpack(rx_trigger_ctl_i, rx_trigger_line);
     tx_trigger_ctl <= unpack(tx_trigger_ctl_i, tx_trigger_line);
 
+    wbm_wb_clk_i <= sys_clock;
+    wbm_wb_rst_i <= sys_reset;
+    wbm_wb_dat_i <= stream_counter_current.wb_data;
+    wbm_wb_ack_i <= stream_counter_current.wb_ack;
+    stream_counters_req <= stream_counter_current.request;
+
+    stream_counter_sync : process(wbm_wb_clk_i, wbm_wb_rst_i)
+    begin
+        if( wbm_wb_rst_i = '1' ) then
+            stream_counter_current <= STREAM_COUNTER_READBACK_RESET;
+        elsif( rising_edge(wbm_wb_clk_i) ) then
+            stream_counter_current <= stream_counter_future;
+        end if;
+    end process;
+
+    stream_counter_comb : process(all)
+    begin
+        stream_counter_future <= stream_counter_current;
+        stream_counter_future.wb_ack <= '0';
+
+        if( wbm_wb_cyc_o = '1' and wbm_wb_stb_o = '1' and
+            stream_counter_current.wb_pending = '0' and
+            stream_counter_current.wb_ack = '0' ) then
+            stream_counter_future.wb_pending <= '1';
+            stream_counter_future.wb_address <= wbm_wb_adr_o(2 downto 0);
+            stream_counter_future.wb_write <= wbm_wb_we_o;
+        end if;
+
+        if( stream_counter_current.request = '0' and
+            stream_counters_ack = '0' and
+            stream_counter_current.valid = '0' and
+            stream_counter_current.wb_pending = '1' and
+            stream_counter_current.wb_write = '0' ) then
+            stream_counter_future.request <= '1';
+        elsif( stream_counter_current.request = '1' and
+               stream_counters_ack = '1' ) then
+            stream_counter_future.request <= '0';
+            stream_counter_future.valid <= '1';
+            stream_counter_future.rx_counter <=
+                unsigned(stream_counters_data(127 downto 64));
+            stream_counter_future.tx_counter <=
+                unsigned(stream_counters_data(63 downto 0));
+        end if;
+
+        if( stream_counter_current.wb_pending = '1' and
+            (stream_counter_current.valid = '1' or
+             stream_counter_current.wb_write = '1') ) then
+            stream_counter_future.wb_ack <= '1';
+            stream_counter_future.wb_pending <= '0';
+            stream_counter_future.valid <= '0';
+
+            if( stream_counter_current.wb_write = '0' ) then
+                case stream_counter_current.wb_address is
+                    when "000" =>
+                        stream_counter_future.wb_data <= std_logic_vector(
+                            stream_counter_current.rx_counter(31 downto 0));
+                        stream_counter_future.rx_high <=
+                            stream_counter_current.rx_counter(63 downto 32);
+                    when "001" =>
+                        stream_counter_future.wb_data <= std_logic_vector(
+                            stream_counter_current.rx_high);
+                    when "110" =>
+                        stream_counter_future.wb_data <= std_logic_vector(
+                            stream_counter_current.tx_counter(31 downto 0));
+                        stream_counter_future.tx_high <=
+                            stream_counter_current.tx_counter(63 downto 32);
+                    when "111" =>
+                        stream_counter_future.wb_data <= std_logic_vector(
+                            stream_counter_current.tx_high);
+                    when others =>
+                        stream_counter_future.wb_data <= (others => '0');
+                end case;
+            end if;
+        end if;
+    end process;
+
     -- LEDs
     led(1) <= led1_blink        when nios_gpio.o.led_mode = '0' else not nios_gpio.o.leds(1);
     led(2) <= tx_underflow_led  when nios_gpio.o.led_mode = '0' else not nios_gpio.o.leds(2);
@@ -559,6 +674,7 @@ begin
             timestamp_reset      => tx_ts_reset,
             usb_speed            => usb_speed_tx,
             tx_underflow_led     => tx_underflow_led,
+            tx_underflow_count   => tx_underflow_count,
             tx_timestamp         => tx_timestamp,
 
             -- Triggering
@@ -636,6 +752,7 @@ begin
             usb_speed              => usb_speed_rx,
             rx_mux_sel             => rx_mux_sel,
             rx_overflow_led        => rx_overflow_led,
+            rx_overflow_count      => rx_overflow_count,
             rx_timestamp           => rx_timestamp,
 
             -- Triggering
@@ -1008,6 +1125,23 @@ begin
     -- ========================================================================
     -- HANDSHAKES
     -- ========================================================================
+
+    U_handshake_stream_counters : entity work.handshake
+        generic map (
+            DATA_WIDTH          =>  stream_counters_data'length
+        )
+        port map (
+            source_clock        =>  rx_clock,
+            source_reset        =>  rx_reset,
+            source_data         =>  std_logic_vector(
+                rx_overflow_count & tx_underflow_count),
+
+            dest_clock          =>  sys_clock,
+            dest_reset          =>  sys_reset,
+            dest_data           =>  stream_counters_data,
+            dest_req            =>  stream_counters_req,
+            dest_ack            =>  stream_counters_ack
+        );
 
     drive_handshake_timestamp : process( fx3_pclk_pll, sys_reset_pclk )
     begin

@@ -644,6 +644,7 @@ begin
             timestamp_reset      => tx_ts_reset,
             usb_speed            => usb_speed_tx,
             tx_underflow_led     => tx_underflow_led,
+            tx_underflow_count   => open,
             tx_timestamp         => tx_timestamp,
 
             -- Triggering
@@ -722,6 +723,7 @@ begin
             usb_speed              => usb_speed_rx,
             rx_mux_sel             => rx_mux_sel,
             rx_overflow_led        => rx_overflow_led,
+            rx_overflow_count      => open,
             rx_timestamp           => rx_timestamp,
 
             -- Triggering

@@ -2709,6 +2709,20 @@ int CALL_CONV bladerf_enable_module(struct bladerf *dev,
                                     bool enable);
 
 /**
+ * Stream discontinuity counters.
+ */
+struct bladerf_stream_counters {
+    /** Number of stream overrun events reported by the selected direction. */
+    uint64_t overruns;
+
+    /** Number of stream underrun events reported by the selected direction. */
+    uint64_t underruns;
+
+    /** Reserved for future use. Returned as zero. */
+    uint8_t reserved[32];
+};
+
+/**
  * Retrieve the specified stream's current timestamp counter value from the
  * FPGA.
  *
@@ -2753,6 +2767,25 @@ API_EXPORT
 int CALL_CONV bladerf_get_timestamp(struct bladerf *dev,
                                     bladerf_direction dir,
                                     bladerf_timestamp *timestamp);
+
+/**
+ * Retrieve the selected stream's discontinuity counters from the device.
+ *
+ * RX streams report overruns, while TX streams report underruns. A counter
+ * that the device cannot report is returned as zero. Devices without stream
+ * counter support return ::BLADERF_ERR_UNSUPPORTED.
+ *
+ * @param       dev         Device handle
+ * @param[in]   dir         Stream direction
+ * @param[out]  counters    Stream counter values
+ *
+ * @return 0 on success, value from \ref RETCODES list on failure
+ */
+API_EXPORT
+int CALL_CONV bladerf_get_stream_counters(
+    struct bladerf *dev,
+    bladerf_direction dir,
+    struct bladerf_stream_counters *counters);
 
 /**
  * @defgroup FN_STREAMING_SYNC  Synchronous API

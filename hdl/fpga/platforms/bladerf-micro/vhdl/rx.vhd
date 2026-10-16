@@ -40,6 +40,7 @@ entity rx is
         usb_speed              : in    std_logic;
         rx_mux_sel             : in    unsigned;
         rx_overflow_led        : out   std_logic := '1';
+        rx_overflow_count      : out   unsigned(63 downto 0);
         rx_timestamp           : in    unsigned(63 downto 0);
 
         -- Triggering
@@ -263,7 +264,7 @@ begin
             in_samples          =>  mux_streams,
 
             overflow_led        =>  rx_overflow_led,
-            overflow_count      =>  open,
+            overflow_count      =>  rx_overflow_count,
             overflow_duration   =>  x"ffff"
         );
 

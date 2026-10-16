@@ -2450,6 +2450,42 @@ static int bladerf2_get_timestamp(struct bladerf *dev,
     return dev->backend->get_timestamp(dev, dir, value);
 }
 
+static int bladerf2_get_stream_counters(
+    struct bladerf *dev,
+    bladerf_direction dir,
+    struct bladerf_stream_counters *counters)
+{
+    uint32_t lo, hi;
+
+    CHECK_BOARD_STATE(STATE_FPGA_LOADED);
+    NULL_CHECK(counters);
+
+    struct bladerf2_board_data *board_data = dev->board_data;
+
+    if (!have_cap(board_data->capabilities, BLADERF_CAP_FPGA_STREAM_COUNTERS) ||
+        dev->backend->wishbone_master_read == NULL) {
+        return BLADERF_ERR_UNSUPPORTED;
+    }
+
+    memset(counters, 0, sizeof(*counters));
+
+    if (dir == BLADERF_RX) {
+        CHECK_STATUS(dev->backend->wishbone_master_read(dev, 0, &lo));
+        CHECK_STATUS(dev->backend->wishbone_master_read(dev, sizeof(lo), &hi));
+        counters->overruns = ((uint64_t)hi << 32) | lo;
+    } else if (dir == BLADERF_TX) {
+        CHECK_STATUS(dev->backend->wishbone_master_read(
+            dev, 6 * sizeof(lo), &lo));
+        CHECK_STATUS(dev->backend->wishbone_master_read(
+            dev, 7 * sizeof(hi), &hi));
+        counters->underruns = ((uint64_t)hi << 32) | lo;
+    } else {
+        RETURN_INVAL_ARG("direction", dir, "is not valid");
+    }
+
+    return 0;
+}
+
 
 /******************************************************************************/
 /* FPGA/Firmware Loading/Flashing */
@@ -3166,6 +3202,7 @@ struct board_fns const bladerf2_board_fns = {
     FIELD_INIT(.sync_tx, bladerf2_sync_tx),
     FIELD_INIT(.sync_rx, bladerf2_sync_rx),
     FIELD_INIT(.get_timestamp, bladerf2_get_timestamp),
+    FIELD_INIT(.get_stream_counters, bladerf2_get_stream_counters),
     FIELD_INIT(.load_fpga, bladerf2_load_fpga),
     FIELD_INIT(.flash_fpga, bladerf2_flash_fpga),
     FIELD_INIT(.erase_stored_fpga, bladerf2_erase_stored_fpga),

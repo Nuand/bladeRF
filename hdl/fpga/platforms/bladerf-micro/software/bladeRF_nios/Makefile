@@ -28,6 +28,9 @@ C_SRCS              += $(BLADERF_COMMON_DIR)/src/pkt_retune2.c
 C_SRCS              += $(HOST_COMMON_DIR)/src/range.c
 
 CFLAGS              += -DBOARD_BLADERF_MICRO
+ifeq ($(FPGA_REVISION),hosted)
+CFLAGS              += -DBLADERF_FPGA_STREAM_COUNTERS
+endif
 
 # libad936x build configuration and lib inclusion
 # These variables need to be set before including the common Makefile.
