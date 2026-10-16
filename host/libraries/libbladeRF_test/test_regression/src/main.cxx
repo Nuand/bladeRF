@@ -2831,6 +2831,14 @@ TEST(TEST_LIBBLADERF, rx_enable_idempotent) {
 TEST(TEST_LIBBLADERF, stream_events) {
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_STREAM_EVENTS "\""));
 }
+TEST(TEST_LIBBLADERF, rx_startup_order) {
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_STREAM_EVENTS
+                              "\" --rx-startup"));
+}
+TEST(TEST_LIBBLADERF, rx_startup_error) {
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_STREAM_EVENTS
+                              "\" --rx-startup-error"));
+}
 TEST(TEST_LIBBLADERF, tx_reconfigure_drain) {
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_STREAM_EVENTS
                               "\" --tx-reconfigure"));
