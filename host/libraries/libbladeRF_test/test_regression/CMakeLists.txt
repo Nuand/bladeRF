@@ -176,7 +176,7 @@ string(CONCAT BLADERF_HIL_FILTER
     "libbladeRF.rfic_port:libbladeRF.lms_dc:libbladeRF.python_formats:"
     "libbladeRF.configuration_ranges:libbladeRF.feature_assignments:"
     "libbladeRF.dc_calibration:libbladeRF.rfic_queue:libbladeRF.tuning_mode:"
-    "libbladeRF.stream_admission:"
+    "libbladeRF.stream_admission:libbladeRF.rate_idempotence:"
     "libbladeRF.loopback_modes:libbladeRF.rx_loss_status:libbladeRF.rx_hardware_status:"
     "libbladeRF.rfic_responses:libbladeRF.rx_enable_idempotent:"
     "libbladeRF.stream_events:"

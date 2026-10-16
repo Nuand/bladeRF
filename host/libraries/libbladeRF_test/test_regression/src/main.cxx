@@ -2657,6 +2657,11 @@ TEST(TEST_LIBBLADERF, stream_admission) {
                               "\" --stream-admission"));
 }
 
+TEST(TEST_LIBBLADERF, rate_idempotence) {
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_TUNING_MODE
+                              "\" --rate-idempotent"));
+}
+
 TEST(TEST_LIBBLADERF, loopback_modes) {
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_TUNING_MODE "\" --loopbacks"));
 }
