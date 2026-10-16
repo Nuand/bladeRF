@@ -2036,12 +2036,12 @@ static int bladerf2_get_correction(struct bladerf *dev,
         } else {
             if (!is_q) {
                 /*    top: | 9 8 7 6 5 4 3 2 | */
-                /* bottom: | x x x x x x 1 0 | */
-                data = (data_top << 2) | (data_bot & 0x3);
+                /* bottom: | 1 0 x x x x x x | */
+                data = (data_top << 2) | (data_bot >> 6);
             } else {
                 /*    top: | x x 9 8 7 6 5 4 | */
                 /* bottom: | 3 2 1 0 x x x x | */
-                data = (data_top << 4) | (data_bot >> 4);
+                data = ((data_top & 0x3f) << 4) | (data_bot >> 4);
             }
         }
 
@@ -2173,14 +2173,14 @@ static int bladerf2_set_correction(struct bladerf *dev,
         } else {
             if (!is_q) {
                 /*    top: | 9 8 7 6 5 4 3 2 | */
-                /* bottom: | x x x x x x 1 0 | */
+                /* bottom: | 1 0 x x x x x x | */
                 data_top = (data >> 2) & 0xff;
-                data_bot = (data_bot & 0xfc) | (data & 0x03);
+                data_bot = (data_bot & 0x3f) | ((data & 0x03) << 6);
             } else {
                 /*    top: | x x 9 8 7 6 5 4 | */
                 /* bottom: | 3 2 1 0 x x x x | */
-                data_top = (data & 0xc0) | ((data >> 4) & 0x3f);
-                data_bot = (data & 0x0f) | ((data & 0x0f) << 4);
+                data_top = (data_top & 0xc0) | ((data >> 4) & 0x3f);
+                data_bot = (data_bot & 0x0f) | ((data & 0x0f) << 4);
             }
         }
 

@@ -21,6 +21,32 @@
 
 #include "board/bladerf2/bladerf2.c"
 
+static uint8_t correction_registers[1024];
+static uint32_t correction_port;
+
+int32_t ad9361_spi_read(struct spi_device *spi, uint32_t reg)
+{
+    return correction_registers[reg];
+}
+
+int32_t ad9361_spi_write(struct spi_device *spi, uint32_t reg, uint32_t value)
+{
+    correction_registers[reg] = value;
+    return 0;
+}
+
+int32_t ad9361_get_rx_rf_port_input(struct ad9361_rf_phy *phy, uint32_t *mode)
+{
+    *mode = correction_port;
+    return 0;
+}
+
+int32_t ad9361_get_tx_rf_port_output(struct ad9361_rf_phy *phy, uint32_t *mode)
+{
+    *mode = AD936X_TXA;
+    return 0;
+}
+
 static unsigned int controller_calls;
 
 static bool is_present(struct bladerf *dev)
@@ -157,6 +183,8 @@ int main(int argc, char **argv)
 {
     const struct board_fns board = {
         .set_tuning_mode = bladerf2_set_tuning_mode,
+        .get_correction = bladerf2_get_correction,
+        .set_correction = bladerf2_set_correction,
         .set_sample_rate = bladerf2_set_sample_rate,
         .set_rational_sample_rate = bladerf2_set_rational_sample_rate,
         .get_sample_rate = bladerf2_get_sample_rate,
@@ -195,6 +223,55 @@ int main(int argc, char **argv)
         return failures != 0;
     }
     MUTEX_INIT(&dev.lock);
+    if (argc == 2 && strcmp(argv[1], "--rx-dc-fields") == 0) {
+        struct ad9361_rf_phy phy;
+        const uint32_t ports[] = {
+            AD936X_A_BALANCED, AD936X_B_BALANCED, AD936X_C_BALANCED,
+        };
+        const int16_t values[] = {
+            -4088, -2040, -520, -8, 0, 8, 504, 512, 1016, 2040, 4088,
+        };
+        memset(&phy, 0, sizeof(phy));
+        data.phy = &phy;
+        data.rfic = &rfic_host_control;
+        for (size_t port = 0; port < ARRAY_SIZE(ports); ++port) {
+            correction_port = ports[port];
+            for (int target = 0; target < 4; ++target) {
+                for (size_t value = 0; value < ARRAY_SIZE(values); ++value) {
+                    int16_t before[4], after[4];
+                    memset(correction_registers, 0x45,
+                           sizeof(correction_registers));
+                    for (int field = 0; field < 4; ++field) {
+                        failures += bladerf_get_correction(&dev,
+                            BLADERF_CHANNEL_RX(field / 2), field % 2,
+                            &before[field]) != 0;
+                    }
+                    failures += bladerf_set_correction(&dev,
+                        BLADERF_CHANNEL_RX(target / 2), target % 2,
+                        values[value]) != 0;
+                    for (int field = 0; field < 4; ++field) {
+                        int16_t expected = before[field];
+                        if (field == target) {
+                            expected = values[value];
+                        }
+                        const int status = bladerf_get_correction(&dev,
+                            BLADERF_CHANNEL_RX(field / 2), field % 2,
+                            &after[field]);
+                        if (status != 0 || after[field] != expected) {
+                            fprintf(stderr, "port=%u target=%d value=%d "
+                                    "field=%d expected=%d actual=%d\n",
+                                    ports[port], target, values[value], field,
+                                    expected, after[field]);
+                            ++failures;
+                        }
+                    }
+                }
+            }
+        }
+        MUTEX_DESTROY(&dev.lock);
+        printf("RX DC fields: 132 updates, %u failures\n", failures);
+        return failures != 0;
+    }
     if (argc == 2 && strcmp(argv[1], "--rational-ranges") == 0) {
         const struct {
             struct bladerf_rational_rate rate;

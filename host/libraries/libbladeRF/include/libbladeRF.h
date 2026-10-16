@@ -2006,6 +2006,16 @@ int bladerf_print_quick_tune(struct bladerf *dev,
  * This group provides routines for applying manual offset, gain, and phase
  * corrections.
  *
+ * On bladeRF 2.0, RX phase and gain use signed RFIC coefficients scaled by 64:
+ * readback is quantized to multiples of 64 in [-8192, 8128]. These are not
+ * the bladeRF1 phase angles or gain factors described below. Use host tuning,
+ * configure the frequency and enable the RX channel before applying manual
+ * corrections to its selected RF input. Setting either coefficient forces
+ * that correction, including when setting zero; it leaves automatic quadrature
+ * tracking enabled or disabled as previously configured. The getter reads the
+ * selected input's current coefficient, which can reflect automatic calibration
+ * until a manual value is forced.
+ *
  * These functions are thread-safe.
  *
  * @{
@@ -2043,14 +2053,14 @@ typedef enum {
     BLADERF_CORR_DCOFF_Q,
 
     /**
-     * Adjusts phase correction of [-10, 10] degrees, via a provided count value
-     * of [-4096, 4096].
+     * On bladeRF1, adjusts phase correction of [-10, 10] degrees using counts
+     * in [-4096, 4096]. For bladeRF 2.0 RX, see \ref FN_CORR.
      */
     BLADERF_CORR_PHASE,
 
     /**
-     * Adjusts gain correction value in [-1.0, 1.0], via provided values in the
-     * range of [-4096, 4096].
+     * On bladeRF1, adjusts gain correction in [-1.0, 1.0] using counts in
+     * [-4096, 4096]. For bladeRF 2.0 RX, see \ref FN_CORR.
      */
     BLADERF_CORR_GAIN
 } bladerf_correction;
