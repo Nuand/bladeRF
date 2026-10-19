@@ -2783,6 +2783,12 @@ TEST(TEST_LIBBLADERF, interleaver) {
     ASSERT_EQ(0, status);
 }
 
+#ifdef BLADERF_TEST_DEVICE_CLEANUP
+TEST(TEST_LIBBLADERF, device_cleanup) {
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_DEVICE_CLEANUP "\""));
+}
+#endif
+
 #ifdef BLADERF_TEST_SYNC_INIT
 TEST(TEST_LIBBLADERF, sync_init) {
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_SYNC_INIT "\""));

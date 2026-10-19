@@ -84,7 +84,7 @@ set(LIBBLADERF_REGRESSION_TARGETS
     libbladeRF_test_scheduled_retune libbladeRF_test_gain_calibration
     libbladeRF_test_flash_id)
 
-foreach(fixture ctrl sync_init sync_ts_remaining rfic_port lms_dc config_lock
+foreach(fixture ctrl sync_init sync_ts_remaining device_cleanup rfic_port lms_dc config_lock
                 rfic_queue tuning_mode stream_events)
     if(TARGET libbladeRF_test_${fixture})
         list(APPEND BLADERF_HIL_HOST_TARGETS libbladeRF_test_${fixture})
@@ -173,7 +173,8 @@ add_custom_target(test_all
 
 string(CONCAT BLADERF_HIL_FILTER
     "iq_mode/hil_corrections.*:hil.*:hil_capture.*:hil_power.*:libbladeRF.sync_timestamp_steps:"
-    "libbladeRF.sync_init:libbladeRF.sync_packed:libbladeRF.sync_disconnect:"
+    "libbladeRF.sync_init:libbladeRF.sync_packed:libbladeRF.device_cleanup:"
+    "libbladeRF.sync_disconnect:"
     "libbladeRF.rfic_port:libbladeRF.lms_dc:libbladeRF.python_formats:"
     "libbladeRF.configuration_ranges:libbladeRF.feature_assignments:"
     "libbladeRF.dc_calibration:libbladeRF.rfic_queue:libbladeRF.tuning_mode:"

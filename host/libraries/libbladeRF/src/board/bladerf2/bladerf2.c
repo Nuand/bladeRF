@@ -487,7 +487,11 @@ static int bladerf2_open(struct bladerf *dev, struct bladerf_devinfo *devinfo)
                 RETURN_ERROR_STATUS("file_read_buffer", status);
             }
 
-            CHECK_STATUS(dev->backend->load_fpga(dev, buf, buf_size));
+            status = dev->backend->load_fpga(dev, buf, buf_size);
+            free(buf);
+            if (status != 0) {
+                RETURN_ERROR_STATUS("load_fpga", status);
+            }
 
             board_data->state = STATE_FPGA_LOADED;
         } else {
