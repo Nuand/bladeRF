@@ -347,7 +347,7 @@ int sync_worker_init(struct bladerf_sync *s)
     if (status != 0) {
         log_debug("%s worker: Failed to set transfer timeout: %s\n",
                   worker2str(s), bladerf_strerror(status));
-        goto worker_init_out;
+        goto deinit_stream;
     }
 
     MUTEX_INIT(&s->worker->state_lock);
@@ -358,7 +358,7 @@ int sync_worker_init(struct bladerf_sync *s)
         log_debug("%s worker: cond_init(state_changed) failed: %d\n",
                   worker2str(s), status);
         status = BLADERF_ERR_UNEXPECTED;
-        goto worker_init_out;
+        goto destroy_locks;
     }
 
     status = COND_INIT(&s->worker->requests_pending);
@@ -366,7 +366,7 @@ int sync_worker_init(struct bladerf_sync *s)
         log_debug("%s worker: cond_init(requests_pending) failed: %d\n",
                   worker2str(s), status);
         status = BLADERF_ERR_UNEXPECTED;
-        goto worker_init_out;
+        goto destroy_state_changed;
     }
 
     status = THREAD_CREATE(&s->worker->thread, sync_worker_task, s);
@@ -374,7 +374,7 @@ int sync_worker_init(struct bladerf_sync *s)
         log_debug("%s worker: create failed: %d\n", worker2str(s),
                   status);
         status = BLADERF_ERR_UNEXPECTED;
-        goto worker_init_out;
+        goto destroy_requests_pending;
     }
 
     /* Wait until the worker thread has initialized and is ready to go */
@@ -383,10 +383,22 @@ int sync_worker_init(struct bladerf_sync *s)
     if (status != 0) {
         log_debug("%s worker: sync_worker_wait_for_state failed: %d\n",
                   worker2str(s), status);
-        status = BLADERF_ERR_TIMEOUT;
-        goto worker_init_out;
+        sync_worker_deinit(s->worker, NULL, NULL);
+        s->worker = NULL;
+        return status;
     }
 
+    return 0;
+
+destroy_requests_pending:
+    COND_DESTROY(&s->worker->requests_pending);
+destroy_state_changed:
+    COND_DESTROY(&s->worker->state_changed);
+destroy_locks:
+    MUTEX_DESTROY(&s->worker->request_lock);
+    MUTEX_DESTROY(&s->worker->state_lock);
+deinit_stream:
+    async_deinit_stream(s->worker->stream);
 worker_init_out:
     if (status != 0) {
         free(s->worker);
@@ -437,6 +449,10 @@ void sync_worker_deinit(struct sync_worker *w,
 
     async_deinit_stream(w->stream);
 
+    COND_DESTROY(&w->requests_pending);
+    COND_DESTROY(&w->state_changed);
+    MUTEX_DESTROY(&w->request_lock);
+    MUTEX_DESTROY(&w->state_lock);
     free(w);
 }
 

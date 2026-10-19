@@ -37,6 +37,19 @@ add_executable(libbladeRF_test_sync ${SRC})
 target_link_libraries(libbladeRF_test_sync ${TEST_SYNC_LIBS})
 
 if(UNIX AND NOT APPLE)
+    add_executable(libbladeRF_test_sync_init src/test_init.c
+        ${BLADERF_HOST_COMMON_SOURCE_DIR}/log.c
+        ${BLADERF_HOST_COMMON_SOURCE_DIR}/conversions.c)
+    target_include_directories(libbladeRF_test_sync_init PRIVATE
+        ${libbladeRF_SOURCE_DIR}/src
+        ${libbladeRF_BINARY_DIR}/src
+        ${BLADERF_FW_COMMON_INCLUDE_DIR}
+        ${BLADERF_FPGA_COMMON_INCLUDE_DIR})
+    target_compile_options(libbladeRF_test_sync_init PRIVATE
+        -ffunction-sections -fdata-sections)
+    target_link_libraries(libbladeRF_test_sync_init ${CMAKE_THREAD_LIBS_INIT})
+    set_target_properties(libbladeRF_test_sync_init PROPERTIES
+        LINK_FLAGS "-Wl,--gc-sections")
     add_executable(libbladeRF_test_sync_ts_remaining src/test_ts_remaining.c
         ${BLADERF_HOST_COMMON_SOURCE_DIR}/log.c
         ${BLADERF_HOST_COMMON_SOURCE_DIR}/conversions.c)

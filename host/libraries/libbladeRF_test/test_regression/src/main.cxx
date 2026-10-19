@@ -2783,6 +2783,12 @@ TEST(TEST_LIBBLADERF, interleaver) {
     ASSERT_EQ(0, status);
 }
 
+#ifdef BLADERF_TEST_SYNC_INIT
+TEST(TEST_LIBBLADERF, sync_init) {
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_SYNC_INIT "\""));
+}
+#endif
+
 #ifdef BLADERF_TEST_SYNC_TS_REMAINING
 TEST(TEST_LIBBLADERF, sync_timestamp_steps) {
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_SYNC_TS_REMAINING "\""));

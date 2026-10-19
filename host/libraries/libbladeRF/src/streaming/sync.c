@@ -266,7 +266,11 @@ int sync_init(struct bladerf_sync *sync,
                 __FUNCTION__, sync->meta.samples_per_msg);
 
     MUTEX_INIT(&sync->buf_mgmt.lock);
-    COND_INIT(&sync->buf_mgmt.buf_ready);
+    status = COND_INIT(&sync->buf_mgmt.buf_ready);
+    if (status != THREAD_SUCCESS) {
+        status = BLADERF_ERR_UNEXPECTED;
+        goto destroy_locks;
+    }
 
     sync->buf_mgmt.status = (sync_buffer_status*) malloc(num_buffers * sizeof(sync_buffer_status));
     if (sync->buf_mgmt.status == NULL) {
@@ -344,7 +348,16 @@ int sync_init(struct bladerf_sync *sync,
     return 0;
 
 error:
-    sync_deinit(sync);
+    free(sync->buf_mgmt.buffer_seq);
+    sync->buf_mgmt.buffer_seq = NULL;
+    free(sync->buf_mgmt.actual_lengths);
+    sync->buf_mgmt.actual_lengths = NULL;
+    free(sync->buf_mgmt.status);
+    sync->buf_mgmt.status = NULL;
+    COND_DESTROY(&sync->buf_mgmt.buf_ready);
+destroy_locks:
+    MUTEX_DESTROY(&sync->buf_mgmt.lock);
+    MUTEX_DESTROY(&sync->lock);
     return status;
 }
 
@@ -356,6 +369,8 @@ void sync_deinit(struct bladerf_sync *sync)
 
         sync_worker_deinit(sync->worker, &sync->buf_mgmt.lock,
                            &sync->buf_mgmt.buf_ready);
+        sync->worker = NULL;
+        COND_DESTROY(&sync->buf_mgmt.buf_ready);
 
         /* De-allocate our buffer management resources */
         if (sync->buf_mgmt.status) {

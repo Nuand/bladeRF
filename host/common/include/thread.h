@@ -102,6 +102,7 @@
 #   define THREAD_EXIT(s) pthread_exit(s)
 
 #   define COND_INIT(m) pthread_cond_init(m, NULL)
+#   define COND_DESTROY(m) pthread_cond_destroy(m)
 #   define COND_SIGNAL(m) pthread_cond_signal(m)
 // POSIX implementation as a function
 static inline int posix_cond_timedwait(pthread_cond_t *c,
@@ -176,6 +177,7 @@ static inline int posix_cond_timedwait(pthread_cond_t *c,
 #   define THREAD_EXIT(s) ExitThread(s)
 
 #   define COND_INIT(m) (InitializeConditionVariable(m), 0)
+#   define COND_DESTROY(m) ((void)0)
 #   define COND_SIGNAL(m) WakeConditionVariable(m)
 #   define COND_TIMED_WAIT(c, m, t) \
         (SleepConditionVariableCS(c, m, t) ? 0 : GetLastError())
