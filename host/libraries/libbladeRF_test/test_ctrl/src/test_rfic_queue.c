@@ -28,7 +28,7 @@ static unsigned int reads, writes;
 static int read_error, write_error;
 static bool read_error_once;
 static uint32_t rffe_control;
-static bool delayed_rate_read, rx_started;
+static bool delayed_rate_read, rx_started, enable_retry;
 static unsigned int queued_samples, rate_reads;
 
 static int read_status(struct bladerf *dev, uint16_t address, uint64_t *value)
@@ -55,6 +55,22 @@ static int write_command(struct bladerf *dev, uint16_t address, uint64_t value)
         rffe_control =
             1u << _get_rffe_control_bit_for_ch(BLADERF_CHANNEL_RX(0));
         rffe_control |= 1u << _get_rffe_control_bit_for_dir(BLADERF_RX);
+    }
+    if (enable_retry && (address & 0xff) == BLADERF_RFIC_COMMAND_ENABLE) {
+        const bladerf_channel ch = (address >> 8) & 0xf;
+        const uint32_t bit = 1u << _get_rffe_control_bit_for_ch(ch);
+        if (value != 0) {
+            rffe_control |= bit;
+        } else {
+            rffe_control &= ~bit;
+        }
+        const uint32_t dir_bit =
+            1u << _get_rffe_control_bit_for_dir(BLADERF_RX);
+        if (does_rffe_dir_have_enabled_ch(rffe_control, BLADERF_RX)) {
+            rffe_control |= dir_bit;
+        } else {
+            rffe_control &= ~dir_bit;
+        }
     }
     return write_error;
 }
@@ -108,18 +124,45 @@ static int bulk_transfer(void *driver, uint8_t endpoint, void *buffer,
 }
 
 static unsigned int backend_changes, primes, unexpected_callbacks;
+static unsigned int backend_fail_at;
+static bool backend_error_applied;
+static int backend_error, rffe_error;
 
 static int read_rffe(struct bladerf *dev, uint32_t *value)
 {
     *value = rffe_control;
+    return rffe_error;
+}
+
+static int write_rffe(struct bladerf *dev, uint32_t value)
+{
+    rffe_control = value;
+    return 0;
+}
+
+static int read_frequency(struct bladerf *dev, bladerf_channel ch,
+                          bladerf_frequency *frequency)
+{
+    *frequency = 915000000;
+    return 0;
+}
+
+static int write_frequency(struct bladerf *dev, bladerf_channel ch,
+                           bladerf_frequency frequency)
+{
     return 0;
 }
 
 static int enable_backend(struct bladerf *dev, bladerf_direction dir, bool enable)
 {
     ++backend_changes;
-    if (delayed_rate_read && dir == BLADERF_RX) {
+    const bool fail = enable_retry && backend_changes == backend_fail_at;
+    if ((!fail || backend_error_applied) &&
+        (delayed_rate_read || enable_retry) && dir == BLADERF_RX) {
         rx_started = enable;
+    }
+    if (fail) {
+        return backend_error;
     }
     return 0;
 }
@@ -139,6 +182,9 @@ int set_ad9361_port_by_freq(struct ad9361_rf_phy *phy, bladerf_channel ch,
                             bool enable, bladerf_frequency frequency,
                             bladerf_frequency rx_switchover_hz)
 {
+    if (enable_retry) {
+        return 0;
+    }
     ++unexpected_callbacks;
     return BLADERF_ERR_UNEXPECTED;
 }
@@ -161,6 +207,92 @@ static size_t channel_count(struct bladerf *dev, bladerf_direction dir)
 
 int main(int argc, char **argv)
 {
+    if (argc == 2 && strcmp(argv[1], "--rx-enable-retry") == 0) {
+        const struct backend_fns backend = {
+            .rffe_control_read = read_rffe,
+            .rffe_control_write = write_rffe,
+            .enable_module = enable_backend,
+            .rfic_command_read = read_status,
+            .rfic_command_write = write_command,
+        };
+        const struct board_fns board = {
+            .get_sample_rate = read_sample_rate,
+            .get_channel_count = channel_count,
+            .set_frequency = write_frequency,
+        };
+        const struct controller_fns rfic = { .get_frequency = read_frequency };
+        const int errors[] = {
+            0, BLADERF_ERR_TIMEOUT, BLADERF_ERR_IO, BLADERF_ERR_NODEV
+        };
+        unsigned int failures = 0, cases = 0;
+        enable_retry = true;
+        pending_status = final_status =
+            1ULL << BLADERF_RFIC_STATUS_WQSUCCESS_SHIFT;
+        for (int mode = 0; mode < 2; ++mode) {
+            int (*enable)(struct bladerf *, bladerf_channel, bool) =
+                _rfic_host_enable_module;
+            if (mode != 0) {
+                enable = _rfic_fpga_enable_module;
+            }
+            for (unsigned int step = 2; step <= 3; ++step) {
+                for (int applied = 0; applied <= 1; ++applied) {
+                    for (size_t i = 0; i < ARRAY_SIZE(errors); ++i) {
+                        struct bladerf2_board_data data;
+                        struct bladerf dev = {
+                            .backend = &backend, .board = &board
+                        };
+                        memset(&data, 0, sizeof(data));
+                        dev.board_data = &data;
+                        data.rfic = &rfic;
+                        rffe_control = backend_changes = 0;
+                        backend_fail_at = 0;
+                        backend_error_applied = applied;
+                        rx_started = false;
+                        const int initial = enable(
+                            &dev, BLADERF_CHANNEL_RX(0), true);
+                        backend_error = errors[i];
+                        if (backend_error != 0) {
+                            backend_fail_at = step;
+                        }
+                        const int first = enable(
+                            &dev, BLADERF_CHANNEL_RX(1), true);
+                        bool removed_ok = true;
+                        if (errors[i] == BLADERF_ERR_NODEV) {
+                            const unsigned int before = backend_changes;
+                            const unsigned int commands = writes;
+                            rffe_error = BLADERF_ERR_NODEV;
+                            const int removed = enable(
+                                &dev, BLADERF_CHANNEL_RX(1), true);
+                            removed_ok = removed == BLADERF_ERR_NODEV &&
+                                backend_changes == before && writes == commands;
+                            rffe_error = 0;
+                        }
+                        const int retry = enable(
+                            &dev, BLADERF_CHANNEL_RX(1), true);
+                        const unsigned int recovered = backend_changes;
+                        const int repeat = enable(
+                            &dev, BLADERF_CHANNEL_RX(1), true);
+                        const bool channels_enabled =
+                            _rffe_ch_enabled(rffe_control, BLADERF_CHANNEL_RX(0)) &&
+                            _rffe_ch_enabled(rffe_control, BLADERF_CHANNEL_RX(1));
+                        ++cases;
+                        if (initial != 0 || first != errors[i] || retry != 0 ||
+                            repeat != 0 || !rx_started || !channels_enabled ||
+                            !removed_ok || backend_changes != recovered) {
+                            fprintf(stderr, "RX enable retry: mode=%d step=%u "
+                                    "applied=%d error=%d initial=%d first=%d "
+                                    "retry=%d repeat=%d active=%d removed=%d\n",
+                                    mode, step, applied, errors[i], initial,
+                                    first, retry, repeat, rx_started, removed_ok);
+                            ++failures;
+                        }
+                    }
+                }
+            }
+        }
+        printf("RX enable retry: %u/%u passed\n", cases - failures, cases);
+        return failures != 0;
+    }
     if (argc == 2 && strcmp(argv[1], "--rx-startup-latency") == 0) {
         const struct backend_fns backend = {
             .rffe_control_read = read_rffe,

@@ -182,7 +182,7 @@ string(CONCAT BLADERF_HIL_FILTER
     "libbladeRF.rational_ranges:libbladeRF.rx_dc_fields:"
     "libbladeRF.loopback_modes:libbladeRF.rx_loss_status:libbladeRF.rx_hardware_status:"
     "libbladeRF.rfic_responses:libbladeRF.rx_enable_idempotent:"
-    "libbladeRF.rx_enable_latency:"
+    "libbladeRF.rx_enable_latency:libbladeRF.rx_enable_retry:"
     "libbladeRF.stream_events:libbladeRF.stream_disconnect:"
     "libbladeRF.rx_reorder_backpressure:"
     "libbladeRF.tx_reconfigure_drain:libbladeRF.rx_startup_order:"

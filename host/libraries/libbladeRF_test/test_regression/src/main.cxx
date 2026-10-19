@@ -2848,6 +2848,10 @@ TEST(TEST_LIBBLADERF, rfic_responses) {
 TEST(TEST_LIBBLADERF, rx_enable_idempotent) {
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_RFIC_QUEUE "\" --rx-enable"));
 }
+TEST(TEST_LIBBLADERF, rx_enable_retry) {
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_RFIC_QUEUE
+                              "\" --rx-enable-retry"));
+}
 TEST(TEST_LIBBLADERF, rx_enable_latency) {
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_RFIC_QUEUE
                               "\" --rx-startup-latency"));
