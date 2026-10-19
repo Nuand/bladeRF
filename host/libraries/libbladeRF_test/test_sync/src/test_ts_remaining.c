@@ -114,6 +114,109 @@ int async_run_stream(struct bladerf_stream *stream, bladerf_channel_layout layou
 
 int main(int argc, char **argv)
 {
+    if (argc == 2 && strcmp(argv[1], "--packed") == 0) {
+        const int16_t iq[] = { 0, 0, 1, -1, -2048, 2047, 0x123, -0x234 };
+        const uint8_t wire[] = { 0, 0, 0, 1, 0xf0, 0xff,
+                                 0, 0xf8, 0x7f, 0x23, 0xc1, 0xdc };
+        const unsigned int sizes[] = { 1, 2, 3, 7, 17, 31 };
+        unsigned int failures = 0;
+        unsigned int cases = 0;
+        for (unsigned int direction = 0; direction < 2; ++direction) {
+            for (unsigned int channels = 1; channels <= 2; ++channels) {
+                for (size_t size = 0; size < ARRAY_SIZE(sizes); ++size) {
+                    uint8_t storage[2][24576];
+                    void *buffers[] = { storage[0], storage[1] };
+                    sync_buffer_status states[] = {
+                        SYNC_BUFFER_PARTIAL, SYNC_BUFFER_IN_FLIGHT,
+                    };
+                    struct sync_worker worker = {
+                        .state = SYNC_WORKER_STATE_RUNNING,
+                    };
+                    struct bladerf_sync sync = {
+                        .initialized = true,
+                        .state = SYNC_STATE_USING_BUFFER,
+                        .worker = &worker,
+                        .stream_config = {
+                            .format = BLADERF_FORMAT_SC16_Q11_PACKED,
+                            .layout = BLADERF_RX_X1,
+                            .samples_per_buffer = 8192,
+                            .num_xfers = 1,
+                            .bytes_per_sample = 3,
+                        },
+                        .meta = { .samples_per_ts = channels },
+                    };
+                    if (channels == 2) {
+                        sync.stream_config.layout = BLADERF_RX_X2;
+                    }
+                    if (direction == 1) {
+                        sync.stream_config.layout = BLADERF_TX_X1;
+                        if (channels == 2) {
+                            sync.stream_config.layout = BLADERF_TX_X2;
+                        }
+                        memset(storage, 0x5a, sizeof(storage));
+                        states[1] = SYNC_BUFFER_EMPTY;
+                    } else {
+                        for (size_t i = 0; i < sizeof(storage[0]); ++i) {
+                            storage[0][i] = wire[i % sizeof(wire)];
+                        }
+                        sync.buf_mgmt.prod_i = 1;
+                    }
+                    sync.buf_mgmt.buffers = buffers;
+                    sync.buf_mgmt.num_buffers = ARRAY_SIZE(buffers);
+                    sync.buf_mgmt.status = states;
+                    MUTEX_INIT(&sync.lock);
+                    MUTEX_INIT(&sync.buf_mgmt.lock);
+                    for (unsigned int part = 0; part < 2; ++part) {
+                        const unsigned int count =
+                            (sizes[size] + part) * channels;
+                        const unsigned int offset = sync.buf_mgmt.partial_off;
+                        int16_t samples[2 * 66 + 4];
+                        int status;
+                        bool passed = true;
+                        for (size_t i = 0; i < ARRAY_SIZE(samples); ++i) {
+                            samples[i] = 0x5555;
+                        }
+                        if (direction == 0) {
+                            status = sync_rx(&sync, samples + 2, count,
+                                             NULL, 1000);
+                            for (size_t i = 0; i < 2 * count; ++i) {
+                                passed &= samples[i + 2] ==
+                                    iq[(2 * offset + i) % ARRAY_SIZE(iq)];
+                            }
+                            passed &= samples[2 * count + 2] == 0x5555 &&
+                                      samples[2 * count + 3] == 0x5555;
+                        } else {
+                            for (size_t i = 0; i < 2 * count; ++i) {
+                                samples[i + 2] = iq[i % ARRAY_SIZE(iq)];
+                            }
+                            status = sync_tx(&sync, samples + 2, count,
+                                             NULL, 1000);
+                            for (size_t i = 0; i < 3 * count; ++i) {
+                                passed &= storage[0][3 * offset + i] ==
+                                          wire[i % sizeof(wire)];
+                            }
+                            passed &= storage[0][3 * (offset + count)] == 0x5a;
+                        }
+                        passed &= status == 0 && samples[0] == 0x5555 &&
+                                  samples[1] == 0x5555 &&
+                                  sync.buf_mgmt.partial_off == offset + count;
+                        ++cases;
+                        if (!passed) {
+                            fprintf(stderr, "packed direction=%u X%u "
+                                    "count=%u offset=%u status=%d\n",
+                                    direction, channels, count, offset, status);
+                            ++failures;
+                        }
+                    }
+                    MUTEX_DESTROY(&sync.buf_mgmt.lock);
+                    MUTEX_DESTROY(&sync.lock);
+                }
+            }
+        }
+        printf("packed partial buffers: %u/%u cases passed\n",
+               cases - failures, cases);
+        return failures != 0;
+    }
     if (argc == 2 && (strcmp(argv[1], "--disconnect") == 0 ||
                       strcmp(argv[1], "--disconnect-infinite") == 0)) {
         const unsigned int timeout_ms =

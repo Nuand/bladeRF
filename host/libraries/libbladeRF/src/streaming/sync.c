@@ -690,17 +690,16 @@ int sync_rx(struct bladerf_sync *s, void *samples, unsigned num_samples,
                                            samples_per_buffer - b->partial_off);
 
                 if (s->stream_config.format == BLADERF_FORMAT_SC16_Q11_PACKED) {
-                    // Unpack SC12Q11 samples to SC16Q11 directly into destination buffer
                     size_t zz, jj;
                     uint8_t *meta_sample_ptr = buf_src + samples2bytes(s, b->partial_off);
                     int16_t *dest_ptr = (int16_t*)(samples_dest + (4*samples_returned));
-                    for (zz = 0, jj = 0; zz < 2*samples_to_copy; zz+=4, jj+=3) {
-                        dest_ptr[zz+0] = (int16_t)((((uint16_t*)(meta_sample_ptr))[jj+0] & 0x0FFF) << 4) >> 4;
-                        dest_ptr[zz+1] = (int16_t)((((uint16_t*)(meta_sample_ptr))[jj+1] & 0x00FF) << 8) >> 4
-                            | ((((uint16_t*)(meta_sample_ptr))[jj+0] & 0xF000) >> 12);
-                        dest_ptr[zz+2] = (int16_t)((((uint16_t*)(meta_sample_ptr))[jj+2] & 0x000F) << 12) >> 4
-                            | ((((uint16_t*)(meta_sample_ptr))[jj+1] & 0xFF00)) >> 8;
-                        dest_ptr[zz+3] = (int16_t)((((uint16_t*)(meta_sample_ptr))[jj+2] & 0xFFF0)) >> 4;
+                    for (zz = 0, jj = 0; zz < 2*samples_to_copy; zz+=2, jj+=3) {
+                        uint16_t i_sample = meta_sample_ptr[jj] |
+                            ((uint16_t)(meta_sample_ptr[jj+1] & 0x0f) << 8);
+                        uint16_t q_sample = (meta_sample_ptr[jj+1] >> 4) |
+                            ((uint16_t)meta_sample_ptr[jj+2] << 4);
+                        dest_ptr[zz] = (int16_t)(i_sample << 4) >> 4;
+                        dest_ptr[zz+1] = (int16_t)(q_sample << 4) >> 4;
                     }
                 } else {
                     memcpy(samples_dest + samples2bytes(s, samples_returned),
@@ -1244,17 +1243,16 @@ int sync_tx(struct bladerf_sync *s,
                                            samples_per_buffer - b->partial_off);
 
                 if (s->stream_config.format == BLADERF_FORMAT_SC16_Q11_PACKED) {
-                    // Pack SC16Q11 samples to SC12Q11 directly into destination buffer
                     size_t zz, jj;
                     uint8_t *packed_dest = buf_dest + samples2bytes(s, b->partial_off);
                     int16_t const *src_ptr = (int16_t const *)(samples_src + 2*sizeof(int16_t)*samples_written);
-                    for (zz = 0, jj = 0; zz < samples_to_copy * 2; zz += 4, jj += 3) {
-                        ((uint16_t*)packed_dest)[jj+0] = src_ptr[zz+0] & 0x0FFF;
-                        ((uint16_t*)packed_dest)[jj+0] |= (src_ptr[zz+1] << 12) & 0xF000;
-                        ((uint16_t*)packed_dest)[jj+1] = (src_ptr[zz+1] >> 4) & 0x00FF;
-                        ((uint16_t*)packed_dest)[jj+1] |= (src_ptr[zz+2] << 8) & 0xFF00;
-                        ((uint16_t*)packed_dest)[jj+2] = (src_ptr[zz+2] >> 8) & 0x000F;
-                        ((uint16_t*)packed_dest)[jj+2] |= (src_ptr[zz+3] << 4) & 0xFFF0;
+                    for (zz = 0, jj = 0; zz < samples_to_copy * 2; zz += 2, jj += 3) {
+                        uint16_t i_sample = (uint16_t)src_ptr[zz];
+                        uint16_t q_sample = (uint16_t)src_ptr[zz+1];
+                        packed_dest[jj] = (uint8_t)i_sample;
+                        packed_dest[jj+1] = (uint8_t)((i_sample >> 8) & 0x0f) |
+                            (uint8_t)(q_sample << 4);
+                        packed_dest[jj+2] = (uint8_t)(q_sample >> 4);
                     }
                 } else {
                     memcpy(buf_dest + samples2bytes(s, b->partial_off),

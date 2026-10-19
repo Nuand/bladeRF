@@ -2793,6 +2793,9 @@ TEST(TEST_LIBBLADERF, sync_init) {
 TEST(TEST_LIBBLADERF, sync_timestamp_steps) {
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_SYNC_TS_REMAINING "\""));
 }
+TEST(TEST_LIBBLADERF, sync_packed) {
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_SYNC_TS_REMAINING "\" --packed"));
+}
 TEST(TEST_LIBBLADERF, sync_disconnect) {
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_SYNC_TS_REMAINING
                               "\" --disconnect"));
