@@ -48,6 +48,7 @@ static int16_t samples[2048];
 static unsigned int submissions, waits, unnecessary_waits, stale_flags;
 static bool stop_on_start, stop_without_callback;
 static bool startup_completion, fail_first_submission;
+static unsigned int disconnect_stage;
 static int16_t startup_samples[3][2048];
 static void *startup_buffers[] = {
     startup_samples[0], startup_samples[1], startup_samples[2],
@@ -78,6 +79,11 @@ static int LIBUSB_CALL submit_transfer_mock(struct libusb_transfer *transfer)
 {
     pending = transfer;
     ++submissions;
+    if ((disconnect_stage == 1 && submissions == 1) ||
+        (disconnect_stage == 2 && submissions == 2) ||
+        (disconnect_stage == 3 && submissions == 3)) {
+        return LIBUSB_ERROR_NO_DEVICE;
+    }
     if (fail_first_submission && submissions == 1) {
         return LIBUSB_ERROR_IO;
     }
@@ -101,7 +107,7 @@ static int LIBUSB_CALL submit_transfer_mock(struct libusb_transfer *transfer)
 static void *finish_stream(void *unused)
 {
     (void)unused;
-    if (startup_completion) {
+    if (startup_completion || disconnect_stage != 0) {
         struct lusb_stream_data *data = active_stream->backend_data;
         pthread_mutex_lock(&event_lock);
         for (size_t i = 0; i < data->num_transfers; ++i) {
@@ -112,6 +118,8 @@ static void *finish_stream(void *unused)
             }
             if (data->transfer_status[i] == TRANSFER_CANCEL_PENDING) {
                 transfer->status = LIBUSB_TRANSFER_CANCELLED;
+            } else if (disconnect_stage == 4) {
+                transfer->status = LIBUSB_TRANSFER_NO_DEVICE;
             } else {
                 transfer->status = LIBUSB_TRANSFER_COMPLETED;
             }
@@ -170,6 +178,9 @@ static void *callback(struct bladerf *dev, struct bladerf_stream *stream,
     (void)meta;
     (void)num_samples;
     (void)user_data;
+    if (disconnect_stage != 0) {
+        return samples;
+    }
     if (startup_completion) {
         if (++startup_callbacks == 1) {
             return startup_buffers[2];
@@ -207,6 +218,38 @@ int main(int argc, char **argv)
     MUTEX_INIT(&stream.lock);
     COND_INIT(&stream.can_submit_buffer);
     unsigned int failures = 0;
+    if (argc == 2 && strcmp(argv[1], "--disconnect") == 0) {
+        for (unsigned int direction = 0; direction < 2; ++direction) {
+            for (disconnect_stage = 1; disconnect_stage <= 4;
+                 ++disconnect_stage) {
+                stream.layout = BLADERF_RX_X1;
+                if (direction == 1) stream.layout = BLADERF_TX_X1;
+                stream.state = STREAM_RUNNING;
+                stream.error_code = 0;
+                stream.buffers = startup_buffers;
+                data.num_transfers = data.num_avail = 2;
+                data.i = 0;
+                status[0] = status[1] = TRANSFER_AVAIL;
+                submissions = waits = cancellations = 0;
+                const int result = lusb_stream(&backend, &stream, stream.layout);
+                const unsigned int expected_submissions[] = { 0, 1, 2, 3, 2 };
+                const unsigned int expected_cancellations[] = { 0, 0, 1, 1, 1 };
+                bool passed = stream.error_code == BLADERF_ERR_NODEV &&
+                    stream.state == STREAM_DONE && data.num_avail == 2 &&
+                    data.completed == 1 &&
+                    submissions == expected_submissions[disconnect_stage] &&
+                    cancellations == expected_cancellations[disconnect_stage];
+                printf("direction=%u stage=%u status=%d error=%d "
+                       "state=%d available=%zu submissions=%u cancels=%u\n",
+                       direction, disconnect_stage, result, stream.error_code,
+                       stream.state, data.num_avail, submissions, cancellations);
+                if (!passed) ++failures;
+            }
+        }
+        pthread_cond_destroy(&stream.can_submit_buffer);
+        MUTEX_DESTROY(&stream.lock);
+        return failures != 0;
+    }
     if (argc == 2 && (strcmp(argv[1], "--rx-startup") == 0 ||
                       strcmp(argv[1], "--rx-startup-error") == 0)) {
         startup_completion = true;
