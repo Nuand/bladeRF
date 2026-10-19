@@ -380,12 +380,21 @@ void sync_deinit(struct bladerf_sync *sync)
     }
 }
 
-static int wait_for_buffer(struct buffer_mgmt *b,
+static int wait_for_buffer(struct bladerf_sync *s,
                            unsigned int timeout_ms,
                            const char *dbg_name,
                            unsigned int dbg_idx)
 {
     int status;
+    int stream_error;
+    sync_worker_state worker_state;
+    struct buffer_mgmt *b = &s->buf_mgmt;
+
+    worker_state = sync_worker_get_state(s->worker, &stream_error);
+    if (stream_error != 0 || worker_state == SYNC_WORKER_STATE_IDLE) {
+        s->state = SYNC_STATE_CHECK_WORKER;
+        return stream_error;
+    }
 
     if (timeout_ms == 0) {
         log_verbose("%s: Infinite wait for buffer[%d] (status: %d).\n",
@@ -395,6 +404,12 @@ static int wait_for_buffer(struct buffer_mgmt *b,
         log_verbose("%s: Timed wait for buffer[%d] (status: %d).\n", dbg_name,
                     dbg_idx, b->status[dbg_idx]);
         status = COND_TIMED_WAIT(&b->buf_ready, &b->lock, timeout_ms);
+    }
+
+    worker_state = sync_worker_get_state(s->worker, &stream_error);
+    if (stream_error != 0 || worker_state == SYNC_WORKER_STATE_IDLE) {
+        s->state = SYNC_STATE_CHECK_WORKER;
+        return stream_error;
     }
 
     if (status == THREAD_TIMEOUT) {
@@ -603,7 +618,7 @@ int sync_rx(struct bladerf_sync *s, void *samples, unsigned num_samples,
                     log_verbose("%s: buffer %u is ready to consume\n",
                                 __FUNCTION__, b->cons_i);
                 } else {
-                    status = wait_for_buffer(b, timeout_ms,
+                    status = wait_for_buffer(s, timeout_ms,
                                              __FUNCTION__, b->cons_i);
 
                     if (status == 0) {
@@ -1166,7 +1181,7 @@ int sync_tx(struct bladerf_sync *s,
                     s->state = SYNC_STATE_BUFFER_READY;
                 } else {
                     status =
-                        wait_for_buffer(b, timeout_ms, __FUNCTION__, b->prod_i);
+                        wait_for_buffer(s, timeout_ms, __FUNCTION__, b->prod_i);
                 }
 
                 MUTEX_UNLOCK(&b->lock);

@@ -2787,6 +2787,12 @@ TEST(TEST_LIBBLADERF, interleaver) {
 TEST(TEST_LIBBLADERF, sync_timestamp_steps) {
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_SYNC_TS_REMAINING "\""));
 }
+TEST(TEST_LIBBLADERF, sync_disconnect) {
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_SYNC_TS_REMAINING
+                              "\" --disconnect"));
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_SYNC_TS_REMAINING
+                              "\" --disconnect-infinite"));
+}
 TEST(TEST_LIBBLADERF, rx_loss_status) {
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_SYNC_TS_REMAINING "\" --rx-status"));
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_SYNC_TS_REMAINING "\" --rx-seek"));

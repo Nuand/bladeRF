@@ -24,6 +24,13 @@
  */
 
 #include <unistd.h>
+#include "thread.h"
+
+static int buffer_wait(COND *condition, MUTEX *lock, unsigned int timeout_ms);
+#undef COND_TIMED_WAIT
+#undef COND_WAIT
+#define COND_TIMED_WAIT(c, m, t) buffer_wait(c, m, t)
+#define COND_WAIT(c, m) buffer_wait(c, m, 0)
 #include "streaming/sync.c"
 #include "streaming/sync_worker.c"
 
@@ -31,12 +38,52 @@ static struct bladerf_sync *reorder_sync;
 static unsigned int reorder_runs;
 static bool reorder_shutdown;
 static bool reorder_release;
+static struct bladerf_sync *disconnect_sync;
+static bool disconnect_released;
+static unsigned int disconnect_runs;
+static unsigned int unexpected_submissions;
+
+static int buffer_wait(COND *condition, MUTEX *lock, unsigned int timeout_ms)
+{
+    if (disconnect_sync != NULL &&
+        condition == &disconnect_sync->buf_mgmt.buf_ready) {
+        MUTEX_LOCK(&disconnect_sync->worker->request_lock);
+        disconnect_released = true;
+        COND_SIGNAL(&disconnect_sync->worker->requests_pending);
+        MUTEX_UNLOCK(&disconnect_sync->worker->request_lock);
+    }
+    if (timeout_ms == 0) return pthread_cond_wait(condition, lock);
+    return posix_cond_timedwait(condition, lock, timeout_ms);
+}
+
+int async_submit_stream_buffer(struct bladerf_stream *stream, void *buffer,
+                               size_t *length, unsigned int timeout_ms,
+                               bool nonblock)
+{
+    (void)stream;
+    (void)buffer;
+    (void)length;
+    (void)timeout_ms;
+    (void)nonblock;
+    ++unexpected_submissions;
+    return BLADERF_ERR_UNEXPECTED;
+}
 
 int async_run_stream(struct bladerf_stream *stream, bladerf_channel_layout layout)
 {
     struct bladerf_sync *sync = reorder_sync;
     (void)stream;
     (void)layout;
+    if (disconnect_sync != NULL) {
+        ++disconnect_runs;
+        MUTEX_LOCK(&sync->worker->request_lock);
+        while (!disconnect_released) {
+            COND_WAIT(&sync->worker->requests_pending,
+                       &sync->worker->request_lock);
+        }
+        MUTEX_UNLOCK(&sync->worker->request_lock);
+        return BLADERF_ERR_NODEV;
+    }
     ++reorder_runs;
     if (reorder_runs == 1) {
         MUTEX_LOCK(&sync->worker->request_lock);
@@ -67,6 +114,122 @@ int async_run_stream(struct bladerf_stream *stream, bladerf_channel_layout layou
 
 int main(int argc, char **argv)
 {
+    if (argc == 2 && (strcmp(argv[1], "--disconnect") == 0 ||
+                      strcmp(argv[1], "--disconnect-infinite") == 0)) {
+        const unsigned int timeout_ms =
+            strcmp(argv[1], "--disconnect-infinite") == 0 ? 0 : 30;
+        unsigned int failures = 0;
+        alarm(5);
+        for (unsigned int direction = 0; direction < 2; ++direction) {
+            for (unsigned int running = 0; running < 3; ++running) {
+                struct bladerf_sync sync = { .dev = NULL };
+                struct sync_worker worker = { .stream = NULL };
+                uint8_t storage[2][8192] = { { 0 } };
+                void *buffers[] = { storage[0], storage[1] };
+                size_t lengths[] = { 2048, 2048 };
+                uint32_t sequence[2];
+                sync_buffer_status states[] = {
+                    SYNC_BUFFER_IN_FLIGHT, SYNC_BUFFER_FULL,
+                };
+                int16_t samples[4098] = { 0 };
+                MUTEX_INIT(&sync.lock);
+                MUTEX_INIT(&sync.buf_mgmt.lock);
+                COND_INIT(&sync.buf_mgmt.buf_ready);
+                MUTEX_INIT(&worker.request_lock);
+                COND_INIT(&worker.requests_pending);
+                MUTEX_INIT(&worker.state_lock);
+                COND_INIT(&worker.state_changed);
+                sync.initialized = true;
+                sync.worker = &worker;
+                sync.state = SYNC_STATE_WAIT_FOR_BUFFER;
+                sync.stream_config.layout = BLADERF_RX_X1;
+                if (direction == 1) sync.stream_config.layout = BLADERF_TX_X1;
+                sync.stream_config.format = BLADERF_FORMAT_SC16_Q11;
+                sync.stream_config.samples_per_buffer = 2048;
+                sync.stream_config.bytes_per_sample = 4;
+                sync.stream_config.num_xfers = 1;
+                sync.meta.samples_per_ts = 1;
+                sync.buf_mgmt.num_buffers = 2;
+                sync.buf_mgmt.buffers = buffers;
+                sync.buf_mgmt.actual_lengths = lengths;
+                sync.buf_mgmt.submitter = SYNC_TX_SUBMITTER_CALLBACK;
+                sync.buf_mgmt.cons_i = 1;
+                sync.buf_mgmt.status = states;
+                if (direction == 0) {
+                    sync.buf_mgmt.buffer_seq = sequence;
+                    sync.buf_mgmt.prod_i = 1;
+                    sync.buf_mgmt.cons_i = 0;
+                    states[1] = SYNC_BUFFER_EMPTY;
+                }
+                worker.state = SYNC_WORKER_STATE_IDLE;
+                worker.err_code = BLADERF_ERR_NODEV;
+                disconnect_released = false;
+                disconnect_runs = 0;
+                disconnect_sync = &sync;
+                reorder_sync = &sync;
+                int result = 0;
+                if (running) {
+                    worker.err_code = 0;
+                    result = THREAD_CREATE(&worker.thread, sync_worker_task,
+                                            &sync);
+                    if (result != 0) return 1;
+                    if (running == 1) {
+                        sync_worker_submit_request(&worker, SYNC_WORKER_START);
+                        result = sync_worker_wait_for_state(&worker,
+                            SYNC_WORKER_STATE_RUNNING, 1000);
+                        if (result != 0) return 1;
+                    }
+                    if (direction == 1) {
+                        MUTEX_LOCK(&sync.buf_mgmt.lock);
+                        states[0] = SYNC_BUFFER_IN_FLIGHT;
+                        MUTEX_UNLOCK(&sync.buf_mgmt.lock);
+                    }
+                }
+                if (direction == 0) {
+                    result = sync_rx(&sync, samples, 1, NULL, timeout_ms);
+                } else {
+                    unsigned int count = 1;
+                    if (running == 2) {
+                        count = sync.stream_config.samples_per_buffer + 1;
+                    }
+                    result = sync_tx(&sync, samples, count, NULL, timeout_ms);
+                }
+                printf("direction=%u running=%u timeout=%u status=%d\n",
+                       direction, running, timeout_ms, result);
+                fflush(stdout);
+                if (result != BLADERF_ERR_NODEV) ++failures;
+                if (running) {
+                    if (result == BLADERF_ERR_NODEV) {
+                        MUTEX_LOCK(&worker.request_lock);
+                        disconnect_released = false;
+                        MUTEX_UNLOCK(&worker.request_lock);
+                        if (direction == 0) {
+                            result = sync_rx(&sync, samples, 1, NULL, 100);
+                        } else {
+                            result = sync_tx(&sync, samples,
+                                sync.stream_config.samples_per_buffer + 1,
+                                NULL, 100);
+                        }
+                        printf("restart direction=%u status=%d runs=%u\n",
+                               direction, result, disconnect_runs);
+                        if (result != BLADERF_ERR_NODEV || disconnect_runs != 2) {
+                            ++failures;
+                        }
+                    }
+                    sync_worker_submit_request(&worker, SYNC_WORKER_STOP);
+                    THREAD_JOIN(worker.thread, NULL);
+                }
+                pthread_cond_destroy(&worker.state_changed);
+                MUTEX_DESTROY(&worker.state_lock);
+                pthread_cond_destroy(&worker.requests_pending);
+                MUTEX_DESTROY(&worker.request_lock);
+                pthread_cond_destroy(&sync.buf_mgmt.buf_ready);
+                MUTEX_DESTROY(&sync.buf_mgmt.lock);
+                MUTEX_DESTROY(&sync.lock);
+            }
+        }
+        return failures != 0 || unexpected_submissions != 0;
+    }
     if (argc == 2 && strcmp(argv[1], "--rx-reorder") == 0) {
         uint8_t storage[4][2048] = { { 0 } };
         void *buffers[] = {storage[0], storage[1], storage[2], storage[3]};
