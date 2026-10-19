@@ -1155,6 +1155,7 @@ static void LIBUSB_CALL lusb_stream_cb(struct libusb_transfer *transfer)
             if (status != 0) {
                 /* If this fails, we probably have a serious problem...so just
                  * shut it down. */
+                stream->error_code = status;
                 stream->state = STREAM_SHUTTING_DOWN;
             }
         }
