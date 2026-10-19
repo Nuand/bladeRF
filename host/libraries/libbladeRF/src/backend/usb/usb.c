@@ -233,10 +233,12 @@ static void usb_close(struct bladerf *dev)
         /* It seems we need to switch back to our NULL interface before closing,
          * or else our device doesn't close upon exit in OSX and then fails to
          * re-open cleanly */
-        status = usb->fn->change_setting(usb->driver, USB_IF_NULL);
-        if (status != 0) {
-            log_error("Failed to switch to NULL interface: %s\n",
-                    bladerf_strerror(status));
+        if (!dev->invalidated) {
+            status = usb->fn->change_setting(usb->driver, USB_IF_NULL);
+            if (status != 0) {
+                log_error("Failed to switch to NULL interface: %s\n",
+                          bladerf_strerror(status));
+            }
         }
 
         usb->fn->close(usb->driver);

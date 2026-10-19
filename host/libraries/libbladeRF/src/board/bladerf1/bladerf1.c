@@ -1162,8 +1162,14 @@ static void bladerf1_close(struct bladerf *dev)
         sync_deinit(&board_data->sync[BLADERF_CHANNEL_RX(0)]);
         sync_deinit(&board_data->sync[BLADERF_CHANNEL_TX(0)]);
 
-        status = dev->backend->is_fpga_configured(dev);
-        if (status == 1 && have_cap(board_data->capabilities, BLADERF_CAP_SCHEDULED_RETUNE)) {
+        if (dev->invalidated) {
+            status = 0;
+        } else {
+            status = dev->backend->is_fpga_configured(dev);
+        }
+        if (status == 1 &&
+            have_cap(board_data->capabilities,
+                     BLADERF_CAP_SCHEDULED_RETUNE)) {
             /* We cancel schedule retunes here to avoid the device retuning
              * underneath the user, should they open it again in the future.
              *

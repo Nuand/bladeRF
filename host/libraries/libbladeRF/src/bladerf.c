@@ -1363,6 +1363,10 @@ int bladerf_device_reset(struct bladerf *dev)
     MUTEX_LOCK(&dev->lock);
 
     status = dev->board->device_reset(dev);
+    if (status == 0 || status == BLADERF_ERR_NODEV || status == BLADERF_ERR_IO ||
+        status == BLADERF_ERR_TIMEOUT || status == BLADERF_ERR_UNEXPECTED) {
+        dev->invalidated = true;
+    }
 
     MUTEX_UNLOCK(&dev->lock);
     return status;

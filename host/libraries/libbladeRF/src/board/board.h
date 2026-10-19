@@ -200,6 +200,8 @@ struct bladerf {
     /* XB's private data */
     void *xb_data;
 
+    bool invalidated;
+
     /* Enabled feature */
     bladerf_feature feature;
 

@@ -558,7 +558,8 @@ static void bladerf2_close(struct bladerf *dev)
                      * the device could start up and/or "unexpectedly" switch to
                      * a different frequency.
                      */
-                    if (dev->backend->is_fpga_configured(dev) &&
+                    if (!dev->invalidated &&
+                        dev->backend->is_fpga_configured(dev) &&
                         have_cap(board_data->capabilities,
                                  BLADERF_CAP_SCHEDULED_RETUNE)) {
                         dev->board->cancel_scheduled_retunes(dev, ch);
@@ -566,7 +567,27 @@ static void bladerf2_close(struct bladerf *dev)
                 }
             }
 
-            if (board_data->state >= STATE_INITIALIZED && rfic != NULL) {
+            if (dev->invalidated) {
+                if (board_data->phy != NULL) {
+                    free(board_data->phy->spi);
+                    free(board_data->phy->gpio);
+#ifndef AXI_ADC_NOT_PRESENT
+                    free(board_data->phy->adc_conv);
+                    free(board_data->phy->adc_state);
+#endif
+                    free(board_data->phy->clk_refin);
+                    free(board_data->phy->clk_data.clks);
+                    free(board_data->phy->pdata);
+
+                    for (size_t i = 0; i < NUM_AD9361_CLKS; ++i) {
+                        free(board_data->phy->clks[i]);
+                        free(board_data->phy->ref_clk_scale[i]);
+                    }
+
+                    free(board_data->phy);
+                    board_data->phy = NULL;
+                }
+            } else if (board_data->state >= STATE_INITIALIZED && rfic != NULL) {
                 if (board_data->rfic_reset_on_close) {
                     /* We need to fully de-initialize the RFIC, so it can be
                      * reset on the next open. This seems to be necessary after
