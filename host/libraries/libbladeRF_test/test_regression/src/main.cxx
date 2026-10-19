@@ -2835,6 +2835,10 @@ TEST(TEST_LIBBLADERF, rx_enable_latency) {
 TEST(TEST_LIBBLADERF, stream_events) {
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_STREAM_EVENTS "\""));
 }
+TEST(TEST_LIBBLADERF, stream_disconnect) {
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_STREAM_EVENTS
+                              "\" --disconnect"));
+}
 TEST(TEST_LIBBLADERF, rx_startup_order) {
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_STREAM_EVENTS
                               "\" --rx-startup"));
