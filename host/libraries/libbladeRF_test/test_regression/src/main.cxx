@@ -2787,6 +2787,7 @@ TEST(TEST_LIBBLADERF, interleaver) {
 TEST(TEST_LIBBLADERF, device_cleanup) {
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_DEVICE_CLEANUP "\""));
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_DEVICE_CLEANUP "\" --reset"));
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_DEVICE_CLEANUP "\" --allocation"));
 }
 #endif
 

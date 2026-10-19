@@ -530,10 +530,10 @@ static void bladerf2_close(struct bladerf *dev)
 {
     if (dev != NULL) {
         struct bladerf2_board_data *board_data = dev->board_data;
-        struct controller_fns const *rfic      = board_data->rfic;
         struct bladerf_flash_arch *flash_arch  = dev->flash_arch;
 
         if (board_data != NULL) {
+            struct controller_fns const *rfic = board_data->rfic;
             bladerf_direction dir;
 
             FOR_EACH_DIRECTION(dir)

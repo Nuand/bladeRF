@@ -25,6 +25,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <sys/wait.h>
 
 #include "libbladeRF.h"
 #include "bladeRF2.h"
@@ -186,6 +187,34 @@ int __wrap_file_read_buffer(const char *name, uint8_t **buffer, size_t *size)
 
 int main(int argc, char **argv)
 {
+    if (argc == 2 && strcmp(argv[1], "--allocation") == 0) {
+        unsigned int failures = 0;
+        for (int allocation = 1; allocation <= 3; ++allocation) {
+            const pid_t child = fork();
+            assert(child >= 0);
+            if (child == 0) {
+                struct bladerf *dev = NULL;
+                fail_allocation = allocation;
+                int status = bladerf_open_with_devinfo(&dev, NULL);
+                if (status != BLADERF_ERR_MEM || dev != NULL || calls != closed) {
+                    return 1;
+                }
+                fail_allocation = 0;
+                assert(bladerf_open_with_devinfo(&dev, NULL) == 0);
+                bladerf_close(dev);
+                return calls != closed;
+            }
+            int status;
+            assert(waitpid(child, &status, 0) == child);
+            if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+                fprintf(stderr, "open allocation=%d child_status=%d\n",
+                        allocation, status);
+                ++failures;
+            }
+        }
+        printf("open allocation cleanup: %u/3 cases passed\n", 3 - failures);
+        return failures != 0;
+    }
     if (argc == 2 && strcmp(argv[1], "--reset") == 0) {
         const int results[] = {0, BLADERF_ERR_NODEV, BLADERF_ERR_IO,
             BLADERF_ERR_TIMEOUT, BLADERF_ERR_UNEXPECTED,
