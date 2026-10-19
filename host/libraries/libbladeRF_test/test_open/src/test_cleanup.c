@@ -35,6 +35,9 @@
 
 
 static int load_error, read_error;
+static int reset_error;
+static bool departed;
+static unsigned int departed_io, close_io;
 static uint8_t *image_buffer;
 static unsigned int image_releases;
 
@@ -49,7 +52,22 @@ static char image_path[] = "/tmp/bladerf-cleanup-XXXXXX";
 static bladerf_rfic_init_state rfic_state;
 
 static int ready(struct bladerf *dev) { return 1; }
-static int configured_fpga(struct bladerf *dev) { return configured; }
+static int configured_fpga(struct bladerf *dev)
+{
+    ++close_io;
+    if (departed) {
+        ++departed_io;
+        return BLADERF_ERR_NODEV;
+    }
+    return configured;
+}
+static int reset(struct bladerf *dev)
+{
+    departed = reset_error == 0 || reset_error == BLADERF_ERR_NODEV ||
+               reset_error == BLADERF_ERR_IO || reset_error == BLADERF_ERR_TIMEOUT ||
+               reset_error == BLADERF_ERR_UNEXPECTED;
+    return reset_error;
+}
 static int vid_pid(struct bladerf *dev, uint16_t *vid, uint16_t *pid)
 { *vid = 0x2cf0; *pid = 0x5250; return 0; }
 static int speed(struct bladerf *dev, bladerf_dev_speed *value)
@@ -77,7 +95,7 @@ static int write_pll(struct bladerf *dev, uint8_t address, uint32_t value)
 { return 0; }
 static int retune(struct bladerf *dev, bladerf_channel ch, uint64_t ts,
                   uint16_t nios, uint8_t profile, uint8_t port, uint8_t spdt)
-{ return 0; }
+{ ++close_io; if (departed) ++departed_io; return 0; }
 static int load(struct bladerf *dev, const uint8_t *image, size_t size)
 { ++load_calls; if (load_error) return load_error; configured = 1; fpga_minor = 16; return 0; }
 
@@ -89,7 +107,7 @@ static const struct backend_fns backend = {
     .config_gpio_write = write_gpio, .rffe_control_read = read_rffe,
     .rffe_control_write = write_rffe, .ad56x1_vctcxo_trim_dac_read = read_trim,
     .ad56x1_vctcxo_trim_dac_write = write_trim, .retune2 = retune,
-    .load_fpga = load, .adf400x_write = write_pll,
+    .load_fpga = load, .adf400x_write = write_pll, .device_reset = reset,
 };
 
 void *__real_calloc(size_t count, size_t size);
@@ -129,7 +147,12 @@ static int initialize(struct bladerf *dev)
     return 0;
 }
 static int standby(struct bladerf *dev)
-{ rfic_state = BLADERF_RFIC_INIT_STATE_STANDBY; return 0; }
+{
+    ++close_io;
+    if (departed) ++departed_io;
+    rfic_state = BLADERF_RFIC_INIT_STATE_STANDBY;
+    return 0;
+}
 const struct controller_fns rfic_fpga_control = {
     .is_present = present, .get_init_state = fpga_state,
     .initialize = initialize, .standby = standby,
@@ -161,8 +184,42 @@ int __wrap_file_read_buffer(const char *name, uint8_t **buffer, size_t *size)
     return status;
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
+    if (argc == 2 && strcmp(argv[1], "--reset") == 0) {
+        const int results[] = {0, BLADERF_ERR_NODEV, BLADERF_ERR_IO,
+            BLADERF_ERR_TIMEOUT, BLADERF_ERR_UNEXPECTED,
+            BLADERF_ERR_UNSUPPORTED, BLADERF_ERR_INVAL};
+        unsigned int failures = 0;
+        bladerf_log_set_verbosity(BLADERF_LOG_LEVEL_ERROR);
+        for (unsigned int i = 0; i < sizeof(results) / sizeof(results[0]); ++i) {
+            struct bladerf *dev = NULL;
+            departed = false;
+            configured = 1;
+            assert(bladerf_open_with_devinfo(&dev, NULL) == 0);
+            reset_error = results[i];
+            assert(bladerf_device_reset(dev) == reset_error);
+            const bool reset_accepted = departed;
+            departed_io = close_io = 0;
+            bladerf_close(dev);
+            if (departed_io != 0 || (!reset_accepted && close_io == 0)) {
+                fprintf(stderr, "reset status=%d departed_io=%u close_io=%u\n",
+                        reset_error, departed_io, close_io);
+                ++failures;
+            }
+            departed = false;
+            assert(bladerf_open_with_devinfo(&dev, NULL) == 0);
+            close_io = 0;
+            bladerf_close(dev);
+            assert(close_io != 0);
+        }
+        assert(calls == closed);
+        printf("reset close: %u/7 cases passed\n", 7 - failures);
+        return failures != 0;
+    }
+    if (argc != 1) {
+        return 1;
+    }
     int fd = mkstemp(image_path);
     if (fd < 0 || ftruncate(fd, 2632660) != 0 || close(fd) != 0) {
         return 1;

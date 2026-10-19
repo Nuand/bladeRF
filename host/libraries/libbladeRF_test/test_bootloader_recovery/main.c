@@ -97,6 +97,9 @@ int main(int argc, char *argv[])
         fprintf(stderr, "   %s <bus> <addr> <firmware file>\n", argv[0]);
         fprintf(stderr, "   %s <device identifier> <firmware file>\n", argv[0]);
         fprintf(stderr, "\n");
+        fprintf(stderr, "  Reset and close:\n");
+        fprintf(stderr, "   %s reset <device identifier>\n", argv[0]);
+        fprintf(stderr, "\n");
         fprintf(stderr, "  Interactive recovery:\n");
         fprintf(stderr, "   %s <firmware file>\n", argv[0]);
         fprintf(stderr, "\n");
@@ -117,9 +120,18 @@ int main(int argc, char *argv[])
             status = interactive(argv[1]);
         }
     } else if (argc == 3) {
-        status = bladerf_load_fw_from_bootloader(argv[1],
-                                                 0, 0, 0, /* "Don't care" */
-                                                 argv[2]);
+        if (!strcasecmp("reset", argv[1])) {
+            struct bladerf *dev = NULL;
+            status = bladerf_open(&dev, argv[2]);
+            if (status == 0) {
+                status = bladerf_device_reset(dev);
+                bladerf_close(dev);
+            }
+        } else {
+            status = bladerf_load_fw_from_bootloader(argv[1],
+                                                     0, 0, 0,
+                                                     argv[2]);
+        }
     } else if (argc == 4) {
         uint8_t bus, addr;
         bool valid_input;
