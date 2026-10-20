@@ -79,6 +79,8 @@ void unlock_events_mock(libusb_context *context)
 }
 static unsigned int cancellations;
 static bool submit_stop;
+static bool submit_retry;
+static int submit_error;
 static enum libusb_transfer_status retirement = LIBUSB_TRANSFER_CANCELLED;
 static pthread_mutex_t submit_gate = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t submit_changed = PTHREAD_COND_INITIALIZER;
@@ -100,7 +102,7 @@ static int submit_wait(pthread_cond_t *condition, pthread_mutex_t *mutex)
         submit_producer->waiting_for_buffer = true;
         pthread_mutex_lock(&submit_gate);
         ++producer_ready;
-        pthread_cond_signal(&submit_changed);
+        pthread_cond_broadcast(&submit_changed);
         pthread_mutex_unlock(&submit_gate);
     }
     return pthread_cond_wait(condition, mutex);
@@ -114,7 +116,7 @@ static int submit_timed_wait(pthread_cond_t *condition, pthread_mutex_t *mutex,
         submit_producer->waiting_for_start = true;
         pthread_mutex_lock(&submit_gate);
         ++startup_waiters;
-        pthread_cond_signal(&submit_changed);
+        pthread_cond_broadcast(&submit_changed);
         pthread_mutex_unlock(&submit_gate);
     }
     if (submit_stop && condition == &active_stream->can_submit_buffer &&
@@ -122,7 +124,7 @@ static int submit_timed_wait(pthread_cond_t *condition, pthread_mutex_t *mutex,
         submit_producer->waiting_for_buffer = true;
         pthread_mutex_lock(&submit_gate);
         ++producer_ready;
-        pthread_cond_signal(&submit_changed);
+        pthread_cond_broadcast(&submit_changed);
         pthread_mutex_unlock(&submit_gate);
     }
     return posix_cond_timedwait(condition, mutex, timeout);
@@ -163,14 +165,14 @@ static void *submit_buffers(void *opaque)
     } else {
         submit_producer->status = bladerf_submit_stream_buffer(stream, samples,
                                                                1000);
-        if (submit_producer->status == 0) {
+        if (submit_producer->status == 0 && !submit_retry) {
             submit_producer->status = bladerf_submit_stream_buffer(
                 stream, startup_samples[1], 0);
         }
     }
     pthread_mutex_lock(&submit_gate);
     ++producer_done;
-    pthread_cond_signal(&submit_changed);
+    pthread_cond_broadcast(&submit_changed);
     pthread_mutex_unlock(&submit_gate);
     return NULL;
 }
@@ -186,6 +188,19 @@ static int LIBUSB_CALL submit_transfer_mock(struct libusb_transfer *transfer)
 {
     pending = transfer;
     ++submissions;
+    if (submit_retry) {
+        if (submissions == 1) {
+            pthread_mutex_lock(&submit_gate);
+            while (producer_ready < producer_count - 1) {
+                pthread_cond_wait(&submit_changed, &submit_gate);
+            }
+            pthread_mutex_unlock(&submit_gate);
+        }
+        if (submissions < producer_count ||
+            submit_error == LIBUSB_ERROR_NO_DEVICE) {
+            return submit_error;
+        }
+    }
     if ((disconnect_stage == 1 && submissions == 1) ||
         (disconnect_stage == 2 && submissions == 2) ||
         (disconnect_stage == 3 && submissions == 3)) {
@@ -255,6 +270,20 @@ static int handle_completed_mock(libusb_context *context, struct timeval *timeou
     (void)context;
     (void)timeout;
     ++waits;
+    if (submit_retry) {
+        pthread_mutex_lock(&submit_gate);
+        while (producer_done < producer_count) {
+            pthread_cond_wait(&submit_changed, &submit_gate);
+        }
+        pthread_mutex_unlock(&submit_gate);
+        bladerf_submit_stream_buffer(active_stream, BLADERF_STREAM_SHUTDOWN, 0);
+        if (submit_error == LIBUSB_ERROR_IO && submissions == producer_count) {
+            pending->status = LIBUSB_TRANSFER_CANCELLED;
+            pending->actual_length = 0;
+            pending->callback(pending);
+        }
+        return 0;
+    }
     if (submit_stop) {
         pthread_mutex_lock(&submit_gate);
         while (producer_ready < producer_count && producer_done == 0) {
@@ -443,6 +472,56 @@ int main(int argc, char **argv)
         pthread_cond_destroy(&stream.can_submit_buffer);
         MUTEX_DESTROY(&stream.lock);
         return !passed;
+    }
+    if (argc == 2 && strcmp(argv[1], "--submit-retry") == 0) {
+        const struct backend_fns submit_fns = {
+            .stream = stream_backend, .submit_stream_buffer = submit_backend,
+        };
+        const struct board_fns board = { .submit_stream_buffer = submit_board };
+        dev.backend = &submit_fns;
+        dev.board = &board;
+        COND_INIT(&stream.stream_started);
+        stream.state = STREAM_IDLE;
+        submit_stop = submit_retry = true;
+        producer_count = 3;
+        struct submit_producer producers[3];
+        pthread_t threads[3];
+        alarm(10);
+        const int errors[] = { LIBUSB_ERROR_IO, LIBUSB_ERROR_NO_DEVICE };
+        const int expected[] = { BLADERF_ERR_IO, BLADERF_ERR_NODEV };
+        for (unsigned int reason = 0; reason < ARRAY_SIZE(errors); ++reason) {
+            submit_error = errors[reason];
+            stream.state = STREAM_IDLE;
+            submissions = producer_ready = producer_done = startup_waiters = 0;
+            memset(producers, 0, sizeof(producers));
+            for (unsigned int i = 0; i < producer_count; ++i) {
+                producers[i].stream = &stream;
+                pthread_create(&threads[i], NULL, submit_buffers, &producers[i]);
+            }
+            const int result = async_run_stream(&stream, BLADERF_TX_X1);
+            unsigned int successful = 0, failed = 0;
+            for (unsigned int i = 0; i < producer_count; ++i) {
+                pthread_join(threads[i], NULL);
+                successful += producers[i].status == 0;
+                failed += producers[i].status == expected[reason];
+                printf("retry reason=%u producer=%u status=%d\n", reason, i,
+                       producers[i].status);
+            }
+            unsigned int expected_successful = reason == 0;
+            const bool passed = result == 0 &&
+                successful == expected_successful &&
+                failed == producer_count - expected_successful &&
+                submissions == producer_count && stream.state == STREAM_DONE &&
+                data.num_avail == data.num_transfers;
+            printf("retry reason=%u result=%d submissions=%u available=%zu "
+                   "state=%d\n", reason, result, submissions, data.num_avail,
+                   stream.state);
+            failures += !passed;
+        }
+        pthread_cond_destroy(&stream.stream_started);
+        pthread_cond_destroy(&stream.can_submit_buffer);
+        MUTEX_DESTROY(&stream.lock);
+        return failures != 0;
     }
     if (argc == 2 && (strcmp(argv[1], "--submit-stop") == 0 ||
                       strcmp(argv[1], "--submit-multiple") == 0 ||

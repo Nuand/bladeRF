@@ -2940,6 +2940,8 @@ TEST(TEST_LIBBLADERF, async_submission) {
                               "\" --submit-before-stop"));
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_STREAM_EVENTS
                               "\" --sync-startup"));
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_STREAM_EVENTS
+                              "\" --submit-retry"));
 }
 TEST(TEST_LIBBLADERF, stream_events) {
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_STREAM_EVENTS "\""));

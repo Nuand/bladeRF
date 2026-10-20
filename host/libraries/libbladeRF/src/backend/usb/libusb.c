@@ -1261,6 +1261,7 @@ static int submit_transfer(struct bladerf_stream *stream, void *buffer, size_t l
         assert(stream_data->transfer_status[prev_idx] == TRANSFER_IN_FLIGHT);
         stream_data->transfer_status[prev_idx] = TRANSFER_AVAIL;
         stream_data->num_avail++;
+        COND_SIGNAL(&stream->can_submit_buffer);
         if (stream_data->i == 0) {
             stream_data->i = stream_data->num_transfers - 1;
         } else {
