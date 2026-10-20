@@ -164,6 +164,8 @@ architecture hosted_bladerf of bladerf is
     signal correction_tx_gain  :  signed(15 downto 0);--to_signed(integer(round(real(2**Q_SCALE) * DC_OFFSET_REAL)),DC_WIDTH);
     signal correction_rx_phase :  signed(15 downto 0);--to_signed(integer(round(real(2**Q_SCALE) * PHASE_OFFSET)),DC_WIDTH);
     signal correction_rx_gain  :  signed(15 downto 0);--to_signed(integer(round(real(2**Q_SCALE) * DC_OFFSET_REAL)),DC_WIDTH);
+    signal correction_tx_phase_gain_txclk : std_logic_vector(31 downto 0);
+    signal correction_rx_phase_gain_rxclk : std_logic_vector(31 downto 0);
 
     signal command_serial_in    :   std_logic ;
     signal command_serial_out   :   std_logic ;
@@ -265,6 +267,7 @@ architecture hosted_bladerf of bladerf is
     signal corr_dc_q_max             : std_logic_vector(15 downto 0);
     signal corr_dc_q_mid             : std_logic_vector(15 downto 0);
     signal corr_dc_q_min             : std_logic_vector(15 downto 0);
+    signal corr_dc_values_rxclk      : std_logic_vector(95 downto 0);
 
     signal tx_packet_control         : packet_control_t ;
     signal rx_packet_control         : packet_control_t := PACKET_CONTROL_DEFAULT ;
@@ -273,10 +276,10 @@ architecture hosted_bladerf of bladerf is
 
 begin
 
-    correction_tx_phase <= signed(correction_tx_phase_gain(31 downto 16));
-    correction_tx_gain  <= signed(correction_tx_phase_gain(15 downto 0));
-    correction_rx_phase <= signed(correction_rx_phase_gain(31 downto 16));
-    correction_rx_gain  <= signed(correction_rx_phase_gain(15 downto 0));
+    correction_tx_phase <= signed(correction_tx_phase_gain_txclk(31 downto 16));
+    correction_tx_gain  <= signed(correction_tx_phase_gain_txclk(15 downto 0));
+    correction_rx_phase <= signed(correction_rx_phase_gain_rxclk(31 downto 16));
+    correction_rx_gain  <= signed(correction_rx_phase_gain_rxclk(15 downto 0));
     correction_valid <= '1';
 
 
@@ -439,6 +442,45 @@ begin
         clock               =>  rx_clock,
         async               =>  sys_rst_sync,
         sync                =>  rx_reset
+      ) ;
+
+    U_tx_correction_sync : entity work.handshake_sync
+      generic map (
+        DATA_WIDTH   => correction_tx_phase_gain'length,
+        RESET_VALUE  => 4096
+      ) port map (
+        source_reset => sys_rst_80M,
+        source_clock => \80MHz\,
+        source_data  => correction_tx_phase_gain,
+        dest_reset   => tx_reset,
+        dest_clock   => tx_clock,
+        dest_data    => correction_tx_phase_gain_txclk
+      ) ;
+
+    U_rx_correction_sync : entity work.handshake_sync
+      generic map (
+        DATA_WIDTH   => correction_rx_phase_gain'length,
+        RESET_VALUE  => 4096
+      ) port map (
+        source_reset => sys_rst_80M,
+        source_clock => \80MHz\,
+        source_data  => correction_rx_phase_gain,
+        dest_reset   => rx_reset,
+        dest_clock   => rx_clock,
+        dest_data    => correction_rx_phase_gain_rxclk
+      ) ;
+
+    U_dc_correction_sync : entity work.handshake_sync
+      generic map (
+        DATA_WIDTH   => corr_dc_values_rxclk'length
+      ) port map (
+        source_reset => sys_rst_80M,
+        source_clock => \80MHz\,
+        source_data  => corr_dc_i_max & corr_dc_i_mid & corr_dc_i_min &
+                        corr_dc_q_max & corr_dc_q_mid & corr_dc_q_min,
+        dest_reset   => rx_reset,
+        dest_clock   => rx_clock,
+        dest_data    => corr_dc_values_rxclk
       ) ;
 
     U_rx_enable_sync : entity work.synchronizer
@@ -799,14 +841,14 @@ begin
     process(all)
     begin
         if( agc_gain_high_rxclk = '1' ) then
-            fpga_dc_i_correction <= signed( corr_dc_i_max ) ;
-            fpga_dc_q_correction <= signed( corr_dc_q_max ) ;
+            fpga_dc_i_correction <= signed( corr_dc_values_rxclk(95 downto 80) ) ;
+            fpga_dc_q_correction <= signed( corr_dc_values_rxclk(47 downto 32) ) ;
         elsif( agc_gain_mid_rxclk = '1' ) then
-            fpga_dc_i_correction <= signed( corr_dc_i_mid ) ;
-            fpga_dc_q_correction <= signed( corr_dc_q_mid ) ;
+            fpga_dc_i_correction <= signed( corr_dc_values_rxclk(79 downto 64) ) ;
+            fpga_dc_q_correction <= signed( corr_dc_values_rxclk(31 downto 16) ) ;
         elsif( agc_gain_low_rxclk = '1' ) then
-            fpga_dc_i_correction <= signed( corr_dc_i_min ) ;
-            fpga_dc_q_correction <= signed( corr_dc_q_min ) ;
+            fpga_dc_i_correction <= signed( corr_dc_values_rxclk(63 downto 48) ) ;
+            fpga_dc_q_correction <= signed( corr_dc_values_rxclk(15 downto 0) ) ;
         else
             fpga_dc_i_correction <= ( others => '0' ) ;
             fpga_dc_q_correction <= ( others => '0' ) ;

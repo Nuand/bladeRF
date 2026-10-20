@@ -25,6 +25,113 @@
 
 onerror {quit -code 1}
 do compile.do
+if {[info exists iq_control_cdc]} {
+    set dut sim:/bladerf_tb/U_bladerf
+    force -freeze sim:/bladerf_tb/U_fx3/fx3_pclk 0 0
+    set cases 0
+    set failures 0
+    proc check_control {high low expected context} {
+        global dut cases failures
+        set phase [examine -radix unsigned $dut/$high]
+        set gain [examine -radix unsigned $dut/$low]
+        set actual [expr {($phase << 16) | $gain}]
+        incr cases
+        if {$actual != $expected} {
+            puts stderr [format "FAIL: %s/%s %s got %08x, expected %08x" $high $low $context $actual $expected]
+            incr failures
+        }
+    }
+    foreach period {125 1920} {
+        set rx_period $period
+        set tx_period [expr {$period + 31}]
+        set settle [expr {$tx_period * 20}]
+        force -freeze $dut/lms_rx_clock_out 0 0, 1 [expr {$rx_period / 2.0}]ns -repeat ${rx_period}ns
+        force -freeze $dut/c4_tx_clock 0 0, 1 [expr {$tx_period / 2.0}]ns -repeat ${tx_period}ns
+        foreach reset {sys_rst_80M rx_reset tx_reset} {
+            force -freeze $dut/$reset 1 0
+        }
+        foreach side {rx tx} {
+            force -freeze $dut/correction_${side}_phase_gain 16#00001000 0
+        }
+        run $settle ns
+        foreach reset {sys_rst_80M rx_reset tx_reset} {
+            force -freeze $dut/$reset 0 0
+        }
+        run $settle ns
+        foreach side {rx tx} {
+            check_control correction_${side}_phase correction_${side}_gain 0x00001000 "${period}ns initial unity"
+            set clock c4_tx_clock
+            set side_period $tx_period
+            if {$side == "rx"} {
+                set clock lms_rx_clock_out
+                set side_period $rx_period
+            }
+            set previous 0x00001000
+            foreach word {01010f00 02021200 ffff1000 00001000} {
+                force -freeze $dut/$clock 0 0
+                force -freeze $dut/correction_${side}_phase_gain 16#$word 0
+                run 1 ns
+                check_control correction_${side}_phase correction_${side}_gain $previous "${period}ns update before sample clock"
+                run 100 ns
+                check_control correction_${side}_phase correction_${side}_gain $previous "${period}ns stopped sample clock"
+                force -freeze $dut/$clock 0 0, 1 [expr {$side_period / 2.0}]ns -repeat ${side_period}ns
+                run $settle ns
+                set previous [expr 0x$word]
+                check_control correction_${side}_phase correction_${side}_gain $previous "${period}ns settled coherent update"
+            }
+            force -freeze $dut/correction_${side}_phase_gain 16#01230fed 0
+            run $settle ns
+            foreach reset [list sys_rst_80M ${side}_reset] {
+                force -freeze $dut/$reset 1 0
+                run $settle ns
+                check_control correction_${side}_phase correction_${side}_gain 0x00001000 "${period}ns $reset safe reset"
+                force -freeze $dut/$reset 0 0
+                run $settle ns
+                check_control correction_${side}_phase correction_${side}_gain 0x01230fed "${period}ns $reset recovery"
+            }
+            force -freeze $dut/correction_${side}_phase_gain 16#00001000 0
+            run $settle ns
+        }
+        foreach gain {high mid low} {
+            force -freeze $dut/agc_gain_${gain}_rxclk 0 0
+        }
+        force -freeze $dut/agc_gain_high_rxclk 1 0
+        foreach gain {max mid min} {
+            force -freeze $dut/corr_dc_i_$gain 16#0000 0
+            force -freeze $dut/corr_dc_q_$gain 16#0000 0
+        }
+        run $settle ns
+        check_control fpga_dc_i_correction fpga_dc_q_correction 0 "${period}ns initial DC"
+        foreach {gain flag} {max high mid mid min low} {
+            foreach level {high mid low} {
+                force -freeze $dut/agc_gain_${level}_rxclk 0 0
+            }
+            force -freeze $dut/agc_gain_${flag}_rxclk 1 0
+            run $settle ns
+            force -freeze $dut/lms_rx_clock_out 0 0
+            force -freeze $dut/corr_dc_i_$gain 16#00ff 0
+            force -freeze $dut/corr_dc_q_$gain 16#ff80 0
+            run 1 ns
+            check_control fpga_dc_i_correction fpga_dc_q_correction 0 "${period}ns $gain DC before sample clock"
+            run 100 ns
+            check_control fpga_dc_i_correction fpga_dc_q_correction 0 "${period}ns $gain DC stopped sample clock"
+            force -freeze $dut/lms_rx_clock_out 0 0, 1 [expr {$rx_period / 2.0}]ns -repeat ${rx_period}ns
+            run $settle ns
+            check_control fpga_dc_i_correction fpga_dc_q_correction 0x00ffff80 "${period}ns $gain coherent DC"
+        }
+        foreach reset {sys_rst_80M rx_reset} {
+            force -freeze $dut/$reset 1 0
+            run $settle ns
+            check_control fpga_dc_i_correction fpga_dc_q_correction 0 "${period}ns $reset safe DC reset"
+            force -freeze $dut/$reset 0 0
+            run $settle ns
+            check_control fpga_dc_i_correction fpga_dc_q_correction 0x00ffff80 "${period}ns $reset DC recovery"
+        }
+    }
+    puts "IQ control crossing: [expr {$cases - $failures}]/$cases cases passed"
+    if {$failures != 0} {quit -code 1}
+    quit -code 0
+}
 if {[info exists agc_response_cdc]} {
     set dut sim:/bladerf_tb/U_bladerf
     force -freeze sim:/bladerf_tb/U_fx3/fx3_pclk 0 0

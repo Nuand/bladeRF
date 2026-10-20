@@ -74,3 +74,99 @@ begin
 
 end architecture ;
 
+
+library ieee ;
+    use ieee.std_logic_1164.all ;
+    use ieee.numeric_std.all ;
+
+entity handshake_sync is
+  generic (
+    DATA_WIDTH      :       positive        := 32 ;
+    RESET_VALUE     :       natural         := 0
+  ) ;
+  port (
+    source_reset    :   in  std_logic ;
+    source_clock    :   in  std_logic ;
+    source_data     :   in  std_logic_vector(DATA_WIDTH-1 downto 0) ;
+
+    dest_reset      :   in  std_logic ;
+    dest_clock      :   in  std_logic ;
+    dest_data       :   out std_logic_vector(DATA_WIDTH-1 downto 0)
+  ) ;
+end entity ;
+
+architecture arch of handshake_sync is
+
+    type state_t is record
+        data        : std_logic_vector(DATA_WIDTH-1 downto 0) ;
+        request     : std_logic ;
+    end record ;
+
+    constant RESET_STATE : state_t := (
+        data        => std_logic_vector(to_unsigned(RESET_VALUE, DATA_WIDTH)),
+        request     => '0'
+    ) ;
+
+    signal current          : state_t := RESET_STATE ;
+    signal future           : state_t ;
+    signal handshake_data   : std_logic_vector(DATA_WIDTH-1 downto 0) ;
+    signal handshake_ack    : std_logic ;
+    signal reset_any        : std_logic ;
+    signal source_reset_sync : std_logic ;
+    signal dest_reset_sync   : std_logic ;
+
+begin
+
+    reset_any <= source_reset or dest_reset ;
+
+    U_source_reset : entity work.reset_synchronizer
+      port map (
+        clock => source_clock,
+        async => reset_any,
+        sync  => source_reset_sync
+      ) ;
+
+    U_dest_reset : entity work.reset_synchronizer
+      port map (
+        clock => dest_clock,
+        async => reset_any,
+        sync  => dest_reset_sync
+      ) ;
+
+    dest_data <= current.data ;
+
+    next_state : process(all)
+    begin
+        future <= current ;
+        future.request <= not handshake_ack ;
+
+        if handshake_ack = '1' then
+            future.data <= handshake_data ;
+        end if ;
+    end process ;
+
+    update_state : process(dest_reset_sync, dest_clock)
+    begin
+        if dest_reset_sync = '1' then
+            current <= RESET_STATE ;
+        elsif rising_edge(dest_clock) then
+            current <= future ;
+        end if ;
+    end process ;
+
+    U_handshake : entity work.handshake
+      generic map (
+        DATA_WIDTH   => DATA_WIDTH
+      ) port map (
+        source_reset => source_reset_sync,
+        source_clock => source_clock,
+        source_data  => source_data,
+
+        dest_reset   => dest_reset_sync,
+        dest_clock   => dest_clock,
+        dest_data    => handshake_data,
+        dest_req     => current.request,
+        dest_ack     => handshake_ack
+      ) ;
+
+end architecture ;

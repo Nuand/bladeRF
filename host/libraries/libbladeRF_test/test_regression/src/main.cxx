@@ -3265,6 +3265,13 @@ TEST_F(hdl, agc_responses) {
     ASSERT_EQ(0, status);
 }
 
+TEST_F(hdl, iq_controls) {
+    status = std::system("vsim -c -do \"set iq_control_cdc 1; "
+                         "cd ../../bladerf/modelsim; "
+                         "do rx_mux_corrections.do\"");
+    ASSERT_EQ(0, status);
+}
+
 TEST_F(hdl, stream_counters_readback) {
     status = std::system("vsim -c -do \"do stream_counters_tb.do\"");
     ASSERT_EQ(0, status);
