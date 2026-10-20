@@ -1167,6 +1167,9 @@ static void bladerf1_close(struct bladerf *dev)
         } else {
             status = dev->backend->is_fpga_configured(dev);
         }
+        if (status == BLADERF_ERR_NODEV) {
+            dev->invalidated = true;
+        }
         if (status == 1 &&
             have_cap(board_data->capabilities,
                      BLADERF_CAP_SCHEDULED_RETUNE)) {
@@ -1180,8 +1183,14 @@ static void bladerf1_close(struct bladerf *dev)
              * wondering why the device is starting up or "unexpectedly"
              * switching to a different frequency later.
              */
-            dev->board->cancel_scheduled_retunes(dev, BLADERF_CHANNEL_RX(0));
-            dev->board->cancel_scheduled_retunes(dev, BLADERF_CHANNEL_TX(0));
+            for (bladerf_channel ch = BLADERF_CHANNEL_RX(0);
+                 ch <= BLADERF_CHANNEL_TX(0); ++ch) {
+                status = dev->board->cancel_scheduled_retunes(dev, ch);
+                if (status == BLADERF_ERR_NODEV) {
+                    dev->invalidated = true;
+                    break;
+                }
+            }
         }
 
         /* Detach expansion board */

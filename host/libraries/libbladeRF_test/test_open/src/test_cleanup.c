@@ -44,6 +44,7 @@ static int load_error, read_error;
 static int reset_error;
 static bool departed;
 static unsigned int departed_io, close_io;
+static unsigned int retunes_before_departure, closed_invalidated;
 static uint8_t *image_buffer;
 static unsigned int image_releases;
 
@@ -87,7 +88,11 @@ static int fpga(struct bladerf *dev, struct bladerf_version *v)
 { v->major = 0; v->minor = fpga_minor; v->patch = 0; return fail_version; }
 static int protocol(struct bladerf *dev, backend_fpga_protocol value)
 { return 0; }
-static void close_backend(struct bladerf *dev) { ++closed; }
+static void close_backend(struct bladerf *dev)
+{
+    ++closed;
+    closed_invalidated += dev->invalidated;
+}
 static int read_gpio(struct bladerf *dev, uint32_t *value)
 { *value = gpio; return 0; }
 static int write_gpio(struct bladerf *dev, uint32_t value)
@@ -104,7 +109,17 @@ static int write_pll(struct bladerf *dev, uint8_t address, uint32_t value)
 { return 0; }
 static int retune(struct bladerf *dev, bladerf_channel ch, uint64_t ts,
                   uint16_t nios, uint8_t profile, uint8_t port, uint8_t spdt)
-{ ++close_io; if (departed) ++departed_io; return 0; }
+{
+    ++close_io;
+    if (retunes_before_departure != 0 && --retunes_before_departure == 0) {
+        departed = true;
+    }
+    if (departed) {
+        ++departed_io;
+        return BLADERF_ERR_NODEV;
+    }
+    return 0;
+}
 static int load(struct bladerf *dev, const uint8_t *image, size_t size)
 { ++load_calls; if (load_error) return load_error; configured = 1; fpga_minor = 16; return 0; }
 static int read_lms(struct bladerf *dev, uint8_t address, uint8_t *value)
@@ -119,7 +134,9 @@ static int write_lms(struct bladerf *dev, uint8_t address, uint8_t value)
 static int retune_classic(struct bladerf *dev, bladerf_channel ch, uint64_t ts,
     uint16_t nint, uint32_t nfrac, uint8_t freqsel, uint8_t vcocap,
     bool low_band, uint8_t xb_gpio, bool quick_tune)
-{ ++close_io; if (departed) ++departed_io; return 0; }
+{
+    return retune(dev, ch, ts, 0, 0, 0, 0);
+}
 static int agc_correction(struct bladerf *dev, int16_t q_max, int16_t i_max,
     int16_t q_mid, int16_t i_mid, int16_t q_low, int16_t i_low)
 { return 0; }
@@ -289,6 +306,36 @@ extern const struct backend_fns backend_fns_usb, backend_fns_usb_legacy;
 
 int main(int argc, char **argv)
 {
+    if (argc == 2 && strcmp(argv[1], "--disconnect") == 0) {
+        unsigned int failures = 0;
+        bladerf_log_set_verbosity(BLADERF_LOG_LEVEL_CRITICAL);
+        for (int board = 0; board < 2; ++board) {
+            classic = board != 0;
+            gpio    = 1;
+            for (unsigned int stage = 0; stage < 3; ++stage) {
+                struct bladerf *dev = NULL;
+                departed            = false;
+                assert(bladerf_open_with_devinfo(&dev, NULL) == 0);
+                retunes_before_departure = stage;
+                departed                 = stage == 0;
+                departed_io = close_io = closed_invalidated = 0;
+                bladerf_close(dev);
+                if (departed_io != 1 || closed_invalidated != 1) {
+                    fprintf(stderr,
+                            "disconnect board=%d stage=%u late=%u "
+                            "invalidated=%u\n",
+                            board, stage, departed_io, closed_invalidated);
+                    ++failures;
+                }
+                departed = false;
+                assert(bladerf_open_with_devinfo(&dev, NULL) == 0);
+                bladerf_close(dev);
+            }
+        }
+        assert(calls == closed);
+        printf("disconnect close: %u/6 cases passed\n", 6 - failures);
+        return failures != 0;
+    }
     if (argc == 2 && strcmp(argv[1], "--calibration-bounds") == 0) {
         const size_t lengths[] = {0, 23, 31, 32, 43, 44, 63, 64};
         const uint32_t counts[] = {0, 1, 2, UINT32_MAX};

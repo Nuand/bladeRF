@@ -110,6 +110,9 @@ int gpio_set_value(struct gpio_device *gpio, int32_t number, bool value)
     /* Read */
     status = dev->backend->rffe_control_read(dev, &reg);
     if (status < 0) {
+        if (status == BLADERF_ERR_NODEV) {
+            dev->invalidated = true;
+        }
         return -EIO;
     }
 
@@ -123,6 +126,9 @@ int gpio_set_value(struct gpio_device *gpio, int32_t number, bool value)
     /* Write */
     status = dev->backend->rffe_control_write(dev, reg);
     if (status < 0) {
+        if (status == BLADERF_ERR_NODEV) {
+            dev->invalidated = true;
+        }
         return -EIO;
     }
 

@@ -165,17 +165,28 @@ static int _rfic_host_initialize(struct bladerf *dev)
 static int _rfic_host_deinitialize(struct bladerf *dev)
 {
     struct bladerf2_board_data *board_data = dev->board_data;
+    int status;
 
     log_debug("%s: deinitializing\n", __FUNCTION__);
 
-    CHECK_STATUS(_rfic_host_clear_rffe_control(dev));
+    status = _rfic_host_clear_rffe_control(dev);
+    if (status == BLADERF_ERR_NODEV) {
+        dev->invalidated = true;
+    } else if (status != 0) {
+        log_error("%s: _rfic_host_clear_rffe_control(dev) failed: %s\n",
+                  __FUNCTION__, bladerf_strerror(status));
+    }
+
+    if (status != 0) {
+        return status;
+    }
 
     if (NULL != board_data->phy) {
-        CHECK_STATUS(ad9361_deinit(board_data->phy));
+        status = ad9361_deinit(board_data->phy);
         board_data->phy = NULL;
     }
 
-    return 0;
+    return status;
 }
 
 static int _rfic_host_standby(struct bladerf *dev)

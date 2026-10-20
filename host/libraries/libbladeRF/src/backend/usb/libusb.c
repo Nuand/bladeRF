@@ -693,7 +693,7 @@ static void lusb_close(void *driver)
     struct bladerf_lusb *lusb = (struct bladerf_lusb *) driver;
 
     status = libusb_release_interface(lusb->handle, 0);
-    if (status < 0) {
+    if (status < 0 && status != LIBUSB_ERROR_NO_DEVICE) {
         log_error("Failed to release interface: %s\n",
                   libusb_error_name(status));
     }

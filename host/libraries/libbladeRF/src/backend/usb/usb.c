@@ -235,7 +235,9 @@ static void usb_close(struct bladerf *dev)
          * re-open cleanly */
         if (!dev->invalidated) {
             status = usb->fn->change_setting(usb->driver, USB_IF_NULL);
-            if (status != 0) {
+            if (status == BLADERF_ERR_NODEV) {
+                dev->invalidated = true;
+            } else if (status != 0) {
                 log_error("Failed to switch to NULL interface: %s\n",
                           bladerf_strerror(status));
             }

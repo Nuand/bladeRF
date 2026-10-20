@@ -2821,6 +2821,19 @@ TEST(TEST_LIBBLADERF, interleaver) {
     ASSERT_EQ(0, status);
 }
 
+#ifdef BLADERF_TEST_CLOSE
+TEST(TEST_LIBBLADERF, close_disconnect)
+{
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_CLOSE "\""));
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_CLOSE "\" --tuning-mode"));
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_CLOSE "\" --tuning-nodev"));
+#ifdef BLADERF_TEST_DEVICE_CLEANUP
+    ASSERT_EQ(0,
+              std::system("\"" BLADERF_TEST_DEVICE_CLEANUP "\" --disconnect"));
+#endif
+}
+#endif
+
 #ifdef BLADERF_TEST_DEVICE_CLEANUP
 TEST(TEST_LIBBLADERF, device_cleanup) {
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_DEVICE_CLEANUP "\""));

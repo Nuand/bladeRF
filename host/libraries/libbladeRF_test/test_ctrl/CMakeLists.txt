@@ -94,6 +94,28 @@ endif()
 
 if(BUILD_AD936X)
     if(UNIX AND NOT APPLE)
+        if(ENABLE_BACKEND_LIBUSB)
+            add_executable(libbladeRF_test_close src/test_close.c
+                ${libbladeRF_SOURCE_DIR}/src/bladerf.c
+                ${libbladeRF_SOURCE_DIR}/src/board/bladerf2/common.c
+                ${BLADERF_HOST_COMMON_SOURCE_DIR}/conversions.c
+                ${BLADERF_FPGA_COMMON_SOURCE_DIR}/ad936x_helpers.c
+                ${BLADERF_FPGA_COMMON_SOURCE_DIR}/bladerf2_common.c)
+            target_include_directories(libbladeRF_test_close PRIVATE
+                $<TARGET_PROPERTY:ad936x,INCLUDE_DIRECTORIES>
+                ${libbladeRF_SOURCE_DIR}/src ${libbladeRF_BINARY_DIR}/src
+                ${BLADERF_FW_COMMON_INCLUDE_DIR}
+                ${BLADERF_FPGA_COMMON_INCLUDE_DIR} ${LIBUSB_INCLUDE_DIRS})
+            target_compile_definitions(libbladeRF_test_close PRIVATE
+                LOGGING_ENABLED=1 log_write=close_log_write)
+            target_compile_options(libbladeRF_test_close PRIVATE
+                -ffunction-sections -fdata-sections)
+            target_link_libraries(libbladeRF_test_close
+                ad936x ${LIBUSB_LIBRARIES} ${CMAKE_THREAD_LIBS_INIT}
+                "-Wl,--wrap=gpio_set_value")
+            set_target_properties(libbladeRF_test_close PROPERTIES
+                LINK_FLAGS "-Wl,--gc-sections")
+        endif()
         foreach(fixture rfic_queue tuning_mode)
             add_executable(libbladeRF_test_${fixture}
                 src/test_${fixture}.c ${BLADERF_HOST_COMMON_SOURCE_DIR}/log.c
