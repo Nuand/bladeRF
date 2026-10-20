@@ -3258,6 +3258,13 @@ TEST_F(hdl, rx_mux_corrections) {
     ASSERT_EQ(0, status);
 }
 
+TEST_F(hdl, agc_responses) {
+    status = std::system("vsim -c -do \"set agc_response_cdc 1; "
+                         "cd ../../bladerf/modelsim; "
+                         "do rx_mux_corrections.do\"");
+    ASSERT_EQ(0, status);
+}
+
 TEST_F(hdl, stream_counters_readback) {
     status = std::system("vsim -c -do \"do stream_counters_tb.do\"");
     ASSERT_EQ(0, status);

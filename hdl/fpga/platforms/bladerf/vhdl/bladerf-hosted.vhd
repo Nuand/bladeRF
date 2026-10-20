@@ -491,24 +491,24 @@ begin
         sync        =>  gain_rst_req_80M
       );
 
-    U_gain_ack_rxclk_sync : entity work.synchronizer
-      generic map (
-        RESET_LEVEL =>  '0'
-      ) port map (
-        reset       =>  rx_reset,
-        clock       =>  rx_clock,
-        async       =>  gain_ack,
-        sync        =>  gain_ack_rxclk
+    U_gain_ack_rxclk_sync : entity work.event_synchronizer
+      port map (
+        source_reset => sys_rst_80M,
+        source_clock => \80MHz\,
+        source_event => gain_ack,
+        dest_reset   => rx_reset,
+        dest_clock   => rx_clock,
+        dest_event   => gain_ack_rxclk
       );
 
-    U_gain_nack_rxclk_sync : entity work.synchronizer
-      generic map (
-        RESET_LEVEL =>  '0'
-      ) port map (
-        reset       =>  rx_reset,
-        clock       =>  rx_clock,
-        async       =>  gain_nack,
-        sync        =>  gain_nack_rxclk
+    U_gain_nack_rxclk_sync : entity work.event_synchronizer
+      port map (
+        source_reset => sys_rst_80M,
+        source_clock => \80MHz\,
+        source_event => gain_nack,
+        dest_reset   => rx_reset,
+        dest_clock   => rx_clock,
+        dest_event   => gain_nack_rxclk
       );
 
     U_agc_gain_high_rxclk_sync : entity work.synchronizer

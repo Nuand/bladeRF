@@ -25,6 +25,82 @@
 
 onerror {quit -code 1}
 do compile.do
+if {[info exists agc_response_cdc]} {
+    set dut sim:/bladerf_tb/U_bladerf
+    force -freeze sim:/bladerf_tb/U_fx3/fx3_pclk 0 0
+    set ack_events 0
+    set nack_events 0
+    set cases 0
+    set failures 0
+    when -label ack_event "$dut/gain_ack_rxclk == 1" {incr ::ack_events; resume}
+    when -label nack_event "$dut/gain_nack_rxclk == 1" {incr ::nack_events; resume}
+    proc check_responses {ack nack context} {
+        global ack_events nack_events cases failures
+        incr cases
+        if {$ack_events != $ack || $nack_events != $nack} {
+            puts stderr "FAIL: $context got ($ack_events,$nack_events), expected ($ack,$nack)"
+            incr failures
+        }
+    }
+    foreach period {125 1920} {
+        force -freeze $dut/lms_rx_clock_out 0 0, 1 [expr {$period / 2.0}]ns -repeat ${period}ns
+        set settle [expr {$period * 10}]
+        foreach response {ack nack} {
+            foreach count {1 2} {
+                foreach reset {sys_rst_80M rx_reset} {
+                    force -freeze $dut/rx_reset 1 0
+                    force -freeze $dut/sys_rst_80M 1 0
+                    force -freeze $dut/gain_ack 0 0
+                    force -freeze $dut/gain_nack 0 0
+                    run $settle ns
+                    force -freeze $dut/rx_reset 0 0
+                    force -freeze $dut/sys_rst_80M 0 0
+                    run $settle ns
+                    set ack_events 0
+                    set nack_events 0
+                    for {set pulse 0} {$pulse < $count} {incr pulse} {
+                        force -freeze $dut/gain_$response 1 0
+                        run 12.5 ns
+                        force -freeze $dut/gain_$response 0 0
+                        run $settle ns
+                    }
+                    set expected_ack 0
+                    set expected_nack 0
+                    if {$response == "ack"} {set expected_ack $count}
+                    if {$response == "nack"} {set expected_nack $count}
+                    check_responses $expected_ack $expected_nack "${period}ns $response pulses=$count"
+                    set ack_events 0
+                    set nack_events 0
+                    force -freeze $dut/$reset 1 0
+                    run $settle ns
+                    force -freeze $dut/$reset 0 0
+                    run $settle ns
+                    check_responses 0 0 "${period}ns $response pulses=$count reset=$reset"
+                }
+            }
+            force -freeze $dut/rx_reset 1 0
+            force -freeze $dut/sys_rst_80M 1 0
+            run $settle ns
+            force -freeze $dut/rx_reset 0 0
+            force -freeze $dut/sys_rst_80M 0 0
+            run $settle ns
+            set ack_events 0
+            set nack_events 0
+            force -freeze $dut/gain_$response 1 0
+            run [expr {$period * 4}] ns
+            force -freeze $dut/gain_$response 0 0
+            run $settle ns
+            set expected_ack 0
+            set expected_nack 0
+            if {$response == "ack"} {set expected_ack 1}
+            if {$response == "nack"} {set expected_nack 1}
+            check_responses $expected_ack $expected_nack "${period}ns stretched $response"
+        }
+    }
+    puts "AGC response crossing: [expr {$cases - $failures}]/$cases cases passed"
+    if {$failures != 0} {quit -code 1}
+    quit -code 0
+}
 set dut sim:/bladerf_tb/U_bladerf
 force -freeze $dut/rx_reset 1 0
 force -freeze $dut/lms_rx_enable_qualified_rxclk 1 0

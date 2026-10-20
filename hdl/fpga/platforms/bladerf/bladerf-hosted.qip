@@ -26,6 +26,7 @@ set_global_assignment -name VHDL_FILE [file normalize [file join $nuand_ip   syn
 set_global_assignment -name VHDL_FILE [file normalize [file join $nuand_ip   synthesis/synchronizer.vhd]]
 set_global_assignment -name VHDL_FILE [file normalize [file join $nuand_ip   synthesis/handshake.vhd]]
 set_global_assignment -name VHDL_FILE [file normalize [file join $nuand_ip   synthesis/reset_synchronizer.vhd]]
+set_global_assignment -name VHDL_FILE [file normalize [file join $nuand_ip   synthesis/event_synchronizer.vhd]]
 set_global_assignment -name VHDL_FILE [file normalize [file join $nuand_ip   synthesis/fifo_readwrite_p.vhd]]
 set_global_assignment -name VHDL_FILE [file normalize [file join $nuand_ip   synthesis/fifo_reader.vhd]]
 set_global_assignment -name VHDL_FILE [file normalize [file join $nuand_ip   synthesis/fifo_writer.vhd]]
