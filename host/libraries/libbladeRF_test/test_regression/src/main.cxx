@@ -2821,6 +2821,13 @@ TEST(TEST_LIBBLADERF, interleaver) {
     ASSERT_EQ(0, status);
 }
 
+#ifdef BLADERF_TEST_GAIN_MODE_FAILURES
+TEST(TEST_LIBBLADERF, gain_mode_failures)
+{
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_GAIN_MODE_FAILURES "\""));
+}
+#endif
+
 #ifdef BLADERF_TEST_CLOSE
 TEST(TEST_LIBBLADERF, close_disconnect)
 {

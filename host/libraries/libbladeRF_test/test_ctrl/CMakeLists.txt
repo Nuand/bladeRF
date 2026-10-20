@@ -94,6 +94,21 @@ endif()
 
 if(BUILD_AD936X)
     if(UNIX AND NOT APPLE)
+        add_executable(libbladeRF_test_gain_mode_failures
+            src/test_gain_mode_failures.c
+            ${BLADERF_FPGA_COMMON_SOURCE_DIR}/ad936x_helpers.c
+            ${BLADERF_FPGA_COMMON_SOURCE_DIR}/bladerf2_common.c)
+        target_include_directories(libbladeRF_test_gain_mode_failures PRIVATE
+            $<TARGET_PROPERTY:ad936x,INCLUDE_DIRECTORIES>
+            ${libbladeRF_SOURCE_DIR}/src ${libbladeRF_BINARY_DIR}/src
+            ${BLADERF_FW_COMMON_INCLUDE_DIR} ${BLADERF_FPGA_COMMON_INCLUDE_DIR})
+        target_compile_definitions(libbladeRF_test_gain_mode_failures PRIVATE
+            LOGGING_ENABLED=1)
+        target_compile_options(libbladeRF_test_gain_mode_failures PRIVATE
+            -ffunction-sections -fdata-sections)
+        target_link_libraries(libbladeRF_test_gain_mode_failures ad936x)
+        set_target_properties(libbladeRF_test_gain_mode_failures PROPERTIES
+            LINK_FLAGS "-Wl,--gc-sections,--wrap=spi_read,--wrap=spi_write,--wrap=clk_get_rate")
         if(ENABLE_BACKEND_LIBUSB)
             add_executable(libbladeRF_test_close src/test_close.c
                 ${libbladeRF_SOURCE_DIR}/src/bladerf.c

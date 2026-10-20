@@ -125,6 +125,41 @@ index fb41cec..b82d6f3 100644
  
  	/* SPI Soft Reset was removed from the register map, since it doesn't
  	 * work reliably. Without a prober HW reset randomness may happen.
+@@ -2098,6 +2157,6 @@
+
+-	/* Power Measurement Duration */
++	/* Power Measurement Duration */
+-	ad9361_spi_writef(spi, REG_DEC_POWER_MEASURE_DURATION_0,
++	ret |= ad9361_spi_writef(spi, REG_DEC_POWER_MEASURE_DURATION_0,
+-			  DEC_POWER_MEASUREMENT_DURATION(~0),
++			  DEC_POWER_MEASUREMENT_DURATION(~0),
+-			  ilog2(dec_pow_meas_dur / 16));
++			  ilog2(dec_pow_meas_dur / 16));
+
+@@ -2136,6 +2195,6 @@
+ {
+-	struct spi_device *spi = phy->spi;
++	struct spi_device *spi = phy->spi;
+-	int32_t rc = 0;
++	int32_t rc = 0;
+-	uint32_t gain_ctl_shift, mode;
++	uint32_t gain_ctl_shift, mode, logical_ch = 0;
+-	uint8_t val;
++	uint8_t val;
+
+@@ -2198,4 +2257,10 @@
+
+-	ad9361_en_dis_rx(phy, gain_ctrl->ant, RX_ENABLE);
++	if (phy->pdata->rx2tx2)
++		logical_ch = gain_ctrl->ant - 1;
++	phy->agc_mode[logical_ch] = gain_ctrl->mode;
++
++	rc = ad9361_en_dis_rx(phy, gain_ctrl->ant, RX_ENABLE);
++	if (rc)
++		goto out;
+-	rc = ad9361_gc_update(phy);
++	rc = ad9361_gc_update(phy);
+ out:
 @@ -3378,7 +3437,17 @@ static int32_t ad9361_pp_port_setup(struct ad9361_rf_phy *phy, bool restore_c3)
  	ad9361_spi_write(spi, REG_RX_CLOCK_DATA_DELAY, pd->port_ctrl.rx_clk_data_delay);
  	ad9361_spi_write(spi, REG_TX_CLOCK_DATA_DELAY, pd->port_ctrl.tx_clk_data_delay);
@@ -651,6 +686,21 @@ index f565163..180315d 100644
 +		return (int32_t)rate;
 +	*lo_freq_hz = ad9361_from_clk(rate);
 
+@@ -847,10 +962,8 @@
+
+-	gc.ant = ad9361_1rx1tx_channel_map(phy, false, ch + 1);
++	gc.ant = ad9361_1rx1tx_channel_map(phy, false, ch + 1);
+-	gc.mode = phy->agc_mode[ch] = gc_mode;
+-
+-	ad9361_set_gain_ctrl_mode(phy, &gc);
+-
+-	return 0;
++	gc.mode = gc_mode;
++
++	return ad9361_set_gain_ctrl_mode(phy, &gc);
+ }
+
+ /**
 @@ -1394,4 +1509,11 @@
  {
 -	*lo_freq_hz = ad9361_from_clk(clk_get_rate(phy,
