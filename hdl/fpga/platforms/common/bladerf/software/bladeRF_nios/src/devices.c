@@ -722,10 +722,10 @@ void vctcxo_trim_dac_write(uint8_t cmd, uint16_t val)
 void vctcxo_trim_dac_read(uint8_t cmd, uint16_t *val)
 {
     alt_u8 data[2];
+    alt_u8 dummy[3] = { cmd, 0, 0 };
 
-    alt_avalon_spi_command(PERIPHERAL_SPI_BASE, 0, 1, &cmd, 0, 0,
-                           ALT_AVALON_SPI_COMMAND_MERGE);
-    alt_avalon_spi_command(PERIPHERAL_SPI_BASE, 0, 0, 0, 2, &data[0], 0);
+    alt_avalon_spi_command(PERIPHERAL_SPI_BASE, 0, 3, dummy, 0, 0, 0);
+    alt_avalon_spi_command(PERIPHERAL_SPI_BASE, 0, 1, &cmd, 2, &data[0], 0);
 
     *val = ((uint8_t)data[0] << 8) | (uint8_t)data[1];
 }

@@ -2798,6 +2798,12 @@ TEST(TEST_LIBBLADERF, device_cleanup) {
 }
 #endif
 
+#ifdef BLADERF_TEST_NIOS_VCTCXO
+TEST(TEST_LIBBLADERF, nios_vctcxo) {
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_NIOS_VCTCXO "\""));
+}
+#endif
+
 #ifdef BLADERF_TEST_SYNC_INIT
 TEST(TEST_LIBBLADERF, sync_init) {
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_SYNC_INIT "\""));
