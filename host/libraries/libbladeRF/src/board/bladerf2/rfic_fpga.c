@@ -316,6 +316,10 @@ static int _rfic_fpga_enable_module(struct bladerf *dev,
         perform_format_deconfig(dev, dir);
     }
 
+    if (be_teardown || be_setup) {
+        board_data->backend_pending[dir] = true;
+    }
+
     /* Perform Channel Setup/Teardown */
     if (ch_pending) {
         /* Set/unset TX mute */
@@ -336,9 +340,6 @@ static int _rfic_fpga_enable_module(struct bladerf *dev,
     }
 
     /* Perform backend teardown */
-    if (be_teardown || be_setup) {
-        board_data->backend_pending[dir] = true;
-    }
     if (be_teardown) {
         CHECK_STATUS(dev->backend->enable_module(dev, dir, false));
     }

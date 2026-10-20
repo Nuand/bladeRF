@@ -2915,6 +2915,8 @@ TEST(TEST_LIBBLADERF, rx_enable_idempotent) {
 TEST(TEST_LIBBLADERF, rx_enable_retry) {
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_RFIC_QUEUE
                               "\" --rx-enable-retry"));
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_RFIC_QUEUE
+                              "\" --rx-enable-frontend-retry"));
 }
 TEST(TEST_LIBBLADERF, rx_enable_latency) {
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_RFIC_QUEUE

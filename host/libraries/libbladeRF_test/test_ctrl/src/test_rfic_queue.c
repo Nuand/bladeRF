@@ -29,6 +29,8 @@ static int read_error, write_error;
 static bool read_error_once;
 static uint32_t rffe_control;
 static bool delayed_rate_read, rx_started, enable_retry;
+static bool frontend_retry, frontend_error_applied;
+static int frontend_error;
 static unsigned int queued_samples, rate_reads;
 
 static int read_status(struct bladerf *dev, uint16_t address, uint64_t *value)
@@ -51,6 +53,9 @@ static int write_command(struct bladerf *dev, uint16_t address, uint64_t value)
     (void)address;
     (void)value;
     ++writes;
+    if (frontend_retry && frontend_error != 0 && !frontend_error_applied) {
+        return frontend_error;
+    }
     if (delayed_rate_read) {
         rffe_control =
             1u << _get_rffe_control_bit_for_ch(BLADERF_CHANNEL_RX(0));
@@ -71,6 +76,9 @@ static int write_command(struct bladerf *dev, uint16_t address, uint64_t value)
         } else {
             rffe_control &= ~dir_bit;
         }
+    }
+    if (frontend_retry && frontend_error != 0) {
+        return frontend_error;
     }
     return write_error;
 }
@@ -136,8 +144,11 @@ static int read_rffe(struct bladerf *dev, uint32_t *value)
 
 static int write_rffe(struct bladerf *dev, uint32_t value)
 {
+    if (frontend_retry && frontend_error != 0 && !frontend_error_applied) {
+        return frontend_error;
+    }
     rffe_control = value;
-    return 0;
+    return frontend_error;
 }
 
 static int read_frequency(struct bladerf *dev, bladerf_channel ch,
@@ -207,7 +218,9 @@ static size_t channel_count(struct bladerf *dev, bladerf_direction dir)
 
 int main(int argc, char **argv)
 {
-    if (argc == 2 && strcmp(argv[1], "--rx-enable-retry") == 0) {
+    if (argc == 2 && (strcmp(argv[1], "--rx-enable-retry") == 0 ||
+                      strcmp(argv[1], "--rx-enable-frontend-retry") == 0)) {
+        frontend_retry = strcmp(argv[1], "--rx-enable-frontend-retry") == 0;
         const struct backend_fns backend = {
             .rffe_control_read = read_rffe,
             .rffe_control_write = write_rffe,
@@ -225,6 +238,10 @@ int main(int argc, char **argv)
             0, BLADERF_ERR_TIMEOUT, BLADERF_ERR_IO, BLADERF_ERR_NODEV
         };
         unsigned int failures = 0, cases = 0;
+        unsigned int last_step = 3;
+        if (frontend_retry) {
+            last_step = 2;
+        }
         enable_retry = true;
         pending_status = final_status =
             1ULL << BLADERF_RFIC_STATUS_WQSUCCESS_SHIFT;
@@ -234,7 +251,7 @@ int main(int argc, char **argv)
             if (mode != 0) {
                 enable = _rfic_fpga_enable_module;
             }
-            for (unsigned int step = 2; step <= 3; ++step) {
+            for (unsigned int step = 2; step <= last_step; ++step) {
                 for (int applied = 0; applied <= 1; ++applied) {
                     for (size_t i = 0; i < ARRAY_SIZE(errors); ++i) {
                         struct bladerf2_board_data data;
@@ -247,15 +264,20 @@ int main(int argc, char **argv)
                         rffe_control = backend_changes = 0;
                         backend_fail_at = 0;
                         backend_error_applied = applied;
+                        frontend_error_applied = applied;
+                        frontend_error = 0;
                         rx_started = false;
                         const int initial = enable(
                             &dev, BLADERF_CHANNEL_RX(0), true);
                         backend_error = errors[i];
-                        if (backend_error != 0) {
+                        if (frontend_retry) {
+                            frontend_error = errors[i];
+                        } else if (backend_error != 0) {
                             backend_fail_at = step;
                         }
                         const int first = enable(
                             &dev, BLADERF_CHANNEL_RX(1), true);
+                        frontend_error = 0;
                         bool removed_ok = true;
                         if (errors[i] == BLADERF_ERR_NODEV) {
                             const unsigned int before = backend_changes;
@@ -278,12 +300,15 @@ int main(int argc, char **argv)
                         ++cases;
                         if (initial != 0 || first != errors[i] || retry != 0 ||
                             repeat != 0 || !rx_started || !channels_enabled ||
-                            !removed_ok || backend_changes != recovered) {
+                            !removed_ok || backend_changes != recovered ||
+                            (frontend_retry && recovered != 3)) {
                             fprintf(stderr, "RX enable retry: mode=%d step=%u "
                                     "applied=%d error=%d initial=%d first=%d "
-                                    "retry=%d repeat=%d active=%d removed=%d\n",
+                                    "retry=%d repeat=%d active=%d removed=%d "
+                                    "backend=%u\n",
                                     mode, step, applied, errors[i], initial,
-                                    first, retry, repeat, rx_started, removed_ok);
+                                    first, retry, repeat, rx_started, removed_ok,
+                                    recovered);
                             ++failures;
                         }
                     }

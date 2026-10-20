@@ -321,6 +321,10 @@ static int _rfic_host_enable_module(struct bladerf *dev,
                     BLADERF_RX == dir && !mimo_enabled;
     backend_clear |= dir_enable && board_data->backend_pending[dir];
 
+    if (dir_pending || backend_clear) {
+        board_data->backend_pending[dir] = true;
+    }
+
     /* Write RFFE control register */
     if (reg_old != reg) {
         CHECK_STATUS(dev->backend->rffe_control_write(dev, reg));
@@ -339,7 +343,6 @@ static int _rfic_host_enable_module(struct bladerf *dev,
 
     /* Backend Setup/Teardown/Reset */
     if (dir_pending || backend_clear || board_data->backend_pending[dir]) {
-        board_data->backend_pending[dir] = true;
         if (!dir_enable || backend_clear) {
             CHECK_STATUS(dev->backend->enable_module(dev, dir, false));
         }
