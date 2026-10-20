@@ -3322,9 +3322,7 @@ protected:
             perror("Failed to get current directory\n");
         }
 
-        if (chdir(BLADERF_MODELSIM_DIR) != 0) {
-            perror("Failed to move to " BLADERF_MODELSIM_DIR "\n");
-        }
+        ASSERT_EQ(0, chdir(BLADERF_MODELSIM_DIR));
     }
 
     void TearDown() override {
@@ -3615,9 +3613,7 @@ class synth: public ::testing::TestWithParam<std::tuple<std::string, std::string
             perror("Failed to get current directory\n");
         }
 
-        if (chdir(BLADERF_QUARTUS_DIR) != 0) {
-            perror("Failed to move to " BLADERF_QUARTUS_DIR"\n");
-        }
+        ASSERT_EQ(0, chdir(BLADERF_QUARTUS_DIR));
     }
 
     void TearDown() override {
