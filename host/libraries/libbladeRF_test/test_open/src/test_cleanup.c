@@ -26,6 +26,7 @@
 #include <string.h>
 #include <unistd.h>
 #include <sys/wait.h>
+#include <sys/resource.h>
 
 #include "libbladeRF.h"
 #include "bladeRF2.h"
@@ -38,6 +39,7 @@
 #include "board/bladerf2/common.h"
 #include "board/bladerf1/flash.h"
 #include "board/bladerf1/calibration.h"
+#include "streaming/async.h"
 
 
 static int load_error, read_error;
@@ -60,6 +62,40 @@ static uint16_t trim;
 static char image_path[] = "/tmp/bladerf-cleanup-XXXXXX";
 static char calibration_path[] = "/tmp/bladerf-calibration-XXXXXX";
 static bladerf_rfic_init_state rfic_state;
+static int stream_init_error, stream_rate_error;
+static unsigned int stream_rate_reads;
+static struct bladerf_stream initialized_stream;
+
+static void *stream_callback(struct bladerf *dev, struct bladerf_stream *stream,
+                             struct bladerf_metadata *meta, void *samples,
+                             size_t count, void *data)
+{
+    return BLADERF_STREAM_SHUTDOWN;
+}
+
+static int initialize_stream(struct bladerf_stream **stream, struct bladerf *dev,
+                             bladerf_stream_cb callback, void ***buffers,
+                             size_t count, bladerf_format format, size_t size,
+                             size_t transfers, void *data)
+{
+    *stream = NULL;
+    if (stream_init_error != 0) {
+        return stream_init_error;
+    }
+    *stream = &initialized_stream;
+    return 0;
+}
+
+static int stream_rate(struct bladerf *dev, bladerf_channel channel,
+                       bladerf_sample_rate *rate)
+{
+    ++stream_rate_reads;
+    if (stream_rate_error != 0) {
+        return stream_rate_error;
+    }
+    *rate = 1000000;
+    return 0;
+}
 
 static int ready(struct bladerf *dev) { return 1; }
 static int configured_fpga(struct bladerf *dev)
@@ -306,6 +342,68 @@ extern const struct backend_fns backend_fns_usb, backend_fns_usb_legacy;
 
 int main(int argc, char **argv)
 {
+    if (argc == 2 && strcmp(argv[1], "--async-init") == 0) {
+        const struct board_fns board = {
+            .init_stream = initialize_stream, .get_sample_rate = stream_rate,
+        };
+        const struct {
+            int init_error, rate_error;
+            unsigned int timeout;
+        } cases[] = {
+            { BLADERF_ERR_MEM, 0, 1000 },
+            { BLADERF_ERR_IO, 0, 1000 },
+            { BLADERF_ERR_NODEV, 0, 1000 },
+            { BLADERF_ERR_TIMEOUT, 0, 1000 },
+            { BLADERF_ERR_NODEV, BLADERF_ERR_NODEV, 1000 },
+            { 0, 0, 0 },
+            { 0, BLADERF_ERR_NODEV, 1000 },
+            { 0, BLADERF_ERR_IO, 1000 },
+            { 0, 0, 1000 },
+        };
+        const struct rlimit core_limit = { 0, 0 };
+        assert(setrlimit(RLIMIT_CORE, &core_limit) == 0);
+        unsigned int failures = 0;
+        for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+            const pid_t child = fork();
+            assert(child >= 0);
+            if (child == 0) {
+                struct bladerf dev = { .board = &board };
+                struct bladerf_stream *stream = NULL;
+                stream_init_error = cases[i].init_error;
+                stream_rate_error = cases[i].rate_error;
+                initialized_stream.transfer_timeout = cases[i].timeout;
+                MUTEX_INIT(&dev.lock);
+                alarm(3);
+                const int result = bladerf_init_stream(
+                    &stream, &dev, stream_callback, NULL, 8,
+                    BLADERF_FORMAT_SC16_Q11, 8192, 4, NULL);
+                const int locked = pthread_mutex_trylock(&dev.lock);
+                if (locked == 0) {
+                    MUTEX_UNLOCK(&dev.lock);
+                }
+                bool passed = result == cases[i].init_error && locked == 0;
+                if (cases[i].init_error != 0) {
+                    passed = passed && stream == NULL && stream_rate_reads == 0;
+                } else {
+                    passed = passed && stream == &initialized_stream;
+                }
+                MUTEX_DESTROY(&dev.lock);
+                return !passed;
+            }
+            int status;
+            assert(waitpid(child, &status, 0) == child);
+            if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+                fprintf(stderr, "async init case=%zu init=%d rate=%d "
+                        "timeout=%u child_status=%d\n", i, cases[i].init_error,
+                        cases[i].rate_error, cases[i].timeout, status);
+                ++failures;
+            }
+        }
+        printf("async init: %zu/%zu cases passed\n",
+               sizeof(cases) / sizeof(cases[0]) - failures,
+               sizeof(cases) / sizeof(cases[0]));
+        return failures != 0;
+    }
     if (argc == 2 && strcmp(argv[1], "--disconnect") == 0) {
         unsigned int failures = 0;
         bladerf_log_set_verbosity(BLADERF_LOG_LEVEL_CRITICAL);
