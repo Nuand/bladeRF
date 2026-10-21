@@ -1258,15 +1258,24 @@ static int submit_transfer(struct bladerf_stream *stream, void *buffer, size_t l
 
         /* We need to undo the metadata we updated prior to dropping
          * the lock and attempting to submit the transfer */
-        assert(stream_data->transfer_status[prev_idx] == TRANSFER_IN_FLIGHT);
+        assert(stream_data->transfer_status[prev_idx] == TRANSFER_IN_FLIGHT ||
+               stream_data->transfer_status[prev_idx] == TRANSFER_CANCEL_PENDING);
         stream_data->transfer_status[prev_idx] = TRANSFER_AVAIL;
         stream_data->num_avail++;
         COND_SIGNAL(&stream->can_submit_buffer);
+        if (stream->state == STREAM_SHUTTING_DOWN &&
+            stream_data->num_avail == stream_data->num_transfers) {
+            stream->state = STREAM_DONE;
+        }
         if (stream_data->i == 0) {
             stream_data->i = stream_data->num_transfers - 1;
         } else {
             stream_data->i--;
         }
+    } else if (stream->state == STREAM_SHUTTING_DOWN &&
+               stream_data->transfer_status[prev_idx] == TRANSFER_CANCEL_PENDING) {
+        stream_data->transfer_status[prev_idx] = TRANSFER_IN_FLIGHT;
+        cancel_all_transfers(stream);
     }
 
     return error_conv(status);

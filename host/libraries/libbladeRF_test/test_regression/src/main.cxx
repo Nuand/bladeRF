@@ -2939,20 +2939,6 @@ TEST(TEST_LIBBLADERF, quick_readback) {
 #endif
 
 #ifdef BLADERF_TEST_STREAM_EVENTS
-TEST(TEST_LIBBLADERF, async_submission_deadline) {
-    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_STREAM_EVENTS
-                              "\" --submit-deadline"));
-    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_STREAM_EVENTS
-                              "\" --submit-start-deadline"));
-}
-TEST(TEST_LIBBLADERF, async_initialization_capabilities) {
-    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_STREAM_EVENTS
-                              "\" --init-capabilities"));
-}
-TEST(TEST_LIBBLADERF, async_initialization_allocation) {
-    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_STREAM_EVENTS
-                              "\" --init-transfer-failures"));
-}
 TEST(TEST_LIBBLADERF, async_submission) {
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_STREAM_EVENTS
                               "\" --submit-stop"));
@@ -2968,7 +2954,13 @@ TEST(TEST_LIBBLADERF, async_submission) {
                               "\" --submit-retry"));
 }
 TEST(TEST_LIBBLADERF, stream_events) {
-    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_STREAM_EVENTS "\""));
+    const std::string command = "\"" BLADERF_TEST_STREAM_EVENTS "\" ";
+    for (const char *option : {"", "--init-transfer-failures", "--init-capabilities",
+                               "--submit-deadline", "--submit-start-deadline",
+                               "--submit-cancel-race"}) {
+        SCOPED_TRACE(option);
+        ASSERT_EQ(0, std::system((command + option).c_str()));
+    }
 }
 TEST(TEST_LIBBLADERF, stream_disconnect) {
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_STREAM_EVENTS

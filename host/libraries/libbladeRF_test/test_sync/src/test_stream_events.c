@@ -167,6 +167,7 @@ static unsigned int cancellations;
 static bool submit_stop;
 static bool submit_retry;
 static bool submit_deadline;
+static bool submit_cancel_race;
 static unsigned int submit_timeout = 1000;
 static int submit_error;
 static enum libusb_transfer_status retirement = LIBUSB_TRANSFER_CANCELLED;
@@ -253,7 +254,7 @@ static void *submit_buffers(void *opaque)
     } else {
         submit_producer->status = bladerf_submit_stream_buffer(stream, samples,
                                                                submit_timeout);
-        if (submit_producer->status == 0 && !submit_retry) {
+        if (submit_producer->status == 0 && !submit_retry && !submit_cancel_race) {
             unsigned int timeout = 0;
             if (submit_deadline) {
                 timeout = submit_timeout;
@@ -273,6 +274,9 @@ static int LIBUSB_CALL cancel_transfer_mock(struct libusb_transfer *transfer)
 {
     (void)transfer;
     ++cancellations;
+    if (submit_cancel_race && cancellations == 1) {
+        return LIBUSB_ERROR_NOT_FOUND;
+    }
     return 0;
 }
 
@@ -280,6 +284,10 @@ static int LIBUSB_CALL submit_transfer_mock(struct libusb_transfer *transfer)
 {
     pending = transfer;
     ++submissions;
+    if (submit_cancel_race) {
+        bladerf_submit_stream_buffer(active_stream, BLADERF_STREAM_SHUTDOWN, 0);
+        return submit_error;
+    }
     if (submit_retry) {
         if (submissions == 1) {
             pthread_mutex_lock(&submit_gate);
@@ -362,6 +370,20 @@ static int handle_completed_mock(libusb_context *context, struct timeval *timeou
     (void)context;
     (void)timeout;
     ++waits;
+    if (submit_cancel_race) {
+        pthread_mutex_lock(&submit_gate);
+        while (producer_done == 0) {
+            pthread_cond_wait(&submit_changed, &submit_gate);
+        }
+        pthread_mutex_unlock(&submit_gate);
+        if (submit_error == 0 && cancellations >= 2 &&
+            active_stream->state != STREAM_DONE) {
+            pending->status = LIBUSB_TRANSFER_CANCELLED;
+            pending->actual_length = 0;
+            pending->callback(pending);
+        }
+        return 0;
+    }
     if (submit_retry) {
         pthread_mutex_lock(&submit_gate);
         while (producer_done < producer_count) {
@@ -483,6 +505,63 @@ int main(int argc, char **argv)
     MUTEX_INIT(&stream.lock);
     COND_INIT(&stream.can_submit_buffer);
     unsigned int failures = 0;
+    if (argc == 2 && strcmp(argv[1], "--submit-cancel-race") == 0) {
+        const struct backend_fns submit_fns = {
+            .stream = stream_backend, .submit_stream_buffer = submit_backend,
+        };
+        const struct board_fns board = { .submit_stream_buffer = submit_board };
+        const int errors[] = {LIBUSB_ERROR_IO, LIBUSB_ERROR_NO_DEVICE, 0};
+        const int expected[] = {BLADERF_ERR_IO, BLADERF_ERR_NODEV, 0};
+        const struct rlimit no_core = {0, 0};
+        setrlimit(RLIMIT_CORE, &no_core);
+        dev.backend = &submit_fns;
+        dev.board = &board;
+        COND_INIT(&stream.stream_started);
+        submit_stop = submit_cancel_race = true;
+        for (unsigned int transfers_count = 1; transfers_count <= 2;
+             ++transfers_count) {
+            for (unsigned int reason = 0; reason < ARRAY_SIZE(errors); ++reason) {
+                fflush(NULL);
+                const pid_t child = fork();
+                if (child < 0) {
+                    return 1;
+                }
+                if (child == 0) {
+                    submit_error = errors[reason];
+                    data.num_transfers = data.num_avail = transfers_count;
+                    stream.state = STREAM_IDLE;
+                    stream.transfer_timeout = 0;
+                    struct submit_producer producer = { .stream = &stream };
+                    pthread_t thread;
+                    alarm(3);
+                    pthread_create(&thread, NULL, submit_buffers, &producer);
+                    const int result = async_run_stream(&stream, BLADERF_TX_X1);
+                    pthread_join(thread, NULL);
+                    alarm(0);
+                    printf("cancel-race transfers=%u reason=%u result=%d "
+                           "producer=%d state=%d available=%zu\n",
+                           transfers_count, reason, result, producer.status,
+                           stream.state, data.num_avail);
+                    fflush(NULL);
+                    _exit(result != 0 || producer.status != expected[reason] ||
+                          stream.state != STREAM_DONE ||
+                          data.num_avail != data.num_transfers);
+                }
+                int child_status;
+                if (waitpid(child, &child_status, 0) != child) {
+                    return 1;
+                }
+                printf("cancel-race transfers=%u reason=%u child_status=%d\n",
+                       transfers_count, reason, child_status);
+                failures += !WIFEXITED(child_status) ||
+                            WEXITSTATUS(child_status) != 0;
+            }
+        }
+        pthread_cond_destroy(&stream.stream_started);
+        pthread_cond_destroy(&stream.can_submit_buffer);
+        MUTEX_DESTROY(&stream.lock);
+        return failures != 0;
+    }
     if (argc == 2 && (strcmp(argv[1], "--submit-deadline") == 0 ||
                      strcmp(argv[1], "--submit-start-deadline") == 0)) {
         const bool before_start = strcmp(argv[1], "--submit-start-deadline") == 0;
