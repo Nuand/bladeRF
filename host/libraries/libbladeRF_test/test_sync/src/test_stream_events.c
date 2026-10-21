@@ -81,6 +81,7 @@ int stream_condition_destroy(pthread_cond_t *condition);
 #undef free
 #include "bladerf.c"
 #include "streaming/sync.c"
+#include "streaming/sync_worker.c"
 #undef libusb_alloc_transfer
 #undef libusb_free_transfer
 
@@ -227,6 +228,7 @@ static bool submit_stop;
 static bool submit_retry;
 static bool submit_deadline;
 static bool submit_cancel_race;
+static bool sync_submit_deadline;
 static unsigned int submit_timeout = 1000;
 static int submit_error;
 static enum libusb_transfer_status retirement = LIBUSB_TRANSFER_CANCELLED;
@@ -245,6 +247,14 @@ static size_t submit_length = sizeof(samples);
 
 static int submit_wait(pthread_cond_t *condition, pthread_mutex_t *mutex)
 {
+    if (submit_stop && condition == &active_stream->stream_started &&
+        !submit_producer->waiting_for_start) {
+        submit_producer->waiting_for_start = true;
+        pthread_mutex_lock(&submit_gate);
+        ++startup_waiters;
+        pthread_cond_broadcast(&submit_changed);
+        pthread_mutex_unlock(&submit_gate);
+    }
     if (submit_stop && condition == &active_stream->can_submit_buffer &&
         !submit_producer->waiting_for_buffer) {
         submit_producer->waiting_for_buffer = true;
@@ -305,11 +315,15 @@ static void *submit_buffers(void *opaque)
     struct bladerf_stream *stream = submit_producer->stream;
     if (submit_producer->sync != NULL) {
         struct bladerf_sync *sync = submit_producer->sync;
-        MUTEX_LOCK(&sync->lock);
-        MUTEX_LOCK(&sync->buf_mgmt.lock);
-        submit_producer->status = advance_tx_buffer(sync, &sync->buf_mgmt);
-        MUTEX_UNLOCK(&sync->buf_mgmt.lock);
-        MUTEX_UNLOCK(&sync->lock);
+        if (sync_submit_deadline) {
+            submit_producer->status = sync_tx(sync, samples, 1, NULL, 30);
+        } else {
+            MUTEX_LOCK(&sync->lock);
+            MUTEX_LOCK(&sync->buf_mgmt.lock);
+            submit_producer->status = advance_tx_buffer(sync, &sync->buf_mgmt);
+            MUTEX_UNLOCK(&sync->buf_mgmt.lock);
+            MUTEX_UNLOCK(&sync->lock);
+        }
     } else {
         submit_producer->status = bladerf_submit_stream_buffer(stream, samples,
                                                                submit_timeout);
@@ -913,7 +927,9 @@ int main(int argc, char **argv)
         MUTEX_DESTROY(&stream.lock);
         return failures != 0;
     }
-    if (argc == 2 && strcmp(argv[1], "--sync-startup") == 0) {
+    if (argc == 2 && (strcmp(argv[1], "--sync-startup") == 0 ||
+                     strcmp(argv[1], "--sync-submit-deadline") == 0)) {
+        sync_submit_deadline = strcmp(argv[1], "--sync-submit-deadline") == 0;
         const struct backend_fns submit_fns = {
             .submit_stream_buffer = submit_backend,
         };
@@ -924,8 +940,11 @@ int main(int argc, char **argv)
         submit_stop = true;
         alarm(5);
         const bladerf_stream_state states[] = {STREAM_IDLE, STREAM_DONE};
-        for (unsigned int i = 0; i < ARRAY_SIZE(states); ++i) {
-            const bladerf_stream_state prior = states[i];
+        const unsigned int stream_timeouts[] = {1000, 0, 10};
+        unsigned int cases = ARRAY_SIZE(states);
+        if (sync_submit_deadline) cases *= ARRAY_SIZE(stream_timeouts);
+        for (unsigned int i = 0; i < cases; ++i) {
+            const bladerf_stream_state prior = states[i % ARRAY_SIZE(states)];
             stream.state = prior;
             producer_done = startup_waiters = submissions = 0;
             sync_buffer_status buffers_status[] = {
@@ -951,8 +970,15 @@ int main(int argc, char **argv)
             };
             struct submit_producer producer = { .stream = &stream,
                                                 .sync = &sync };
+            if (sync_submit_deadline) {
+                sync.stream_config.timeout_ms =
+                    stream_timeouts[i / ARRAY_SIZE(states)];
+            }
             MUTEX_INIT(&sync.lock);
             MUTEX_INIT(&sync.buf_mgmt.lock);
+            MUTEX_INIT(&worker.state_lock);
+            struct timespec before, after;
+            clock_gettime(CLOCK_MONOTONIC, &before);
             pthread_t thread;
             pthread_create(&thread, NULL, submit_buffers, &producer);
             pthread_mutex_lock(&submit_gate);
@@ -960,17 +986,41 @@ int main(int argc, char **argv)
                 pthread_cond_wait(&submit_changed, &submit_gate);
             }
             pthread_mutex_unlock(&submit_gate);
-            MUTEX_LOCK(&stream.lock);
-            stream.state = STREAM_RUNNING;
-            pthread_cond_broadcast(&stream.stream_started);
-            MUTEX_UNLOCK(&stream.lock);
+            if (sync_submit_deadline) {
+                for (unsigned int wake = 0; wake < 15; ++wake) {
+                    usleep(20000);
+                    pthread_mutex_lock(&submit_gate);
+                    const bool done = producer_done != 0;
+                    pthread_mutex_unlock(&submit_gate);
+                    if (done) break;
+                }
+            }
+            pthread_mutex_lock(&submit_gate);
+            const bool done = producer_done != 0;
+            pthread_mutex_unlock(&submit_gate);
+            if (!done) {
+                MUTEX_LOCK(&stream.lock);
+                stream.state = STREAM_RUNNING;
+                pthread_cond_broadcast(&stream.stream_started);
+                MUTEX_UNLOCK(&stream.lock);
+            }
             pthread_join(thread, NULL);
-            const bool passed = producer.status == 0 && submissions == 1 &&
+            clock_gettime(CLOCK_MONOTONIC, &after);
+            const double elapsed_ms = (after.tv_sec - before.tv_sec) * 1000.0 +
+                                      (after.tv_nsec - before.tv_nsec) / 1000000.0;
+            bool passed = producer.status == 0 && submissions == 1 &&
                 buffers_status[0] == SYNC_BUFFER_IN_FLIGHT &&
                 sync.buf_mgmt.submitter == SYNC_TX_SUBMITTER_FN;
+            if (sync_submit_deadline) {
+                passed = producer.status == BLADERF_ERR_TIMEOUT &&
+                         submissions == 0 && elapsed_ms < 150 &&
+                         buffers_status[0] == SYNC_BUFFER_FULL;
+            }
             printf("sync-startup prior=%d status=%d submissions=%u buffer=%d "
-                   "submitter=%d\n", prior, producer.status, submissions,
-                   buffers_status[0], sync.buf_mgmt.submitter);
+                   "submitter=%d stream_timeout=%u elapsed_ms=%.2f passed=%u\n", prior,
+                   producer.status, submissions, buffers_status[0],
+                   sync.buf_mgmt.submitter, sync.stream_config.timeout_ms,
+                   elapsed_ms, passed);
             failures += !passed;
             if (submissions != 0) {
                 bladerf_submit_stream_buffer(&stream,
@@ -980,6 +1030,7 @@ int main(int argc, char **argv)
             }
             MUTEX_DESTROY(&sync.buf_mgmt.lock);
             MUTEX_DESTROY(&sync.lock);
+            MUTEX_DESTROY(&worker.state_lock);
         }
         alarm(0);
         pthread_cond_destroy(&stream.stream_started);
