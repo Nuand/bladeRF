@@ -2884,6 +2884,8 @@ TEST(TEST_LIBBLADERF, sync_disconnect) {
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_SYNC_TS_REMAINING
                               "\" --buffer-deadline"));
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_SYNC_TS_REMAINING
+                              "\" --worker-deadline"));
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_SYNC_TS_REMAINING
                               "\" --disconnect"));
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_SYNC_TS_REMAINING
                               "\" --disconnect-infinite"));
