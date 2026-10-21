@@ -116,6 +116,70 @@ int main(int argc, char **argv)
         scales[i].source = i;
         phy.ref_clk_scale[i] = &scales[i];
     }
+    if (argc == 2 && strcmp(argv[1], "--tracking-errors") == 0) {
+        for (unsigned int layout = 0; layout < 3; ++layout) {
+            pdata.rx2tx2                 = layout == 0;
+            pdata.rx1tx1_mode_use_rx_num = layout == 2 ? 2 : 1;
+            for (unsigned int tracking = 0; tracking < 8; ++tracking) {
+                unsigned int operation_count = 1;
+                for (unsigned int error = 0; error < ARRAY_SIZE(errors);
+                     ++error) {
+                    for (unsigned int operation = 1;
+                         operation <= operation_count; ++operation) {
+                        memset(registers, 0, sizeof(registers));
+                        operations      = 0;
+                        fail_operation  = operation;
+                        operation_error = errors[error];
+                        if (error == 0) {
+                            fail_operation = 0;
+                        }
+                        const int status = ad9361_tracking_control(
+                            &phy, tracking & 1, tracking & 2, tracking & 4);
+                        if (error == 0) {
+                            operation_count = operations;
+                        }
+                        bool passed = status == errors[error];
+                        if (error == 0) {
+                            const uint8_t dc = registers[REG_DC_OFFSET_CONFIG2];
+                            const uint8_t quad =
+                                registers[REG_CALIBRATION_CONFIG_1];
+                            unsigned int expected = 0;
+                            if (tracking & 4) {
+                                if (pdata.rx2tx2) {
+                                    expected = ENABLE_TRACKING_MODE_CH1 |
+                                               ENABLE_TRACKING_MODE_CH2;
+                                } else if (layout == 1) {
+                                    expected = ENABLE_TRACKING_MODE_CH1;
+                                } else {
+                                    expected = ENABLE_TRACKING_MODE_CH2;
+                                }
+                            }
+                            passed &=
+                                !!(dc & ENABLE_BB_DC_OFFSET_TRACKING) ==
+                                    !!(tracking & 1) &&
+                                !!(dc & ENABLE_RF_OFFSET_TRACKING) ==
+                                    !!(tracking & 2) &&
+                                (quad & (ENABLE_TRACKING_MODE_CH1 |
+                                         ENABLE_TRACKING_MODE_CH2)) == expected;
+                        }
+                        ++cases;
+                        if (!passed) {
+                            ++failures;
+                            printf("tracking layout=%u flags=%u error=%d "
+                                   "operation=%u status=%d FAIL\n",
+                                   layout, tracking, errors[error], operation,
+                                   status);
+                        }
+                        if (error == 0) {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        printf("tracking access: %u/%u failed\n", failures, cases);
+        return failures != 0;
+    }
     if (argc == 2 && strcmp(argv[1], "--gain-errors") == 0) {
         const unsigned int attenuation_regs[] = {
             REG_TX1_ATTEN_1,

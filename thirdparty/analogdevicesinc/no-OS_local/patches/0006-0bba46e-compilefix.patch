@@ -162,3 +162,51 @@ diff --git a/ad9361/sw/ad9361.c b/ad9361/sw/ad9361.c
 @@ -1434,1 +1434,1 @@
 -	ad9361_spi_writef(phy->spi, REG_TX2_DIG_ATTEN,
 +	ret = ad9361_spi_writef(phy->spi, REG_TX2_DIG_ATTEN,
+
+diff --git a/ad9361/sw/ad9361.c b/ad9361/sw/ad9361.c
+--- a/ad9361/sw/ad9361.c
++++ b/ad9361/sw/ad9361.c
+@@ -3196,1 +3196,1 @@
+-	return 0;
++	return ret;
+
+diff --git a/ad9361/sw/ad9361.c b/ad9361/sw/ad9361.c
+--- a/ad9361/sw/ad9361.c
++++ b/ad9361/sw/ad9361.c
+@@ -3191,1 +3191,1 @@
+-	ad9361_spi_write(spi, REG_CALIBRATION_CONFIG_1,
++	ret |= ad9361_spi_write(spi, REG_CALIBRATION_CONFIG_1,
+
+diff --git a/ad9361/sw/ad9361.c b/ad9361/sw/ad9361.c
+--- a/ad9361/sw/ad9361.c
++++ b/ad9361/sw/ad9361.c
+@@ -3179,1 +3179,1 @@
+-	ad9361_spi_writef(spi, REG_RX_QUAD_GAIN2,
++	ret |= ad9361_spi_writef(spi, REG_RX_QUAD_GAIN2,
+
+diff --git a/ad9361/sw/ad9361.c b/ad9361/sw/ad9361.c
+--- a/ad9361/sw/ad9361.c
++++ b/ad9361/sw/ad9361.c
+@@ -3173,1 +3173,1 @@
+-	ad9361_spi_write(spi, REG_DC_OFFSET_CONFIG2,
++	ret |= ad9361_spi_write(spi, REG_DC_OFFSET_CONFIG2,
+
+diff --git a/ad9361/sw/ad9361.c b/ad9361/sw/ad9361.c
+--- a/ad9361/sw/ad9361.c
++++ b/ad9361/sw/ad9361.c
+@@ -3170,1 +3170,1 @@
+-	ad9361_spi_write(spi, REG_CALIBRATION_CONFIG_3,
++	ret |= ad9361_spi_write(spi, REG_CALIBRATION_CONFIG_3,
+
+diff --git a/ad9361/sw/ad9361.c b/ad9361/sw/ad9361.c
+--- a/ad9361/sw/ad9361.c
++++ b/ad9361/sw/ad9361.c
+@@ -3168,1 +3168,1 @@
+-	ad9361_spi_write(spi, REG_CALIBRATION_CONFIG_2,
++	ret |= ad9361_spi_write(spi, REG_CALIBRATION_CONFIG_2,
+
+diff --git a/ad9361/sw/ad9361.c b/ad9361/sw/ad9361.c
+--- a/ad9361/sw/ad9361.c
++++ b/ad9361/sw/ad9361.c
+@@ -3163,0 +3164,1 @@
++	int32_t ret = 0;
