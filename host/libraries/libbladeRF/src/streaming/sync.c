@@ -923,19 +923,32 @@ int sync_rx(struct bladerf_sync *s, void *samples, unsigned num_samples,
                 MUTEX_LOCK(&b->lock);
 
                 buf_src = (uint8_t*)b->buffers[b->cons_i];
-
-                user_meta->flags = metadata_get_packet_flags(buf_src);
-                user_meta->timestamp = metadata_get_timestamp(buf_src);
-
-                pkt_len_dwords = metadata_get_packet_len(buf_src);
-                if (pkt_len_dwords > 0) {
-                   samples_returned += num_samples;
-                   user_meta->actual_count = pkt_len_dwords;
-                   memcpy(samples_dest, buf_src + METADATA_HEADER_SIZE, samples2bytes(s, pkt_len_dwords));
+                user_meta->actual_count = 0;
+                if (b->actual_lengths[b->cons_i] < METADATA_HEADER_SIZE / 4) {
+                    status = BLADERF_ERR_UNEXPECTED;
+                } else {
+                    user_meta->flags = metadata_get_packet_flags(buf_src);
+                    user_meta->timestamp = metadata_get_timestamp(buf_src);
+                    pkt_len_dwords = metadata_get_packet_len(buf_src);
+                    const unsigned int packet_dwords =
+                        pkt_len_dwords + METADATA_HEADER_SIZE / 4;
+                    if (packet_dwords > samples_per_buffer ||
+                        packet_dwords > b->actual_lengths[b->cons_i]) {
+                        status = BLADERF_ERR_UNEXPECTED;
+                    } else if (pkt_len_dwords > num_samples) {
+                        status = BLADERF_ERR_INVAL;
+                    } else if (pkt_len_dwords > 0) {
+                        samples_returned += num_samples;
+                        user_meta->actual_count = pkt_len_dwords;
+                        memcpy(samples_dest, buf_src + METADATA_HEADER_SIZE,
+                               samples2bytes(s, pkt_len_dwords));
+                    }
                 }
 
-                advance_rx_buffer(b);
-                s->state = SYNC_STATE_WAIT_FOR_BUFFER;
+                if (status != BLADERF_ERR_INVAL) {
+                    advance_rx_buffer(b);
+                    s->state = SYNC_STATE_WAIT_FOR_BUFFER;
+                }
                 MUTEX_UNLOCK(&b->lock);
                 break;
 
@@ -1148,6 +1161,13 @@ int sync_tx(struct bladerf_sync *s,
     log_verbose("%s: called for %u samples.\n", __FUNCTION__, num_samples);
 
     if (s == NULL || samples == NULL || !s->initialized) {
+        return BLADERF_ERR_INVAL;
+    }
+
+    if (s->stream_config.format == BLADERF_FORMAT_PACKET_META &&
+        (num_samples > UINT16_MAX ||
+         samples2bytes(s, num_samples) + METADATA_HEADER_SIZE >
+         samples2bytes(s, s->stream_config.samples_per_buffer))) {
         return BLADERF_ERR_INVAL;
     }
 
