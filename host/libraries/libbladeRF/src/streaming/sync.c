@@ -983,7 +983,8 @@ out:
 }
 
 /* Assumes buffer lock is held */
-static int advance_tx_buffer(struct bladerf_sync *s, struct buffer_mgmt *b)
+static int advance_tx_buffer(struct bladerf_sync *s, struct buffer_mgmt *b,
+                             const struct timespec *deadline)
 {
     int status = 0;
     const unsigned int idx = b->prod_i;
@@ -1007,11 +1008,22 @@ static int advance_tx_buffer(struct bladerf_sync *s, struct buffer_mgmt *b)
         } else {
            len = async_stream_buf_bytes(s->worker->stream);
         }
-        status = async_submit_stream_buffer(s->worker->stream,
+        unsigned int submit_timeout_ms = s->stream_config.timeout_ms;
+        if (deadline != NULL) {
+            unsigned int remaining_ms;
+            status = remaining_timeout_ms(deadline, &remaining_ms);
+            if (status == 0 &&
+                (submit_timeout_ms == 0 || remaining_ms < submit_timeout_ms)) {
+                submit_timeout_ms = remaining_ms;
+            }
+        }
+        if (status == 0) {
+            status = async_submit_stream_buffer(s->worker->stream,
                                             b->buffers[idx],
                                             &len,
-                                            s->stream_config.timeout_ms,
+                                            submit_timeout_ms,
                                             true, true);
+        }
         MUTEX_LOCK(&b->lock);
 
         if (status == 0) {
@@ -1332,7 +1344,7 @@ int sync_tx(struct bladerf_sync *s,
                     assert(b->partial_off == samples_per_buffer);
 
                     /* Submit buffer and advance to the next one */
-                    status = advance_tx_buffer(s, b);
+                    status = advance_tx_buffer(s, b, wait_deadline);
                 }
 
                 MUTEX_UNLOCK(&b->lock);
@@ -1497,7 +1509,7 @@ int sync_tx(struct bladerf_sync *s,
                             assert(s->meta.msg_num == s->meta.msg_per_buf);
 
                             /* Submit buffer of samples for transmission */
-                            status = advance_tx_buffer(s, b);
+                            status = advance_tx_buffer(s, b, wait_deadline);
 
                             s->meta.msg_num = 0;
                             s->state        = SYNC_STATE_WAIT_FOR_BUFFER;
@@ -1532,7 +1544,7 @@ int sync_tx(struct bladerf_sync *s,
 
                 samples_written = num_samples;
 
-                status = advance_tx_buffer(s, b);
+                status = advance_tx_buffer(s, b, wait_deadline);
 
                 s->meta.msg_num = 0;
                 s->state        = SYNC_STATE_WAIT_FOR_BUFFER;

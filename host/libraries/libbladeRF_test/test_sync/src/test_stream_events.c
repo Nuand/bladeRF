@@ -320,7 +320,8 @@ static void *submit_buffers(void *opaque)
         } else {
             MUTEX_LOCK(&sync->lock);
             MUTEX_LOCK(&sync->buf_mgmt.lock);
-            submit_producer->status = advance_tx_buffer(sync, &sync->buf_mgmt);
+            submit_producer->status = advance_tx_buffer(sync, &sync->buf_mgmt,
+                                                        NULL);
             MUTEX_UNLOCK(&sync->buf_mgmt.lock);
             MUTEX_UNLOCK(&sync->lock);
         }
