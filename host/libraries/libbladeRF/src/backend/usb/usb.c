@@ -467,7 +467,7 @@ static int usb_load_fpga(struct bladerf *dev, const uint8_t *image, size_t image
         log_debug("Failed to determine if FPGA is loaded: %s\n",
                   bladerf_strerror(status));
         return status;
-    } else if (wait_count == 0 && status != 0) {
+    } else if (wait_count == 0) {
         log_debug("Timeout while waiting for FPGA configuration status\n");
         return BLADERF_ERR_TIMEOUT;
     }

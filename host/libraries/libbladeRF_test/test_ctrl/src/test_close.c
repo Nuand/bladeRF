@@ -40,7 +40,10 @@ static void LIBUSB_CALL close_context(libusb_context *context);
 #define libusb_exit close_context
 #define log_write close_log_write
 #include "backend/usb/libusb.c"
+static int fpga_poll_sleep(useconds_t delay);
+#define usleep fpga_poll_sleep
 #include "backend/usb/usb.c"
+#undef usleep
 #include "board/bladerf2/bladerf2.c"
 #define rfic_host_control close_unused_host_control
 #include "board/bladerf2/rfic_host.c"
@@ -52,6 +55,62 @@ static unsigned int retunes, rffe_reads, rffe_writes, resets, errors;
 static bool reset_failure;
 static unsigned int released, closed, exited, settings, deinitialized;
 static bool fpga_initialized;
+static unsigned int fpga_queries, fpga_polls;
+static const struct fpga_progress_case {
+    int setting_status, begin_status, begin_result, bulk_status;
+    unsigned int ready_at, failure_at;
+    int response, query_status, expected;
+    unsigned int expected_queries;
+} *fpga_case;
+
+static int fpga_poll_sleep(useconds_t delay)
+{
+    (void)delay;
+    ++fpga_polls;
+    return 0;
+}
+
+static int fpga_progress_control(void *driver, usb_target target,
+                                 usb_request type, usb_direction direction,
+                                 uint8_t request, uint16_t value,
+                                 uint16_t index, void *buffer, uint32_t length,
+                                 uint32_t timeout)
+{
+    (void)driver;
+    if (target != USB_TARGET_DEVICE || type != USB_REQUEST_VENDOR ||
+        direction != USB_DIR_DEVICE_TO_HOST || value != 0 || index != 0 ||
+        length != sizeof(int32_t) || timeout != CTRL_TIMEOUT_MS) {
+        return BLADERF_ERR_INVAL;
+    }
+    int32_t *result = buffer;
+    if (request == BLADE_USB_CMD_BEGIN_PROG) {
+        *result = fpga_case->begin_result;
+        return fpga_case->begin_status;
+    }
+    if (request != BLADE_USB_CMD_QUERY_FPGA_STATUS) {
+        return BLADERF_ERR_INVAL;
+    }
+    ++fpga_queries;
+    if (fpga_queries == fpga_case->failure_at) {
+        return fpga_case->query_status;
+    }
+    *result = 0;
+    if (fpga_case->ready_at != 0 && fpga_queries >= fpga_case->ready_at) {
+        *result = fpga_case->response;
+    }
+    return 0;
+}
+
+static int fpga_progress_bulk(void *driver, uint8_t endpoint, void *buffer,
+                              uint32_t length, uint32_t timeout)
+{
+    (void)driver;
+    if (endpoint != PERIPHERAL_EP_OUT || buffer == NULL || length == 0 ||
+        timeout != 3 * CTRL_TIMEOUT_MS) {
+        return BLADERF_ERR_INVAL;
+    }
+    return fpga_case->bulk_status;
+}
 
 void close_log_write(bladerf_log_level level, const char *format, ...)
 {
@@ -173,6 +232,59 @@ const struct controller_fns rfic_fpga_control = {
 
 int main(int argc, char **argv)
 {
+    if (argc == 2 && strcmp(argv[1], "--fpga-progress") == 0) {
+        const struct fpga_progress_case cases[] = {
+            {.ready_at = 1, .response = 1, .expected_queries = 1},
+            {.ready_at = 10, .response = 1, .expected_queries = 10},
+            {.expected = BLADERF_ERR_TIMEOUT, .expected_queries = 10},
+            {.failure_at = 1, .query_status = BLADERF_ERR_IO,
+             .expected = BLADERF_ERR_IO, .expected_queries = 1},
+            {.failure_at = 3, .query_status = BLADERF_ERR_NODEV,
+             .expected = BLADERF_ERR_NODEV, .expected_queries = 3},
+            {.ready_at = 1, .response = 2, .expected = BLADERF_ERR_UNEXPECTED,
+             .expected_queries = 1},
+            {.setting_status = BLADERF_ERR_IO, .expected = BLADERF_ERR_IO},
+            {.begin_status = BLADERF_ERR_IO, .expected = BLADERF_ERR_IO},
+            {.begin_result = 1, .expected = BLADERF_ERR_UNEXPECTED},
+            {.bulk_status = BLADERF_ERR_NODEV, .expected = BLADERF_ERR_NODEV},
+        };
+        const struct usb_fns functions = {
+            .change_setting = close_setting,
+            .control_transfer = fpga_progress_control,
+            .bulk_transfer = fpga_progress_bulk,
+        };
+        struct bladerf_usb usb = {.fn = &functions};
+        struct bladerf2_board_data data = {
+            .state = STATE_FIRMWARE_LOADED, .fpga_size = BLADERF_FPGA_A4,
+        };
+        const struct board_fns board = {.name = "bladerf2"};
+        struct bladerf dev = {
+            .board = &board, .board_data = &data, .backend_data = &usb,
+        };
+        size_t image_size;
+        if (bladerf2_get_fpga_bytes(&dev, &image_size) != 0) {
+            return 1;
+        }
+        uint8_t *image = calloc(image_size, 1);
+        if (image == NULL) {
+            return 1;
+        }
+        unsetenv("BLADERF_FORCE_NO_FPGA_PRESENT");
+        unsigned int failures = 0;
+        for (unsigned int i = 0; i < ARRAY_SIZE(cases); ++i) {
+            fpga_case = &cases[i];
+            setting_status = fpga_case->setting_status;
+            fpga_queries = fpga_polls = 0;
+            const int result = usb_load_fpga(&dev, image, image_size);
+            printf("fpga-progress case=%u result=%d queries=%u polls=%u\n",
+                   i, result, fpga_queries, fpga_polls);
+            failures += result != fpga_case->expected ||
+                        fpga_queries != fpga_case->expected_queries ||
+                        fpga_polls > 10;
+        }
+        free(image);
+        return failures != 0;
+    }
     const struct controller_fns rfic = {
         .deinitialize = _rfic_host_deinitialize,
         .standby      = _rfic_host_standby,

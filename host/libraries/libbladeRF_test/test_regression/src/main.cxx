@@ -2854,6 +2854,9 @@ TEST(TEST_LIBBLADERF, device_cleanup) {
 #ifdef BLADERF_TEST_USB_BOOTLOADER
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_DEVICE_CLEANUP "\" --bootloader-usb"));
 #endif
+#ifdef BLADERF_TEST_CLOSE
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_CLOSE "\" --fpga-progress"));
+#endif
 }
 #endif
 
