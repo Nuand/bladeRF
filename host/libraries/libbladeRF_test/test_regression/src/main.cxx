@@ -2828,7 +2828,7 @@ TEST(TEST_LIBBLADERF, gain_mode_failures)
     for (const char *option : {"--tx-calibration-errors",
                                "--tx-calibration-status", "--gain-errors",
                                "--tracking-errors", "--retune-errors",
-                               "--tx-calibration-poll"}) {
+                               "--tx-calibration-poll", "--bandwidth-errors"}) {
         std::string command = "\"" BLADERF_TEST_GAIN_MODE_FAILURES "\" ";
         command += option;
 #ifdef BLADERF_TEST_VALGRIND

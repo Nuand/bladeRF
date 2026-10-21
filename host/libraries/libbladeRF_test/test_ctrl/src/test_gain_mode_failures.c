@@ -33,6 +33,8 @@ static int operation_error;
 static bool tx_calibration;
 static int calibration_error;
 static int retune_error;
+static int bandwidth_error;
+static uint16_t bandwidth_register;
 static bool retune_mode;
 static uint16_t retune_lock_register;
 static bool calibration_status;
@@ -90,6 +92,9 @@ int __wrap_spi_write(struct spi_device *spi, uint16_t command,
         return operation_error;
     }
     unsigned int address = command & 0x3ff;
+    if (bandwidth_error != 0 && address == bandwidth_register) {
+        return bandwidth_error;
+    }
     if (tx_calibration && !calibration_status && !calibration_poll &&
         address == REG_CALIBRATION_CTRL &&
         calibration_error != 0) {
@@ -147,7 +152,10 @@ int main(int argc, char **argv)
         scales[i].source = i;
         phy.ref_clk_scale[i] = &scales[i];
     }
-    if (argc == 2 && strcmp(argv[1], "--retune-errors") == 0) {
+    if (argc == 2 &&
+        (strcmp(argv[1], "--retune-errors") == 0 ||
+         strcmp(argv[1], "--bandwidth-errors") == 0)) {
+        const bool bandwidth = strcmp(argv[1], "--bandwidth-errors") == 0;
         struct clk clocks[NUM_AD9361_CLKS];
         struct clk reference         = { .rate = 40000000 };
         const unsigned int parents[] = {
@@ -194,6 +202,94 @@ int main(int argc, char **argv)
                 registers[REG_RFPLL_DIVIDERS]           = 0x22;
                 registers[REG_RX_CP_OVERRANGE_VCO_LOCK] = VCO_LOCK;
                 registers[REG_TX_CP_OVERRANGE_VCO_LOCK] = VCO_LOCK;
+                if (bandwidth) {
+                    if (error != 0) {
+                        continue;
+                    }
+                    int32_t (*set_bandwidth)(struct ad9361_rf_phy *, uint32_t) =
+                        ad9361_set_rx_rf_bandwidth;
+                    if (tx) {
+                        set_bandwidth = ad9361_set_tx_rf_bandwidth;
+                    }
+                    const uint16_t targets[] = {
+                        REG_RX_BBF_TUNE_DIVIDE,  REG_RX_BBF_TUNE_CONFIG,
+                        REG_RX_BBBW_MHZ,         REG_RX_BBBW_KHZ,
+                        REG_RX_MIX_LO_CM,        REG_RX_MIX_GM_CONFIG,
+                        REG_RX1_TUNE_CTRL,       REG_RX2_TUNE_CTRL,
+                        REG_TX_BBF_TUNE_DIVIDER, REG_TX_BBF_TUNE_MODE,
+                        REG_TX_TUNE_CTRL,
+                    };
+                    tx_calibration                     = true;
+                    phy.current_rx_bw_Hz               = 16000000;
+                    phy.current_tx_bw_Hz               = 18000000;
+                    phy.last_tx_quad_cal_phase         = 0xff;
+                    registers[REG_STATE]               = ENSM_STATE_FDD;
+                    registers[REG_ENSM_CONFIG_1]       = FORCE_TX_ON;
+                    registers[REG_RX_BBF_R2346]        = 1;
+                    registers[REG_RX_BBF_C3_MSB]       = 8;
+                    registers[REG_QUAD_CAL_STATUS_TX1] = TX1_LO_CONV | TX1_SSB_CONV;
+                    registers[REG_QUAD_CAL_STATUS_TX2] = TX1_LO_CONV | TX1_SSB_CONV;
+                    bandwidth_error                    = 0;
+                    if (ad9361_set_rx_rf_bandwidth(&phy, 18000000) != 0) {
+                        printf("initial bandwidth setup FAIL\n");
+                        return 1;
+                    }
+                    const struct ad9361_rf_phy initial = phy;
+                    struct clk initial_clocks[NUM_AD9361_CLKS];
+                    struct refclk_scale initial_scales[NUM_AD9361_CLKS];
+                    uint8_t initial_registers[1024], expected[1024];
+                    memcpy(initial_clocks, clocks, sizeof(clocks));
+                    memcpy(initial_scales, scales, sizeof(scales));
+                    memcpy(initial_registers, registers, sizeof(registers));
+                    const int healthy = set_bandwidth(&phy, 15625000);
+                    memcpy(expected, registers, sizeof(registers));
+                    uint32_t actual = phy.current_rx_bw_Hz;
+                    if (tx) {
+                        actual = phy.current_tx_bw_Hz;
+                    }
+                    operations         = 0;
+                    const int repeated = set_bandwidth(&phy, 15625000);
+                    ++cases;
+                    failures += healthy != 0 || actual != 15625000 || repeated != 0 ||
+                                operations != 0;
+                    for (unsigned int target = 0; target < ARRAY_SIZE(targets); ++target) {
+                        for (unsigned int fault = 1; fault < ARRAY_SIZE(errors); ++fault) {
+                            phy = initial;
+                            memcpy(clocks, initial_clocks, sizeof(clocks));
+                            memcpy(scales, initial_scales, sizeof(scales));
+                            memcpy(registers, initial_registers, sizeof(registers));
+                            bandwidth_error    = errors[fault];
+                            bandwidth_register = targets[target];
+                            const int status   = set_bandwidth(&phy, 15625000);
+                            bool passed        = status == errors[fault] &&
+                                          phy.current_rx_bw_Hz == 18000000 &&
+                                          phy.current_tx_bw_Hz == 18000000;
+                            passed &= (registers[REG_RX1_TUNE_CTRL] & RX1_PD_TUNE) != 0 &&
+                                      (registers[REG_RX2_TUNE_CTRL] & RX2_PD_TUNE) != 0 &&
+                                      (registers[REG_TX_TUNE_CTRL] & PD_TUNE) != 0;
+                            bandwidth_error = 0;
+                            operations      = 0;
+                            const int retry = set_bandwidth(&phy, 15625000);
+                            actual          = phy.current_rx_bw_Hz;
+                            if (tx) {
+                                actual = phy.current_tx_bw_Hz;
+                            }
+                            passed &= retry == 0 && operations > 0 && actual == 15625000;
+                            for (unsigned int reg = 0; reg < ARRAY_SIZE(targets); ++reg) {
+                                passed &= registers[targets[reg]] == expected[targets[reg]];
+                            }
+                            ++cases;
+                            if (!passed) {
+                                ++failures;
+                                printf("bandwidth tx=%u target=0x%x error=%d "
+                                       "status=%d retry=%d retry_ops=%u FAIL\n",
+                                       tx, targets[target], errors[fault], status, retry,
+                                       operations);
+                            }
+                        }
+                    }
+                    continue;
+                }
                 retune_lock_register = REG_RX_CP_OVERRANGE_VCO_LOCK;
                 if (tx) {
                     retune_lock_register = REG_TX_CP_OVERRANGE_VCO_LOCK;
@@ -244,7 +340,11 @@ int main(int argc, char **argv)
                        result);
             }
         }
-        printf("retune errors: %u/%u failed\n", failures, cases);
+        const char *test_name = "retune";
+        if (bandwidth) {
+            test_name = "bandwidth";
+        }
+        printf("%s errors: %u/%u failed\n", test_name, failures, cases);
         return failures != 0;
     }
     if (argc == 2 && strcmp(argv[1], "--tracking-errors") == 0) {
