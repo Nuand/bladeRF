@@ -14,3 +14,24 @@ index 2cd3d26d..b3b5a1bb 100644
  #include <limits.h>
  #include <stdint.h>
  #include <stdio.h>
+
+diff --git a/ad9361/sw/ad9361.c b/ad9361/sw/ad9361.c
+--- a/ad9361/sw/ad9361.c
++++ b/ad9361/sw/ad9361.c
+@@ -2894,2 +2894,5 @@
+-				REG_QUAD_CAL_STATUS_TX2 : REG_QUAD_CAL_STATUS_TX1) &
+-				(TX1_LO_CONV | TX1_SSB_CONV);
++				REG_QUAD_CAL_STATUS_TX2 : REG_QUAD_CAL_STATUS_TX1);
++		if (ret < 0)
++			return ret;
++		*res = ret & (TX1_LO_CONV | TX1_SSB_CONV);
++	}
+
+diff --git a/ad9361/sw/ad9361.c b/ad9361/sw/ad9361.c
+--- a/ad9361/sw/ad9361.c
++++ b/ad9361/sw/ad9361.c
+@@ -2891,2 +2891,2 @@
+-	if (res)
+-		*res = ad9361_spi_read(phy->spi,
++	if (res) {
++		ret = ad9361_spi_read(phy->spi,

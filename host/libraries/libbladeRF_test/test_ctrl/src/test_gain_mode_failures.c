@@ -32,6 +32,7 @@ static unsigned int operations, fail_operation;
 static int operation_error;
 static bool tx_calibration;
 static int calibration_error;
+static bool calibration_status;
 
 const char *bladerf_strerror(int error)
 {
@@ -49,6 +50,11 @@ int __wrap_spi_read(struct spi_device *spi, uint16_t command, uint8_t *buffer,
         return operation_error;
     }
     unsigned int address = command & 0x3ff;
+    if (calibration_status && calibration_error != 0 &&
+        (address == REG_QUAD_CAL_STATUS_TX1 ||
+         address == REG_QUAD_CAL_STATUS_TX2)) {
+        return calibration_error;
+    }
     for (unsigned int i = 0; i < length; ++i) {
         buffer[i] = registers[address--];
     }
@@ -62,7 +68,8 @@ int __wrap_spi_write(struct spi_device *spi, uint16_t command,
         return operation_error;
     }
     unsigned int address = command & 0x3ff;
-    if (tx_calibration && address == REG_CALIBRATION_CTRL &&
+    if (tx_calibration && !calibration_status &&
+        address == REG_CALIBRATION_CTRL &&
         calibration_error != 0) {
         return calibration_error;
     }
@@ -109,7 +116,10 @@ int main(int argc, char **argv)
         scales[i].source = i;
         phy.ref_clk_scale[i] = &scales[i];
     }
-    if (argc == 2 && strcmp(argv[1], "--tx-calibration-errors") == 0) {
+    if (argc == 2 &&
+        (strcmp(argv[1], "--tx-calibration-errors") == 0 ||
+         strcmp(argv[1], "--tx-calibration-status") == 0)) {
+        calibration_status = strcmp(argv[1], "--tx-calibration-status") == 0;
         tx_calibration = true;
         phy.current_rx_bw_Hz = 56000000;
         phy.current_tx_bw_Hz = 56000000;
@@ -118,11 +128,20 @@ int main(int argc, char **argv)
             registers[REG_QUAD_CAL_STATUS_TX1] = TX1_LO_CONV | TX1_SSB_CONV;
             registers[REG_QUAD_CAL_STATUS_TX2] = TX1_LO_CONV | TX1_SSB_CONV;
             phy.last_tx_quad_cal_phase = 31;
+            if (calibration_status) {
+                phy.last_tx_quad_cal_phase = 0xff;
+            }
             operations = 0;
             calibration_error = errors[i];
             const int result = ad9361_do_calib(&phy, TX_QUAD_CAL, -1);
             printf("TX calibration error=%d result=%d operations=%u\n",
                    errors[i], result, operations);
+            if (calibration_status && errors[i] != 0 &&
+                phy.last_tx_quad_cal_phase != 0xff) {
+                ++failures;
+                printf("failed status read cached phase=%u FAIL\n",
+                       phy.last_tx_quad_cal_phase);
+            }
             if (errors[i] == 0 && result != 0) {
                 ++failures;
             }

@@ -2825,14 +2825,17 @@ TEST(TEST_LIBBLADERF, interleaver) {
 TEST(TEST_LIBBLADERF, gain_mode_failures)
 {
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_GAIN_MODE_FAILURES "\""));
-    std::string calibration = "\"" BLADERF_TEST_GAIN_MODE_FAILURES
-                              "\" --tx-calibration-errors";
+    for (const char *option : {"--tx-calibration-errors",
+                               "--tx-calibration-status"}) {
+        std::string command = "\"" BLADERF_TEST_GAIN_MODE_FAILURES "\" ";
+        command += option;
 #ifdef BLADERF_TEST_VALGRIND
-    calibration = "\"" BLADERF_TEST_VALGRIND "\" --quiet --leak-check=full "
+        command = "\"" BLADERF_TEST_VALGRIND "\" --quiet --leak-check=full "
                   "--errors-for-leak-kinds=definite,indirect "
-                  "--error-exitcode=99 " + calibration;
+                  "--error-exitcode=99 " + command;
 #endif
-    ASSERT_EQ(0, std::system(calibration.c_str()));
+        ASSERT_EQ(0, std::system(command.c_str())) << option;
+    }
 }
 #endif
 
