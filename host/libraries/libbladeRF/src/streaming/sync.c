@@ -533,6 +533,7 @@ int sync_rx(struct bladerf_sync *s, void *samples, unsigned num_samples,
     unsigned int samples_per_buffer = 0;
     uint64_t target_timestamp = UINT64_MAX;
     unsigned int pkt_len_dwords = 0;
+    unsigned int worker_timeout_ms = SYNC_WORKER_START_TIMEOUT_MS;
     struct timespec deadline;
     struct timespec *wait_deadline = NULL;
 
@@ -622,12 +623,19 @@ int sync_rx(struct bladerf_sync *s, void *samples, unsigned num_samples,
 
 
             case SYNC_STATE_START_WORKER:
+                if (wait_deadline != NULL) {
+                    status = remaining_timeout_ms(wait_deadline,
+                                                   &worker_timeout_ms);
+                    if (status != 0) break;
+                    worker_timeout_ms = uint_min(worker_timeout_ms,
+                                                 SYNC_WORKER_START_TIMEOUT_MS);
+                }
                 sync_worker_submit_request(s->worker, SYNC_WORKER_START);
 
                 status = sync_worker_wait_for_state(
                                                 s->worker,
                                                 SYNC_WORKER_STATE_RUNNING,
-                                                SYNC_WORKER_START_TIMEOUT_MS);
+                                                worker_timeout_ms);
 
                 if (status == 0) {
                     s->state = SYNC_STATE_WAIT_FOR_BUFFER;
@@ -1151,6 +1159,7 @@ int sync_tx(struct bladerf_sync *s,
     unsigned int samples_to_copy    = 0;
     unsigned int samples_per_buffer = 0;
     uint8_t const *samples_src      = (uint8_t const *)samples;
+    unsigned int worker_timeout_ms = SYNC_WORKER_START_TIMEOUT_MS;
     uint8_t *buf_dest               = NULL;
     struct tx_options op            = {
         FIELD_INIT(.flush, false), FIELD_INIT(.zero_pad, false),
@@ -1219,11 +1228,18 @@ int sync_tx(struct bladerf_sync *s,
                 break;
 
             case SYNC_STATE_START_WORKER:
+                if (wait_deadline != NULL) {
+                    status = remaining_timeout_ms(wait_deadline,
+                                                   &worker_timeout_ms);
+                    if (status != 0) break;
+                    worker_timeout_ms = uint_min(worker_timeout_ms,
+                                                 SYNC_WORKER_START_TIMEOUT_MS);
+                }
                 sync_worker_submit_request(s->worker, SYNC_WORKER_START);
 
                 status = sync_worker_wait_for_state(
                     s->worker, SYNC_WORKER_STATE_RUNNING,
-                    SYNC_WORKER_START_TIMEOUT_MS);
+                    worker_timeout_ms);
 
                 if (status == 0) {
                     s->state = SYNC_STATE_WAIT_FOR_BUFFER;
