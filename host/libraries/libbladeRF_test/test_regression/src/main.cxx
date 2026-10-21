@@ -2939,6 +2939,12 @@ TEST(TEST_LIBBLADERF, quick_readback) {
 #endif
 
 #ifdef BLADERF_TEST_STREAM_EVENTS
+TEST(TEST_LIBBLADERF, async_submission_deadline) {
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_STREAM_EVENTS
+                              "\" --submit-deadline"));
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_STREAM_EVENTS
+                              "\" --submit-start-deadline"));
+}
 TEST(TEST_LIBBLADERF, async_initialization_capabilities) {
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_STREAM_EVENTS
                               "\" --init-capabilities"));

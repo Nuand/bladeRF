@@ -37,4 +37,7 @@
  */
 int populate_abs_timeout(struct timespec *t_abs, unsigned int timeout_ms);
 
+int remaining_timeout_ms(const struct timespec *deadline,
+                         unsigned int *timeout_ms);
+
 #endif

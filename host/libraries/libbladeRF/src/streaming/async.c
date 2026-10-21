@@ -219,11 +219,16 @@ int async_submit_stream_buffer(struct bladerf_stream *stream,
                                bool nonblock, bool wait_for_start)
 {
     int status = 0;
+    unsigned int remaining_ms = timeout_ms;
+    struct timespec deadline;
 
     MUTEX_LOCK(&stream->lock);
 
     if (buffer != BLADERF_STREAM_SHUTDOWN) {
-        while (stream->state != STREAM_RUNNING) {
+        if (timeout_ms != 0) {
+            status = populate_abs_timeout(&deadline, timeout_ms);
+        }
+        while (status == 0 && stream->state != STREAM_RUNNING) {
             if (!wait_for_start && stream->state != STREAM_IDLE) {
                 status = stream->error_code;
                 if (status == 0) {
@@ -242,11 +247,14 @@ int async_submit_stream_buffer(struct bladerf_stream *stream,
                 status = COND_WAIT(&stream->stream_started,
                                            &stream->lock);
             } else {
-                status = COND_TIMED_WAIT(&stream->stream_started,
-                        &stream->lock, timeout_ms);
+                status = remaining_timeout_ms(&deadline, &remaining_ms);
+                if (status == 0) {
+                    status = COND_TIMED_WAIT(&stream->stream_started,
+                            &stream->lock, remaining_ms);
+                }
             }
 
-            if (status == THREAD_TIMEOUT) {
+            if (status == THREAD_TIMEOUT || status == BLADERF_ERR_TIMEOUT) {
                 status = BLADERF_ERR_TIMEOUT;
                 log_debug("%s: %u ms timeout expired",
                           __FUNCTION__, timeout_ms);
@@ -256,10 +264,15 @@ int async_submit_stream_buffer(struct bladerf_stream *stream,
                 goto error;
             }
         }
+        if (status == 0 && timeout_ms != 0) {
+            status = remaining_timeout_ms(&deadline, &remaining_ms);
+        }
     }
 
-    status = stream->dev->backend->submit_stream_buffer(stream, buffer,
-                                           length, timeout_ms, nonblock);
+    if (status == 0) {
+        status = stream->dev->backend->submit_stream_buffer(stream, buffer,
+                                               length, remaining_ms, nonblock);
+    }
 
     if (buffer == BLADERF_STREAM_SHUTDOWN) {
         COND_BROADCAST(&stream->stream_started);

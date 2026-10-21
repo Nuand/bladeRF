@@ -166,6 +166,8 @@ void unlock_events_mock(libusb_context *context)
 static unsigned int cancellations;
 static bool submit_stop;
 static bool submit_retry;
+static bool submit_deadline;
+static unsigned int submit_timeout = 1000;
 static int submit_error;
 static enum libusb_transfer_status retirement = LIBUSB_TRANSFER_CANCELLED;
 static pthread_mutex_t submit_gate = PTHREAD_MUTEX_INITIALIZER;
@@ -250,10 +252,14 @@ static void *submit_buffers(void *opaque)
         MUTEX_UNLOCK(&sync->lock);
     } else {
         submit_producer->status = bladerf_submit_stream_buffer(stream, samples,
-                                                               1000);
+                                                               submit_timeout);
         if (submit_producer->status == 0 && !submit_retry) {
+            unsigned int timeout = 0;
+            if (submit_deadline) {
+                timeout = submit_timeout;
+            }
             submit_producer->status = bladerf_submit_stream_buffer(
-                stream, startup_samples[1], 0);
+                stream, startup_samples[1], timeout);
         }
     }
     pthread_mutex_lock(&submit_gate);
@@ -376,6 +382,20 @@ static int handle_completed_mock(libusb_context *context, struct timeval *timeou
             pthread_cond_wait(&submit_changed, &submit_gate);
         }
         pthread_mutex_unlock(&submit_gate);
+        if (submit_deadline) {
+            for (unsigned int wake = 0; wake < 30; ++wake) {
+                usleep(20000);
+                MUTEX_LOCK(&active_stream->lock);
+                COND_SIGNAL(&active_stream->can_submit_buffer);
+                MUTEX_UNLOCK(&active_stream->lock);
+                pthread_mutex_lock(&submit_gate);
+                const bool done = producer_done != 0;
+                pthread_mutex_unlock(&submit_gate);
+                if (done) {
+                    break;
+                }
+            }
+        }
         if (retirement == LIBUSB_TRANSFER_CANCELLED) {
             bladerf_submit_stream_buffer(active_stream,
                                           BLADERF_STREAM_SHUTDOWN, 0);
@@ -463,6 +483,62 @@ int main(int argc, char **argv)
     MUTEX_INIT(&stream.lock);
     COND_INIT(&stream.can_submit_buffer);
     unsigned int failures = 0;
+    if (argc == 2 && (strcmp(argv[1], "--submit-deadline") == 0 ||
+                     strcmp(argv[1], "--submit-start-deadline") == 0)) {
+        const bool before_start = strcmp(argv[1], "--submit-start-deadline") == 0;
+        const struct backend_fns submit_fns = {
+            .stream = stream_backend, .submit_stream_buffer = submit_backend,
+        };
+        const struct board_fns board = { .submit_stream_buffer = submit_board };
+        dev.backend = &submit_fns;
+        dev.board = &board;
+        COND_INIT(&stream.stream_started);
+        stream.state = STREAM_IDLE;
+        submit_stop = submit_deadline = true;
+        submit_timeout = 100;
+        struct submit_producer producer = { .stream = &stream };
+        pthread_t thread;
+        struct timespec before, after;
+        clock_gettime(CLOCK_MONOTONIC, &before);
+        alarm(4);
+        pthread_create(&thread, NULL, submit_buffers, &producer);
+        int result = 0;
+        if (before_start) {
+            pthread_mutex_lock(&submit_gate);
+            while (startup_waiters == 0 && producer_done == 0) {
+                pthread_cond_wait(&submit_changed, &submit_gate);
+            }
+            pthread_mutex_unlock(&submit_gate);
+            for (unsigned int wake = 0; wake < 30; ++wake) {
+                usleep(20000);
+                MUTEX_LOCK(&stream.lock);
+                COND_SIGNAL(&stream.stream_started);
+                MUTEX_UNLOCK(&stream.lock);
+                pthread_mutex_lock(&submit_gate);
+                const bool done = producer_done != 0;
+                pthread_mutex_unlock(&submit_gate);
+                if (done) {
+                    break;
+                }
+            }
+        } else {
+            result = async_run_stream(&stream, BLADERF_TX_X1);
+        }
+        pthread_join(thread, NULL);
+        alarm(0);
+        clock_gettime(CLOCK_MONOTONIC, &after);
+        const double elapsed_ms = (after.tv_sec - before.tv_sec) * 1000.0 +
+                                  (after.tv_nsec - before.tv_nsec) / 1000000.0;
+        printf("deadline result=%d producer=%d submissions=%u elapsed=%.3fms\n",
+               result, producer.status, submissions, elapsed_ms);
+        const bool passed = result == 0 && producer.status == BLADERF_ERR_TIMEOUT &&
+                            submissions == !before_start && elapsed_ms >= 80 &&
+                            elapsed_ms < 350;
+        pthread_cond_destroy(&stream.stream_started);
+        pthread_cond_destroy(&stream.can_submit_buffer);
+        MUTEX_DESTROY(&stream.lock);
+        return !passed;
+    }
     if (argc == 2 && strcmp(argv[1], "--init-capabilities") == 0) {
         const struct backend_fns init_fns = {
             .init_stream = init_backend, .deinit_stream = deinit_backend,

@@ -1488,11 +1488,21 @@ int lusb_submit_stream_buffer(void *driver, struct bladerf_stream *stream,
         }
 
         if (timeout_ms != 0) {
+            struct timespec deadline;
+            status = populate_abs_timeout(&deadline, timeout_ms);
             while (stream_data->num_avail == 0 &&
                    stream->state == STREAM_RUNNING && status == THREAD_SUCCESS) {
+                unsigned int remaining_ms;
+                status = remaining_timeout_ms(&deadline, &remaining_ms);
+                if (status != 0) {
+                    if (status == BLADERF_ERR_TIMEOUT) {
+                        status = THREAD_TIMEOUT;
+                    }
+                    break;
+                }
                 status = COND_TIMED_WAIT(&stream->can_submit_buffer,
                         &stream->lock,
-                        timeout_ms);
+                        remaining_ms);
             }
         } else {
             while (stream_data->num_avail == 0 &&

@@ -67,6 +67,7 @@ if(UNIX AND NOT APPLE)
         LINK_FLAGS "-Wl,--gc-sections")
     if(ENABLE_BACKEND_LIBUSB)
         add_executable(libbladeRF_test_stream_events src/test_stream_events.c
+            ${libbladeRF_SOURCE_DIR}/src/helpers/timeout.c
             ${BLADERF_HOST_COMMON_SOURCE_DIR}/log.c
             ${BLADERF_HOST_COMMON_SOURCE_DIR}/conversions.c)
         target_include_directories(libbladeRF_test_stream_events PRIVATE

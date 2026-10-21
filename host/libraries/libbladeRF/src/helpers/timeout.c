@@ -28,6 +28,7 @@
 #endif
 
 #include <libbladeRF.h>
+#include <limits.h>
 
 int populate_abs_timeout(struct timespec *t, unsigned int timeout_ms)
 {
@@ -49,4 +50,25 @@ int populate_abs_timeout(struct timespec *t, unsigned int timeout_ms)
 
         return 0;
     }
+}
+
+int remaining_timeout_ms(const struct timespec *deadline,
+                         unsigned int *timeout_ms)
+{
+    struct timespec now;
+    if (clock_gettime(CLOCK_REALTIME, &now) != 0) {
+        return BLADERF_ERR_UNEXPECTED;
+    }
+    const int64_t remaining_ns =
+        (int64_t)(deadline->tv_sec - now.tv_sec) * 1000000000 +
+        deadline->tv_nsec - now.tv_nsec;
+    if (remaining_ns <= 0) {
+        return BLADERF_ERR_TIMEOUT;
+    }
+    const uint64_t remaining_ms = (remaining_ns + 999999) / 1000000;
+    *timeout_ms = UINT_MAX;
+    if (remaining_ms < UINT_MAX) {
+        *timeout_ms = (unsigned int)remaining_ms;
+    }
+    return 0;
 }
