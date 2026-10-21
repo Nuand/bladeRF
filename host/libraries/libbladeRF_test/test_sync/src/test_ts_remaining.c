@@ -161,6 +161,137 @@ int async_run_stream(struct bladerf_stream *stream, bladerf_channel_layout layou
 
 int main(int argc, char **argv)
 {
+    if (argc == 2 && strcmp(argv[1], "--packet-bounds") == 0) {
+        const struct {
+            unsigned int direction, length, capacity, received;
+            bool rejected;
+        } cases[] = {
+            {0, 1, 1, 5, false},
+            {0, 4, 4, 8, false},
+            {0, 2044, 2044, 2048, false},
+            {0, 2, 1, 6, true},
+            {0, 1, 4, 3, true},
+            {0, 4, 4, 7, true},
+            {0, 2045, 2045, 2048, true},
+            {0, 2044, 2048, 2048, false},
+            {1, 1, 1, 0, false},
+            {1, 2044, 2044, 0, false},
+            {1, 2045, 2045, 0, true},
+            {1, 2048, 2048, 0, true},
+            {1, 2049, 2049, 0, true},
+            {1, 65535, 65535, 0, false},
+            {1, 65536, 65536, 0, true},
+        };
+        unsigned int failures = 0;
+        for (unsigned int i = 0; i < ARRAY_SIZE(cases); ++i) {
+            struct bladerf_sync sync = { .dev = NULL };
+            struct sync_worker worker = { .stream = NULL };
+            unsigned int buffer_size = 2048;
+            if (cases[i].capacity > 2049) buffer_size = 131072;
+            uint32_t *storage[] = {
+                calloc(buffer_size + 16, sizeof(uint32_t)),
+                calloc(buffer_size + 16, sizeof(uint32_t)),
+            };
+            uint32_t *samples = calloc(cases[i].capacity + 16, sizeof(uint32_t));
+            if (storage[0] == NULL || storage[1] == NULL || samples == NULL) {
+                free(storage[0]);
+                free(storage[1]);
+                free(samples);
+                return 1;
+            }
+            void *buffers[] = { storage[0], storage[1] };
+            size_t lengths[] = { cases[i].received, 0 };
+            sync_buffer_status states[] = {
+                SYNC_BUFFER_FULL, SYNC_BUFFER_EMPTY,
+            };
+            struct bladerf_metadata meta = { .actual_count = 99 };
+            for (unsigned int word = 0; word < buffer_size + 16; ++word) {
+                storage[0][word] = 42;
+                storage[1][word] = 42;
+            }
+            for (unsigned int word = 0; word < cases[i].capacity + 16; ++word) {
+                samples[word] = 0xdeadbeef;
+                if (cases[i].direction == 1) samples[word] = 42;
+            }
+            storage[0][buffer_size] = 0xdeadbeef;
+            metadata_set_packet((uint8_t *)storage[0], 1234, 0,
+                                 cases[i].length, 0, 0);
+            MUTEX_INIT(&sync.lock);
+            MUTEX_INIT(&sync.buf_mgmt.lock);
+            COND_INIT(&sync.buf_mgmt.buf_ready);
+            MUTEX_INIT(&worker.state_lock);
+            sync.initialized = true;
+            sync.worker = &worker;
+            sync.state = SYNC_STATE_WAIT_FOR_BUFFER;
+            sync.stream_config.layout = BLADERF_RX_X1;
+            if (cases[i].direction == 1) {
+                sync.stream_config.layout = BLADERF_TX_X1;
+                states[0] = SYNC_BUFFER_EMPTY;
+            }
+            sync.stream_config.format = BLADERF_FORMAT_PACKET_META;
+            sync.stream_config.samples_per_buffer = buffer_size;
+            sync.stream_config.bytes_per_sample = 4;
+            sync.stream_config.num_xfers = 1;
+            sync.meta.samples_per_ts = 1;
+            sync.buf_mgmt.num_buffers = 2;
+            sync.buf_mgmt.buffers = buffers;
+            sync.buf_mgmt.actual_lengths = lengths;
+            sync.buf_mgmt.status = states;
+            sync.buf_mgmt.submitter = SYNC_TX_SUBMITTER_CALLBACK;
+            worker.state = SYNC_WORKER_STATE_RUNNING;
+            int result;
+            bool passed;
+            if (cases[i].direction == 0) {
+                result = sync_rx(&sync, samples, cases[i].capacity, &meta, 120);
+                passed = result == 0 && meta.actual_count == cases[i].length;
+                if (cases[i].rejected) {
+                    passed = result < 0 && meta.actual_count == 0;
+                }
+                for (unsigned int word = 0; word < cases[i].capacity + 16;
+                     ++word) {
+                    uint32_t expected = 0xdeadbeef;
+                    if (!cases[i].rejected && word < cases[i].length) {
+                        expected = 42;
+                    }
+                    if (samples[word] != expected) passed = false;
+                }
+                if (passed && cases[i].rejected) {
+                    const unsigned int next = sync.buf_mgmt.cons_i;
+                    metadata_set_packet((uint8_t *)buffers[next], 4321,
+                                         0, 1, 0, 0);
+                    states[next] = SYNC_BUFFER_FULL;
+                    lengths[next] = 5;
+                    result = sync_rx(&sync, samples, 4, &meta, 120);
+                    passed = result == 0 && meta.actual_count == 1 &&
+                             samples[0] == 42;
+                }
+            } else {
+                result = sync_tx(&sync, samples, cases[i].capacity, &meta, 120);
+                passed = result == 0;
+                if (cases[i].rejected) passed = result < 0;
+                if (storage[0][buffer_size] != 0xdeadbeef) passed = false;
+                if (!cases[i].rejected) {
+                    passed &= metadata_get_packet_len((uint8_t *)buffers[0]) ==
+                              cases[i].length;
+                }
+            }
+            printf("packet-bounds case=%u direction=%u length=%u capacity=%u "
+                   "received=%u rejected=%u result=%d passed=%u\n", i,
+                   cases[i].direction, cases[i].length, cases[i].capacity,
+                   cases[i].received, cases[i].rejected, result, passed);
+            failures += !passed;
+            MUTEX_DESTROY(&worker.state_lock);
+            pthread_cond_destroy(&sync.buf_mgmt.buf_ready);
+            MUTEX_DESTROY(&sync.buf_mgmt.lock);
+            MUTEX_DESTROY(&sync.lock);
+            free(storage[0]);
+            free(storage[1]);
+            free(samples);
+        }
+        printf("packet-bounds cases=%zu failures=%u\n",
+               ARRAY_SIZE(cases), failures);
+        return failures != 0 || unexpected_submissions != 0;
+    }
     if (argc == 2 && (strcmp(argv[1], "--buffer-deadline") == 0 ||
                       strcmp(argv[1], "--worker-deadline") == 0)) {
         const bool state_wait = strcmp(argv[1], "--worker-deadline") == 0;
