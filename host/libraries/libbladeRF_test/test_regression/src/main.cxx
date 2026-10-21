@@ -2856,6 +2856,7 @@ TEST(TEST_LIBBLADERF, device_cleanup) {
 #endif
 #ifdef BLADERF_TEST_CLOSE
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_CLOSE "\" --fpga-progress"));
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_CLOSE "\" --control-progress"));
 #endif
 }
 #endif
