@@ -43,6 +43,39 @@ static bool disconnect_released;
 static unsigned int disconnect_runs;
 static unsigned int unexpected_submissions;
 
+struct deadline_wake {
+    struct bladerf_sync *sync;
+    unsigned int count;
+    unsigned int delay_us;
+    bool publish;
+    bool stop;
+};
+
+static void *wake_deadline_buffer(void *argument)
+{
+    struct deadline_wake *wake = argument;
+    struct buffer_mgmt *b = &wake->sync->buf_mgmt;
+    for (unsigned int i = 0; i < wake->count; ++i) {
+        usleep(wake->delay_us);
+        MUTEX_LOCK(&b->lock);
+        if (wake->stop) {
+            MUTEX_UNLOCK(&b->lock);
+            break;
+        }
+        if (!wake->publish) COND_SIGNAL(&b->buf_ready);
+        MUTEX_UNLOCK(&b->lock);
+        if (wake->publish) {
+            struct bladerf_metadata meta = { .status = 0 };
+            if (wake->sync->stream_config.layout == BLADERF_TX_X1) {
+                tx_callback(NULL, NULL, &meta, b->buffers[i], 2048, wake->sync);
+            } else {
+                rx_callback(NULL, NULL, &meta, b->buffers[i], 2048, wake->sync);
+            }
+        }
+    }
+    return NULL;
+}
+
 static int buffer_wait(COND *condition, MUTEX *lock, unsigned int timeout_ms)
 {
     if (disconnect_sync != NULL &&
@@ -115,6 +148,107 @@ int async_run_stream(struct bladerf_stream *stream, bladerf_channel_layout layou
 
 int main(int argc, char **argv)
 {
+    if (argc == 2 && strcmp(argv[1], "--buffer-deadline") == 0) {
+        const struct {
+            unsigned int timeout_ms, samples, wakes, delay_us;
+            bool publish;
+            int expected;
+        } cases[] = {
+            {120, 1, 20, 20000, false, BLADERF_ERR_TIMEOUT},
+            {120, 1, 0, 0, false, BLADERF_ERR_TIMEOUT},
+            {500, 1, 1, 80000, true, 0},
+            {0, 1, 1, 80000, true, 0},
+            {120, 2049, 2, 80000, true, BLADERF_ERR_TIMEOUT},
+            {500, 2049, 2, 80000, true, 0},
+        };
+        unsigned int failures = 0;
+        alarm(15);
+        for (unsigned int direction = 0; direction < 2; ++direction) {
+            for (unsigned int i = 0; i < ARRAY_SIZE(cases); ++i) {
+                struct bladerf_sync sync = { .dev = NULL };
+                struct sync_worker worker = { .stream = NULL };
+                uint8_t storage[2][8192] = { { 0 } };
+                void *buffers[] = { storage[0], storage[1] };
+                size_t lengths[] = { 2048, 2048 };
+                uint32_t sequence[2] = { 0 };
+                sync_buffer_status states[] = {
+                    SYNC_BUFFER_IN_FLIGHT, SYNC_BUFFER_IN_FLIGHT,
+                };
+                int16_t samples[4098] = { 0 };
+                THREAD waker;
+                struct timespec start, end;
+                struct deadline_wake wake = {
+                    .sync = &sync, .count = cases[i].wakes,
+                    .delay_us = cases[i].delay_us, .publish = cases[i].publish,
+                };
+                MUTEX_INIT(&sync.lock);
+                MUTEX_INIT(&sync.buf_mgmt.lock);
+                COND_INIT(&sync.buf_mgmt.buf_ready);
+                MUTEX_INIT(&worker.state_lock);
+                MUTEX_INIT(&worker.request_lock);
+                sync.initialized = true;
+                sync.worker = &worker;
+                sync.state = SYNC_STATE_WAIT_FOR_BUFFER;
+                sync.stream_config.layout = BLADERF_RX_X1;
+                if (direction == 1) sync.stream_config.layout = BLADERF_TX_X1;
+                sync.stream_config.format = BLADERF_FORMAT_SC16_Q11;
+                sync.stream_config.samples_per_buffer = 2048;
+                sync.stream_config.bytes_per_sample = 4;
+                sync.stream_config.num_xfers = 1;
+                sync.meta.samples_per_ts = 1;
+                sync.buf_mgmt.num_buffers = 2;
+                sync.buf_mgmt.buffers = buffers;
+                sync.buf_mgmt.actual_lengths = lengths;
+                sync.buf_mgmt.buffer_seq = sequence;
+                sync.buf_mgmt.submitter = SYNC_TX_SUBMITTER_CALLBACK;
+                sync.buf_mgmt.status = states;
+                states[1] = SYNC_BUFFER_FULL;
+                sync.buf_mgmt.cons_i = 1;
+                if (direction == 0) {
+                    states[1] = SYNC_BUFFER_EMPTY;
+                    sync.buf_mgmt.cons_i = 0;
+                    sync.buf_mgmt.prod_i = 1;
+                    sync.buf_mgmt.next_seq = 1;
+                }
+                worker.state = SYNC_WORKER_STATE_RUNNING;
+                if (THREAD_CREATE(&waker, wake_deadline_buffer, &wake) != 0) {
+                    return 1;
+                }
+                clock_gettime(CLOCK_MONOTONIC, &start);
+                int result;
+                if (direction == 0) {
+                    result = sync_rx(&sync, samples, cases[i].samples, NULL,
+                                     cases[i].timeout_ms);
+                } else {
+                    result = sync_tx(&sync, samples, cases[i].samples, NULL,
+                                     cases[i].timeout_ms);
+                }
+                clock_gettime(CLOCK_MONOTONIC, &end);
+                const double elapsed_ms = (end.tv_sec - start.tv_sec) * 1000.0 +
+                    (end.tv_nsec - start.tv_nsec) / 1000000.0;
+                MUTEX_LOCK(&sync.buf_mgmt.lock);
+                wake.stop = true;
+                MUTEX_UNLOCK(&sync.buf_mgmt.lock);
+                THREAD_JOIN(waker, NULL);
+                bool passed = result == cases[i].expected;
+                if (cases[i].timeout_ms == 120 && elapsed_ms > 350) {
+                    passed = false;
+                }
+                printf("buffer-deadline direction=%u case=%u timeout=%u "
+                       "result=%d elapsed_ms=%.2f passed=%u\n", direction, i,
+                       cases[i].timeout_ms, result, elapsed_ms, passed);
+                failures += !passed;
+                MUTEX_DESTROY(&worker.request_lock);
+                MUTEX_DESTROY(&worker.state_lock);
+                pthread_cond_destroy(&sync.buf_mgmt.buf_ready);
+                MUTEX_DESTROY(&sync.buf_mgmt.lock);
+                MUTEX_DESTROY(&sync.lock);
+            }
+        }
+        printf("buffer-deadline cases=%zu failures=%u\n",
+               2 * ARRAY_SIZE(cases), failures);
+        return failures != 0 || unexpected_submissions != 0;
+    }
     if (argc == 2 && strcmp(argv[1], "--packed") == 0) {
         const int16_t iq[] = { 0, 0, 1, -1, -2048, 2047, 0x123, -0x234 };
         const uint8_t wire[] = { 0, 0, 0, 1, 0xf0, 0xff,
