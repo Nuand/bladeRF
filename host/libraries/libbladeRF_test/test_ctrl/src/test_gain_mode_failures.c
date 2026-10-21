@@ -275,8 +275,12 @@ int main(int argc, char **argv)
         (strcmp(argv[1], "--retune-errors") == 0 ||
          strcmp(argv[1], "--bandwidth-errors") == 0 ||
          strcmp(argv[1], "--bandwidth-calibration-errors") == 0 ||
-         strcmp(argv[1], "--bandwidth-recovery-errors") == 0)) {
-        bandwidth_recovery = strcmp(argv[1], "--bandwidth-recovery-errors") == 0;
+         strcmp(argv[1], "--bandwidth-recovery-errors") == 0 ||
+         strcmp(argv[1], "--bandwidth-state-errors") == 0)) {
+        const bool bandwidth_state =
+            strcmp(argv[1], "--bandwidth-state-errors") == 0;
+        bandwidth_recovery =
+            strcmp(argv[1], "--bandwidth-recovery-errors") == 0 || bandwidth_state;
         const bool calibration =
             strcmp(argv[1], "--bandwidth-calibration-errors") == 0;
         const bool bandwidth =
@@ -429,6 +433,84 @@ int main(int argc, char **argv)
                     memcpy(initial_registers, registers, sizeof(registers));
                     const unsigned int requested =
                         bandwidth_recovery ? 2000000 : 15625000;
+                    if (bandwidth_state) {
+                        const struct bandwidth_fault state_targets[] = {
+                            {REG_STATE, 1, 0},
+                            {REG_ENSM_CONFIG_1, 1, 0},
+                            {REG_ENSM_CONFIG_1, 2, 0},
+                            {REG_ENSM_CONFIG_1, 0, 4},
+                            {REG_ENSM_CONFIG_1, 0, 5},
+                        };
+                        for (unsigned int pin = 0; pin < 2; ++pin) {
+                            phy = initial;
+                            memcpy(clocks, initial_clocks, sizeof(clocks));
+                            memcpy(scales, initial_scales, sizeof(scales));
+                            memcpy(registers, initial_registers, sizeof(registers));
+                            const uint8_t control = initial_registers[REG_ENSM_CONFIG_1] |
+                                (pin ? ENABLE_ENSM_PIN_CTRL : 0);
+                            registers[REG_ENSM_CONFIG_1] = control;
+                            spi_trace = 14695981039346656037ULL;
+                            const int healthy = set_bandwidth(&phy, requested);
+                            memcpy(expected, registers, sizeof(registers));
+                            ++cases;
+                            failures += healthy != 0 ||
+                                registers[REG_ENSM_CONFIG_1] != control ||
+                                registers[REG_STATE] != ENSM_STATE_FDD;
+                            printf("BW state healthy tx=%u pin=%u trace=%llu\n",
+                                   tx, pin, (unsigned long long)spi_trace);
+                            for (unsigned int target = 0; target < 4 + pin; ++target) {
+                                for (unsigned int fault = 1;
+                                     fault < ARRAY_SIZE(errors); ++fault) {
+                                    phy = initial;
+                                    memcpy(clocks, initial_clocks, sizeof(clocks));
+                                    memcpy(scales, initial_scales, sizeof(scales));
+                                    memcpy(registers, initial_registers, sizeof(registers));
+                                    registers[REG_ENSM_CONFIG_1] = control;
+                                    bandwidth_read_count = bandwidth_write_count = 0;
+                                    bandwidth_register = state_targets[target].address;
+                                    bandwidth_read_occurrence =
+                                        state_targets[target].read_occurrence;
+                                    bandwidth_write_occurrence =
+                                        state_targets[target].write_occurrence;
+                                    bandwidth_error = errors[fault];
+                                    const int status = set_bandwidth(&phy, requested);
+                                    bool passed = status == errors[fault] &&
+                                        phy.current_rx_bw_Hz == 18000000 &&
+                                        phy.current_tx_bw_Hz == 18000000;
+                                    const uint8_t retry_state = registers[REG_STATE];
+                                    const uint8_t retry_control =
+                                        registers[REG_ENSM_CONFIG_1];
+                                    passed &= (retry_control & ~(FORCE_TX_ON |
+                                        FORCE_RX_ON | TO_ALERT | FORCE_ALERT_STATE |
+                                        ENABLE_ENSM_PIN_CTRL)) == 0;
+                                    bandwidth_error = 0;
+                                    operations = 0;
+                                    const int retry = set_bandwidth(&phy, requested);
+                                    uint32_t actual = phy.current_rx_bw_Hz;
+                                    if (tx) {
+                                        actual = phy.current_tx_bw_Hz;
+                                    }
+                                    passed &= retry == 0 && actual == requested &&
+                                        operations > 0 &&
+                                        registers[REG_STATE] == retry_state &&
+                                        (registers[REG_ENSM_CONFIG_1] &
+                                         ENABLE_ENSM_PIN_CTRL) ==
+                                            (retry_control & ENABLE_ENSM_PIN_CTRL);
+                                    for (unsigned int reg = 0x200; reg < 0x228; ++reg) {
+                                        passed &= registers[reg] == expected[reg];
+                                    }
+                                    ++cases;
+                                    failures += !passed;
+                                    if (!passed) {
+                                        printf("BW state tx=%u pin=%u target=%u "
+                                               "error=%d status=%d retry=%d FAIL\n",
+                                               tx, pin, target, errors[fault], status, retry);
+                                    }
+                                }
+                            }
+                        }
+                        continue;
+                    }
                     spi_trace = 14695981039346656037ULL;
                     const int healthy = set_bandwidth(&phy, requested);
                     if (bandwidth_recovery) {

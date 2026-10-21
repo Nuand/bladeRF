@@ -679,3 +679,142 @@ diff --git a/ad9361/sw/ad9361.c b/ad9361/sw/ad9361.c
 @@ -2920,1 +2920,1 @@
 -	ad9361_spi_write(phy->spi, REG_QUAD_CAL_NCO_FREQ_PHASE_OFFSET,
 +	ret = ad9361_spi_write(phy->spi, REG_QUAD_CAL_NCO_FREQ_PHASE_OFFSET,
+
+diff --git a/ad9361/sw/ad9361.c b/ad9361/sw/ad9361.c
+--- a/ad9361/sw/ad9361.c
++++ b/ad9361/sw/ad9361.c
+@@ -5550,3 +5550,5 @@
+-	ad9361_ensm_restore_prev_state(phy);
+-	if (ret == 0)
+-		ret = restore_ret;
++	if (ret == 0)
++		ret = restore_ret;
++	restore_ret = ad9361_ensm_restore_prev_state(phy);
++	if (ret == 0)
++		ret = restore_ret;
+
+diff --git a/ad9361/sw/ad9361.c b/ad9361/sw/ad9361.c
+--- a/ad9361/sw/ad9361.c
++++ b/ad9361/sw/ad9361.c
+@@ -5542,3 +5542,3 @@
+-	ad9361_ensm_force_state(phy, ENSM_STATE_ALERT);
+-
+-	ret = __ad9361_update_rf_bandwidth(phy, rf_rx_bw, rf_tx_bw);
++	ret = ad9361_ensm_force_state(phy, ENSM_STATE_ALERT);
++	if (ret == 0)
++		ret = __ad9361_update_rf_bandwidth(phy, rf_rx_bw, rf_tx_bw);
+
+diff --git a/ad9361/sw/ad9361.c b/ad9361/sw/ad9361.c
+--- a/ad9361/sw/ad9361.c
++++ b/ad9361/sw/ad9361.c
+@@ -1910,1 +1910,1 @@
+-	return;
++	return rc;
+
+diff --git a/ad9361/sw/ad9361.c b/ad9361/sw/ad9361.c
+--- a/ad9361/sw/ad9361.c
++++ b/ad9361/sw/ad9361.c
+@@ -1891,1 +1891,1 @@
+-		goto out;
++		return -EINVAL;
+
+diff --git a/ad9361/sw/ad9361.c b/ad9361/sw/ad9361.c
+--- a/ad9361/sw/ad9361.c
++++ b/ad9361/sw/ad9361.c
+@@ -1865,0 +1866,2 @@
++	if (val < 0)
++		return val;
+
+diff --git a/ad9361/sw/ad9361.c b/ad9361/sw/ad9361.c
+--- a/ad9361/sw/ad9361.c
++++ b/ad9361/sw/ad9361.c
+@@ -1862,2 +1862,4 @@
+-	int32_t rc;
+-	uint32_t val;
++	int32_t rc = 0, val;
++
++	if (phy->prev_ensm_state == ENSM_STATE_INVALID)
++		return 0;
+
+diff --git a/ad9361/sw/ad9361.c b/ad9361/sw/ad9361.c
+--- a/ad9361/sw/ad9361.c
++++ b/ad9361/sw/ad9361.c
+@@ -1857,3 +1857,3 @@
+- * @return None.
+- */
+-void ad9361_ensm_restore_prev_state(struct ad9361_rf_phy *phy)
++ * @return 0 in case of success, negative error code otherwise.
++ */
++int32_t ad9361_ensm_restore_prev_state(struct ad9361_rf_phy *phy)
+
+diff --git a/ad9361/sw/ad9361.c b/ad9361/sw/ad9361.c
+--- a/ad9361/sw/ad9361.c
++++ b/ad9361/sw/ad9361.c
+@@ -1849,2 +1849,1 @@
+-out:
+-	return;
++	return rc;
+
+diff --git a/ad9361/sw/ad9361.c b/ad9361/sw/ad9361.c
+--- a/ad9361/sw/ad9361.c
++++ b/ad9361/sw/ad9361.c
+@@ -1840,1 +1840,1 @@
+-		goto out;
++		return -EINVAL;
+
+diff --git a/ad9361/sw/ad9361.c b/ad9361/sw/ad9361.c
+--- a/ad9361/sw/ad9361.c
++++ b/ad9361/sw/ad9361.c
+@@ -1808,0 +1809,2 @@
++	if (val < 0)
++		return val;
+
+diff --git a/ad9361/sw/ad9361.c b/ad9361/sw/ad9361.c
+--- a/ad9361/sw/ad9361.c
++++ b/ad9361/sw/ad9361.c
+@@ -1802,1 +1802,1 @@
+-		goto out;
++		return 0;
+
+diff --git a/ad9361/sw/ad9361.c b/ad9361/sw/ad9361.c
+--- a/ad9361/sw/ad9361.c
++++ b/ad9361/sw/ad9361.c
+@@ -1795,0 +1796,2 @@
++	if (dev_ensm_state < 0)
++		return dev_ensm_state;
+
+diff --git a/ad9361/sw/ad9361.c b/ad9361/sw/ad9361.c
+--- a/ad9361/sw/ad9361.c
++++ b/ad9361/sw/ad9361.c
+@@ -1793,1 +1793,3 @@
+-	uint32_t val;
++
++	phy->prev_ensm_state = ENSM_STATE_INVALID;
++	phy->ensm_pin_ctl_en = false;
+
+diff --git a/ad9361/sw/ad9361.c b/ad9361/sw/ad9361.c
+--- a/ad9361/sw/ad9361.c
++++ b/ad9361/sw/ad9361.c
+@@ -1791,1 +1791,1 @@
+-	uint8_t dev_ensm_state;
++	int32_t dev_ensm_state, val;
+
+diff --git a/ad9361/sw/ad9361.c b/ad9361/sw/ad9361.c
+--- a/ad9361/sw/ad9361.c
++++ b/ad9361/sw/ad9361.c
+@@ -1786,3 +1786,3 @@
+- * @return None.
+- */
+-void ad9361_ensm_force_state(struct ad9361_rf_phy *phy, uint8_t ensm_state)
++ * @return 0 in case of success, negative error code otherwise.
++ */
++int32_t ad9361_ensm_force_state(struct ad9361_rf_phy *phy, uint8_t ensm_state)
+
+diff --git a/ad9361/sw/ad9361.h b/ad9361/sw/ad9361.h
+--- a/ad9361/sw/ad9361.h
++++ b/ad9361/sw/ad9361.h
+@@ -3503,2 +3503,2 @@
+-void ad9361_ensm_force_state(struct ad9361_rf_phy *phy, uint8_t ensm_state);
+-void ad9361_ensm_restore_prev_state(struct ad9361_rf_phy *phy);
++int32_t ad9361_ensm_force_state(struct ad9361_rf_phy *phy, uint8_t ensm_state);
++int32_t ad9361_ensm_restore_prev_state(struct ad9361_rf_phy *phy);
