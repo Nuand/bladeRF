@@ -116,6 +116,114 @@ int main(int argc, char **argv)
         scales[i].source = i;
         phy.ref_clk_scale[i] = &scales[i];
     }
+    if (argc == 2 && strcmp(argv[1], "--gain-errors") == 0) {
+        const unsigned int attenuation_regs[] = {
+            REG_TX1_ATTEN_1,
+            REG_TX2_ATTEN_1,
+        };
+        ad9361_init_gain_tables(&phy);
+        for (unsigned int layout = 0; layout < 4; ++layout) {
+            pdata.rx2tx2                 = layout == 0 || layout == 3;
+            pdata.rx1tx1_mode_use_rx_num = layout == 2 ? 2 : 1;
+            pdata.rx1tx1_mode_use_tx_num = layout == 2 ? 2 : 1;
+            for (unsigned int channel = 0; channel < 2; ++channel) {
+                if (!pdata.rx2tx2 && channel != 0) {
+                    continue;
+                }
+                for (unsigned int direction = 0; direction < 2; ++direction) {
+                    for (unsigned int get = 0; get < 2; ++get) {
+                        if (layout == 3 &&
+                            (channel != 0 || direction != 1 || get)) {
+                            continue;
+                        }
+                        unsigned int mode_count = 1;
+                        if (get && !direction) {
+                            mode_count = 4;
+                        }
+                        for (unsigned int mode = 0; mode < mode_count; ++mode) {
+                            unsigned int operation_count = 1;
+                            for (unsigned int error = 0;
+                                 error < ARRAY_SIZE(errors); ++error) {
+                                for (unsigned int operation = 1;
+                                     operation <= operation_count;
+                                     ++operation) {
+                                    memset(registers, 0, sizeof(registers));
+                                    registers[REG_RX_ENABLE_FILTER_CTRL] = 0xc0;
+                                    registers[REG_AGC_CONFIG_1] =
+                                        mode | mode << 2;
+                                    registers[REG_FAST_ATTACK_STATE] =
+                                        FAST_ATK_GAIN_LOCKED |
+                                        FAST_ATK_GAIN_LOCKED << 4;
+                                    registers[REG_GAIN_RX1] = 9;
+                                    registers[REG_GAIN_RX2] = 9;
+                                    const unsigned int physical =
+                                        ad9361_1rx1tx_channel_map(
+                                            &phy, direction, channel + 1) -
+                                        1;
+                                    registers[attenuation_regs[physical] - 1] =
+                                        80;
+                                    operations      = 0;
+                                    fail_operation  = operation;
+                                    operation_error = errors[error];
+                                    if (error == 0) {
+                                        fail_operation = 0;
+                                    }
+                                    uint32_t atten = 0;
+                                    int32_t gain   = 0;
+                                    int status;
+                                    if (direction) {
+                                        if (layout == 3) {
+                                            status = ad9361_set_tx_atten(
+                                                &phy, 20000, true, true, true);
+                                        } else if (get) {
+                                            status = ad9361_get_tx_attenuation(
+                                                &phy, channel, &atten);
+                                        } else {
+                                            status = ad9361_set_tx_attenuation(
+                                                &phy, channel, 20000);
+                                        }
+                                    } else if (get) {
+                                        status = ad9361_get_rx_rf_gain(
+                                            &phy, channel, &gain);
+                                    } else {
+                                        status = ad9361_set_rx_rf_gain(
+                                            &phy, channel, 10);
+                                    }
+                                    if (error == 0) {
+                                        operation_count = operations;
+                                    }
+                                    bool passed = status == errors[error];
+                                    if (get && error == 0) {
+                                        if (direction) {
+                                            passed &= atten == 20000;
+                                        } else {
+                                            passed &= gain == 10;
+                                        }
+                                    }
+                                    ++cases;
+                                    if (!passed) {
+                                        ++failures;
+                                        printf(
+                                            "gain layout=%u ch=%u tx=%u get=%u "
+                                            "mode=%u error=%d operation=%u "
+                                            "status=%d gain=%d atten=%u FAIL\n",
+                                            layout, channel, direction, get,
+                                            mode, errors[error], operation,
+                                            status, gain, atten);
+                                    }
+                                    if (error == 0) {
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        printf("gain access: %u/%u failed\n", failures, cases);
+        return failures != 0;
+    }
     if (argc == 2 &&
         (strcmp(argv[1], "--tx-calibration-errors") == 0 ||
          strcmp(argv[1], "--tx-calibration-status") == 0)) {

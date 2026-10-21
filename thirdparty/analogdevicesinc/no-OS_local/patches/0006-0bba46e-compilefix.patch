@@ -35,3 +35,130 @@ diff --git a/ad9361/sw/ad9361.c b/ad9361/sw/ad9361.c
 -		*res = ad9361_spi_read(phy->spi,
 +	if (res) {
 +		ret = ad9361_spi_read(phy->spi,
+
+diff --git a/ad9361/sw/ad9361.c b/ad9361/sw/ad9361.c
+--- a/ad9361/sw/ad9361.c
++++ b/ad9361/sw/ad9361.c
+@@ -2014,2 +2014,4 @@
+-	val = ad9361_spi_read(spi, REG_AGC_CONFIG_1);
+-	val = (val >> gain_ctl_shift) & RX_GAIN_CTL_MASK;
++	rc = ad9361_spi_read(spi, REG_AGC_CONFIG_1);
++	if (rc < 0)
++		return rc;
++	val = (rc >> gain_ctl_shift) & RX_GAIN_CTL_MASK;
+
+diff --git a/ad9361/sw/ad9361.c b/ad9361/sw/ad9361.c
+--- a/ad9361/sw/ad9361.c
++++ b/ad9361/sw/ad9361.c
+@@ -1977,1 +1977,1 @@
+-	ad9361_spi_writef(spi, idx_reg, RX_FULL_TBL_IDX_MASK, val);
++	rc = ad9361_spi_writef(spi, idx_reg, RX_FULL_TBL_IDX_MASK, val);
+
+diff --git a/ad9361/sw/ad9361.c b/ad9361/sw/ad9361.c
+--- a/ad9361/sw/ad9361.c
++++ b/ad9361/sw/ad9361.c
+@@ -1738,2 +1738,4 @@
+-		val = ad9361_spi_read(spi, REG_FAST_ATTACK_STATE);
+-		val = (val >> fast_atk_shift) & FAST_ATK_MASK;
++		rc = ad9361_spi_read(spi, REG_FAST_ATTACK_STATE);
++		if (rc < 0)
++			return rc;
++		val = (rc >> fast_atk_shift) & FAST_ATK_MASK;
+
+diff --git a/ad9361/sw/ad9361.c b/ad9361/sw/ad9361.c
+--- a/ad9361/sw/ad9361.c
++++ b/ad9361/sw/ad9361.c
+@@ -1730,3 +1730,5 @@
+-	val = ad9361_spi_read(spi, REG_AGC_CONFIG_1);
+-
+-	val = (val >> gain_ctl_shift) & RX_GAIN_CTL_MASK;
++	rc = ad9361_spi_read(spi, REG_AGC_CONFIG_1);
++	if (rc < 0)
++		return rc;
++
++	val = (rc >> gain_ctl_shift) & RX_GAIN_CTL_MASK;
+
+diff --git a/ad9361/sw/ad9361.c b/ad9361/sw/ad9361.c
+--- a/ad9361/sw/ad9361.c
++++ b/ad9361/sw/ad9361.c
+@@ -1722,1 +1722,4 @@
+-	val = ad9361_spi_readf(spi, REG_RX_ENABLE_FILTER_CTRL, rx_enable_mask);
++	rc = ad9361_spi_readf(spi, REG_RX_ENABLE_FILTER_CTRL, rx_enable_mask);
++	if (rc < 0)
++		return rc;
++	val = rc;
+
+diff --git a/ad9361/sw/ad9361.c b/ad9361/sw/ad9361.c
+--- a/ad9361/sw/ad9361.c
++++ b/ad9361/sw/ad9361.c
+@@ -1680,0 +1681,3 @@
++	if (val < 0)
++		return val;
++	rx_gain->digital_gain = val;
+
+diff --git a/ad9361/sw/ad9361.c b/ad9361/sw/ad9361.c
+--- a/ad9361/sw/ad9361.c
++++ b/ad9361/sw/ad9361.c
+@@ -1679,1 +1679,1 @@
+-	rx_gain->digital_gain = ad9361_spi_readf(spi, idx_reg + 2,
++	val = ad9361_spi_readf(spi, idx_reg + 2,
+
+diff --git a/ad9361/sw/ad9361.c b/ad9361/sw/ad9361.c
+--- a/ad9361/sw/ad9361.c
++++ b/ad9361/sw/ad9361.c
+@@ -1667,0 +1668,3 @@
++	if (val < 0)
++		return val;
++	rx_gain->fgt_lmt_index = val;
+
+diff --git a/ad9361/sw/ad9361.c b/ad9361/sw/ad9361.c
+--- a/ad9361/sw/ad9361.c
++++ b/ad9361/sw/ad9361.c
+@@ -1666,1 +1666,1 @@
+-	rx_gain->fgt_lmt_index = val = ad9361_spi_readf(spi, idx_reg,
++	val = ad9361_spi_readf(spi, idx_reg,
+
+diff --git a/ad9361/sw/ad9361.c b/ad9361/sw/ad9361.c
+--- a/ad9361/sw/ad9361.c
++++ b/ad9361/sw/ad9361.c
+@@ -1444,1 +1444,1 @@
+-		ad9361_spi_writef(phy->spi, REG_TX2_DIG_ATTEN,
++		ret = ad9361_spi_writef(phy->spi, REG_TX2_DIG_ATTEN,
+
+diff --git a/ad9361/sw/ad9361.c b/ad9361/sw/ad9361.c
+--- a/ad9361/sw/ad9361.c
++++ b/ad9361/sw/ad9361.c
+@@ -1441,0 +1442,3 @@
++		if (ret < 0)
++			return ret;
++	}
+
+diff --git a/ad9361/sw/ad9361.c b/ad9361/sw/ad9361.c
+--- a/ad9361/sw/ad9361.c
++++ b/ad9361/sw/ad9361.c
+@@ -1439,2 +1439,5 @@
+-
+-	if (tx2)
++		if (ret < 0)
++			return ret;
++	}
++
++	if (tx2) {
+
+diff --git a/ad9361/sw/ad9361.c b/ad9361/sw/ad9361.c
+--- a/ad9361/sw/ad9361.c
++++ b/ad9361/sw/ad9361.c
+@@ -1436,2 +1436,4 @@
+-
+-	if (tx1)
++	if (ret < 0)
++		return ret;
++
++	if (tx1) {
+
+diff --git a/ad9361/sw/ad9361.c b/ad9361/sw/ad9361.c
+--- a/ad9361/sw/ad9361.c
++++ b/ad9361/sw/ad9361.c
+@@ -1434,1 +1434,1 @@
+-	ad9361_spi_writef(phy->spi, REG_TX2_DIG_ATTEN,
++	ret = ad9361_spi_writef(phy->spi, REG_TX2_DIG_ATTEN,
