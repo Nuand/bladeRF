@@ -45,6 +45,9 @@ static int handle_completed_mock(libusb_context *context, struct timeval *timeou
                                   int *completed);
 static struct libusb_transfer *LIBUSB_CALL allocate_transfer_mock(int packets);
 static void LIBUSB_CALL free_transfer_mock(struct libusb_transfer *transfer);
+static void *stream_malloc(size_t bytes);
+static void *stream_calloc(size_t count, size_t bytes);
+static void stream_free(void *allocation);
 #define libusb_alloc_transfer allocate_transfer_mock
 #define libusb_free_transfer free_transfer_mock
 #define libusb_lock_events lock_events_mock
@@ -54,13 +57,47 @@ static void LIBUSB_CALL free_transfer_mock(struct libusb_transfer *transfer);
 #define libusb_handle_events_timeout handle_events_mock
 #define libusb_handle_events_timeout_completed handle_completed_mock
 #include "backend/usb/libusb.c"
+#define malloc stream_malloc
+#define calloc stream_calloc
+#define free stream_free
 #include "streaming/async.c"
+#undef malloc
+#undef calloc
+#undef free
 #include "bladerf.c"
 #include "streaming/sync.c"
 #undef libusb_alloc_transfer
 #undef libusb_free_transfer
 
 static unsigned int transfer_allocations, fail_transfer, live_transfers;
+static unsigned int stream_allocations;
+static uint64_t stream_capabilities;
+
+static void *stream_malloc(size_t bytes)
+{
+    void *allocation = malloc(bytes);
+    stream_allocations += allocation != NULL;
+    return allocation;
+}
+
+static void *stream_calloc(size_t count, size_t bytes)
+{
+    void *allocation = calloc(count, bytes);
+    stream_allocations += allocation != NULL;
+    return allocation;
+}
+
+static void stream_free(void *allocation)
+{
+    stream_allocations -= allocation != NULL;
+    free(allocation);
+}
+
+static uint64_t capabilities(struct bladerf *dev)
+{
+    (void)dev;
+    return stream_capabilities;
+}
 
 static struct libusb_transfer *LIBUSB_CALL allocate_transfer_mock(int packets)
 {
@@ -426,6 +463,54 @@ int main(int argc, char **argv)
     MUTEX_INIT(&stream.lock);
     COND_INIT(&stream.can_submit_buffer);
     unsigned int failures = 0;
+    if (argc == 2 && strcmp(argv[1], "--init-capabilities") == 0) {
+        const struct backend_fns init_fns = {
+            .init_stream = init_backend, .deinit_stream = deinit_backend,
+        };
+        const struct board_fns board = {
+            .name = "bladerf2", .init_stream = async_init_stream,
+            .get_fw_version = firmware_version, .get_capabilities = capabilities,
+        };
+        const uint64_t packet = BLADERF_CAP_FW_SHORT_PACKET |
+                                BLADERF_CAP_FPGA_PACKET_META;
+        const uint64_t supported = packet | BLADERF_CAP_FPGA_8BIT_SAMPLES;
+        const struct {
+            bladerf_format format;
+            uint64_t capabilities;
+            int expected;
+        } cases[] = {
+            {BLADERF_FORMAT_SC8_Q7, 0, BLADERF_ERR_UNSUPPORTED},
+            {BLADERF_FORMAT_SC8_Q7_META, 0, BLADERF_ERR_UNSUPPORTED},
+            {BLADERF_FORMAT_PACKET_META, 0, BLADERF_ERR_UNSUPPORTED},
+            {BLADERF_FORMAT_PACKET_META, BLADERF_CAP_FW_SHORT_PACKET,
+             BLADERF_ERR_UNSUPPORTED},
+            {BLADERF_FORMAT_PACKET_META, BLADERF_CAP_FPGA_PACKET_META,
+             BLADERF_ERR_UNSUPPORTED},
+            {BLADERF_FORMAT_SC8_Q7, supported, 0},
+            {BLADERF_FORMAT_SC8_Q7_META, supported, 0},
+            {BLADERF_FORMAT_PACKET_META, supported, 0},
+        };
+        dev.backend = &init_fns;
+        dev.board = &board;
+        MUTEX_INIT(&dev.lock);
+        for (unsigned int i = 0; i < ARRAY_SIZE(cases); ++i) {
+            struct bladerf_stream *initialized = NULL;
+            stream_capabilities = cases[i].capabilities;
+            stream_allocations = 0;
+            const int result = bladerf_init_stream(&initialized, &dev, callback,
+                NULL, 4, cases[i].format, 8192, 4, NULL);
+            if (result == 0) {
+                async_deinit_stream(initialized);
+            }
+            printf("capabilities case=%u format=%d result=%d allocations=%u\n",
+                   i, cases[i].format, result, stream_allocations);
+            failures += result != cases[i].expected || stream_allocations != 0;
+        }
+        MUTEX_DESTROY(&dev.lock);
+        pthread_cond_destroy(&stream.can_submit_buffer);
+        MUTEX_DESTROY(&stream.lock);
+        return failures != 0;
+    }
     if (argc == 2 && strcmp(argv[1], "--init-transfer-failures") == 0) {
         const struct backend_fns init_fns = {
             .init_stream = init_backend, .deinit_stream = deinit_backend,

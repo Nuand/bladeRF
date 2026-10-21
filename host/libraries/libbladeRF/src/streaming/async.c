@@ -77,6 +77,28 @@ int async_init_stream(struct bladerf_stream **stream,
         return BLADERF_ERR_INVAL;
     }
 
+    if (format == BLADERF_FORMAT_PACKET_META) {
+        if (!have_cap_dev(dev, BLADERF_CAP_FW_SHORT_PACKET)) {
+            log_error("Firmware does not support short packets. "
+                    "Upgrade to at least firmware version 2.4.0.");
+            return BLADERF_ERR_UNSUPPORTED;
+        }
+
+        if (!have_cap_dev(dev, BLADERF_CAP_FPGA_PACKET_META)) {
+            log_error("FPGA does not support packet meta format. "
+                    "Upgrade to at least FPGA version 0.12.0 .");
+            return BLADERF_ERR_UNSUPPORTED;
+        }
+    }
+
+    if (format == BLADERF_FORMAT_SC8_Q7 || format == BLADERF_FORMAT_SC8_Q7_META) {
+        if (!have_cap_dev(dev, BLADERF_CAP_FPGA_8BIT_SAMPLES)) {
+            log_error("FPGA does not support 8bit mode. "
+                      "Upgrade to at least FPGA version 0.15.0.\n");
+            return BLADERF_ERR_UNSUPPORTED;
+        }
+    }
+
     /* Create a stream and populate it with the appropriate information */
     lstream = malloc(sizeof(struct bladerf_stream));
 
@@ -107,28 +129,6 @@ int async_init_stream(struct bladerf_stream **stream,
     lstream->cb = callback;
     lstream->user_data = user_data;
     lstream->buffers = NULL;
-
-    if (format == BLADERF_FORMAT_PACKET_META) {
-        if (!have_cap_dev(dev, BLADERF_CAP_FW_SHORT_PACKET)) {
-            log_error("Firmware does not support short packets. "
-                    "Upgrade to at least firmware version 2.4.0.");
-            return BLADERF_ERR_UNSUPPORTED;
-        }
-
-        if (!have_cap_dev(dev, BLADERF_CAP_FPGA_PACKET_META)) {
-            log_error("FPGA does not support packet meta format. "
-                    "Upgrade to at least FPGA version 0.12.0 .");
-            return BLADERF_ERR_UNSUPPORTED;
-        }
-    }
-
-    if (format == BLADERF_FORMAT_SC8_Q7 || format == BLADERF_FORMAT_SC8_Q7_META) {
-        if (!have_cap_dev(dev, BLADERF_CAP_FPGA_8BIT_SAMPLES)) {
-            log_error("FPGA does not support 8bit mode. "
-                      "Upgrade to at least FPGA version 0.15.0.\n");
-            return BLADERF_ERR_UNSUPPORTED;
-        }
-    }
 
     if (!status) {
         lstream->buffers = calloc(num_buffers, sizeof(lstream->buffers[0]));
