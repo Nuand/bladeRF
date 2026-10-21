@@ -37,6 +37,7 @@
 #include "async.h"
 #include "sync.h"
 #include "sync_worker.h"
+#include "helpers/timeout.h"
 
 #include "board/board.h"
 #include "backend/usb/usb.h"
@@ -468,14 +469,22 @@ int sync_worker_wait_for_state(struct sync_worker *w, sync_worker_state state,
                                unsigned int timeout_ms)
 {
     int status = 0;
+    struct timespec deadline;
+    unsigned int remaining_ms;
 
     if (timeout_ms != 0) {
+        status = populate_abs_timeout(&deadline, timeout_ms);
+        if (status != 0) {
+            return status;
+        }
         MUTEX_LOCK(&w->state_lock);
-        status = 0;
         while (w->state != state && status == THREAD_SUCCESS) {
-            status = COND_TIMED_WAIT(&w->state_changed,
+            status = remaining_timeout_ms(&deadline, &remaining_ms);
+            if (status == 0) {
+                status = COND_TIMED_WAIT(&w->state_changed,
                                             &w->state_lock,
-                                            timeout_ms);
+                                            remaining_ms);
+            }
         }
         MUTEX_UNLOCK(&w->state_lock);
 
@@ -493,7 +502,7 @@ int sync_worker_wait_for_state(struct sync_worker *w, sync_worker_state state,
         log_debug("%s: Wait on state change failed: %s\n",
                    __FUNCTION__, strerror(status));
 
-        if (status == THREAD_TIMEOUT) {
+        if (status == THREAD_TIMEOUT || status == BLADERF_ERR_TIMEOUT) {
             status = BLADERF_ERR_TIMEOUT;
         } else {
             status = BLADERF_ERR_UNEXPECTED;
