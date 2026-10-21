@@ -109,11 +109,14 @@ int async_init_stream(struct bladerf_stream **stream,
     MUTEX_INIT(&lstream->lock);
 
     if (COND_INIT(&lstream->can_submit_buffer) != THREAD_SUCCESS) {
+        MUTEX_DESTROY(&lstream->lock);
         free(lstream);
         return BLADERF_ERR_UNEXPECTED;
     }
 
     if (COND_INIT(&lstream->stream_started) != THREAD_SUCCESS) {
+        COND_DESTROY(&lstream->can_submit_buffer);
+        MUTEX_DESTROY(&lstream->lock);
         free(lstream);
         return BLADERF_ERR_UNEXPECTED;
     }
@@ -156,6 +159,9 @@ int async_init_stream(struct bladerf_stream **stream,
             free(lstream->buffers);
         }
 
+        COND_DESTROY(&lstream->stream_started);
+        COND_DESTROY(&lstream->can_submit_buffer);
+        MUTEX_DESTROY(&lstream->lock);
         free(lstream);
     } else {
         /* Perform any backend-specific stream initialization */
@@ -311,6 +317,9 @@ void async_deinit_stream(struct bladerf_stream *stream)
     free(stream->buffers);
 
     /* Free up the stream itself */
+    COND_DESTROY(&stream->stream_started);
+    COND_DESTROY(&stream->can_submit_buffer);
+    MUTEX_DESTROY(&stream->lock);
     free(stream);
 }
 

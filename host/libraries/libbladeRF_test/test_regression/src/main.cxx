@@ -2968,6 +2968,7 @@ TEST(TEST_LIBBLADERF, stream_events) {
                   "--error-exitcode=99 " + allocations;
 #endif
     ASSERT_EQ(0, std::system(allocations.c_str()));
+    ASSERT_EQ(0, std::system((command + "--init-resource-failures").c_str()));
 }
 TEST(TEST_LIBBLADERF, stream_disconnect) {
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_STREAM_EVENTS

@@ -49,6 +49,12 @@ static void LIBUSB_CALL free_transfer_mock(struct libusb_transfer *transfer);
 static void *stream_malloc(size_t bytes);
 static void *stream_calloc(size_t count, size_t bytes);
 static void stream_free(void *allocation);
+static int stream_mutex_init(pthread_mutex_t *mutex,
+                             const pthread_mutexattr_t *attributes);
+int stream_mutex_destroy(pthread_mutex_t *mutex);
+static int stream_condition_init(pthread_cond_t *condition,
+                                 const pthread_condattr_t *attributes);
+int stream_condition_destroy(pthread_cond_t *condition);
 #define libusb_alloc_transfer allocate_transfer_mock
 #define libusb_free_transfer free_transfer_mock
 #define libusb_lock_events lock_events_mock
@@ -61,7 +67,15 @@ static void stream_free(void *allocation);
 #define calloc stream_calloc
 #define free stream_free
 #include "backend/usb/libusb.c"
+#define pthread_mutex_init stream_mutex_init
+#define pthread_mutex_destroy stream_mutex_destroy
+#define pthread_cond_init stream_condition_init
+#define pthread_cond_destroy stream_condition_destroy
 #include "streaming/async.c"
+#undef pthread_mutex_init
+#undef pthread_mutex_destroy
+#undef pthread_cond_init
+#undef pthread_cond_destroy
 #undef malloc
 #undef calloc
 #undef free
@@ -73,6 +87,8 @@ static void stream_free(void *allocation);
 static unsigned int transfer_allocations, fail_transfer, live_transfers;
 static unsigned int stream_allocations;
 static unsigned int host_allocations, fail_host_allocation;
+static unsigned int condition_initializations, fail_condition_init;
+static unsigned int stream_mutexes, stream_conditions;
 static uint64_t stream_capabilities;
 
 static void *stream_malloc(size_t bytes)
@@ -99,6 +115,39 @@ static void stream_free(void *allocation)
 {
     stream_allocations -= allocation != NULL;
     free(allocation);
+}
+
+static int stream_mutex_init(pthread_mutex_t *mutex,
+                             const pthread_mutexattr_t *attributes)
+{
+    const int result = pthread_mutex_init(mutex, attributes);
+    stream_mutexes += result == 0;
+    return result;
+}
+
+int stream_mutex_destroy(pthread_mutex_t *mutex)
+{
+    const int result = pthread_mutex_destroy(mutex);
+    stream_mutexes -= result == 0;
+    return result;
+}
+
+static int stream_condition_init(pthread_cond_t *condition,
+                                 const pthread_condattr_t *attributes)
+{
+    if (++condition_initializations == fail_condition_init) {
+        return EAGAIN;
+    }
+    const int result = pthread_cond_init(condition, attributes);
+    stream_conditions += result == 0;
+    return result;
+}
+
+int stream_condition_destroy(pthread_cond_t *condition)
+{
+    const int result = pthread_cond_destroy(condition);
+    stream_conditions -= result == 0;
+    return result;
 }
 
 static uint64_t capabilities(struct bladerf *dev)
@@ -675,9 +724,12 @@ int main(int argc, char **argv)
         return failures != 0;
     }
     if (argc == 2 && (strcmp(argv[1], "--init-transfer-failures") == 0 ||
-                     strcmp(argv[1], "--init-host-allocations") == 0)) {
+                     strcmp(argv[1], "--init-host-allocations") == 0 ||
+                     strcmp(argv[1], "--init-resource-failures") == 0)) {
+        const bool resource_failures =
+            strcmp(argv[1], "--init-resource-failures") == 0;
         const bool host_failures =
-            strcmp(argv[1], "--init-host-allocations") == 0;
+            resource_failures || strcmp(argv[1], "--init-host-allocations") == 0;
         const struct backend_fns init_fns = {
             .init_stream = init_backend, .deinit_stream = deinit_backend,
         };
@@ -696,7 +748,11 @@ int main(int argc, char **argv)
                     allocations = 9;
                 }
             }
-            for (unsigned int failure = 0; failure <= allocations; ++failure) {
+            unsigned int cases = allocations;
+            if (resource_failures && public_api) {
+                cases += 2;
+            }
+            for (unsigned int failure = 0; failure <= cases; ++failure) {
                 fflush(NULL);
                 const pid_t child = fork();
                 if (child < 0) {
@@ -706,7 +762,9 @@ int main(int argc, char **argv)
                     struct bladerf_stream *initialized = NULL;
                     transfer_allocations = live_transfers = 0;
                     stream_allocations = host_allocations = 0;
-                    if (host_failures) {
+                    if (resource_failures && failure > allocations) {
+                        fail_condition_init = failure - allocations;
+                    } else if (host_failures) {
                         fail_host_allocation = failure;
                     } else {
                         fail_transfer = failure;
@@ -732,12 +790,17 @@ int main(int argc, char **argv)
                     if (failure != 0) {
                         expected = BLADERF_ERR_MEM;
                     }
+                    if (resource_failures && failure > allocations) {
+                        expected = BLADERF_ERR_UNEXPECTED;
+                    }
                     printf("init public=%u allocation=%u result=%d live=%u "
-                           "host=%u\n", public_api, failure, result,
-                           live_transfers, stream_allocations);
+                           "host=%u mutexes=%u conditions=%u\n", public_api,
+                           failure, result, live_transfers, stream_allocations,
+                           stream_mutexes, stream_conditions);
                     fflush(NULL);
                     _exit(result != expected || live_transfers != 0 ||
-                          stream_allocations != 0);
+                          stream_allocations != 0 || (resource_failures &&
+                          (stream_mutexes != 0 || stream_conditions != 0)));
                 }
                 int child_status;
                 if (waitpid(child, &child_status, 0) != child) {
