@@ -367,3 +367,59 @@ diff --git a/ad9361/sw/ad9361.c b/ad9361/sw/ad9361.c
 @@ -2562,1 +2562,1 @@
 -	int32_t ret;
 +	int32_t ret = 0;
+
+diff --git a/ad9361/sw/ad9361.c b/ad9361/sw/ad9361.c
+--- a/ad9361/sw/ad9361.c
++++ b/ad9361/sw/ad9361.c
+@@ -2540,7 +2540,7 @@
+-	ad9361_spi_write(phy->spi, REG_RX_TIA_CONFIG, reg1DB);
+-	ad9361_spi_write(phy->spi, REG_TIA1_C_LSB, reg1DC);
+-	ad9361_spi_write(phy->spi, REG_TIA1_C_MSB, reg1DD);
+-	ad9361_spi_write(phy->spi, REG_TIA2_C_LSB, reg1DE);
+-	ad9361_spi_write(phy->spi, REG_TIA2_C_MSB, reg1DF);
+-
+-	return 0;
++	ret = ad9361_spi_write(phy->spi, REG_RX_TIA_CONFIG, reg1DB);
++	ret |= ad9361_spi_write(phy->spi, REG_TIA1_C_LSB, reg1DC);
++	ret |= ad9361_spi_write(phy->spi, REG_TIA1_C_MSB, reg1DD);
++	ret |= ad9361_spi_write(phy->spi, REG_TIA2_C_LSB, reg1DE);
++	ret |= ad9361_spi_write(phy->spi, REG_TIA2_C_MSB, reg1DF);
++
++	return ret;
+
+diff --git a/ad9361/sw/ad9361.c b/ad9361/sw/ad9361.c
+--- a/ad9361/sw/ad9361.c
++++ b/ad9361/sw/ad9361.c
+@@ -2501,4 +2501,11 @@
+-
+-	uint8_t reg1EB = ad9361_spi_read(phy->spi, REG_RX_BBF_C3_MSB);
+-	uint8_t reg1EC = ad9361_spi_read(phy->spi, REG_RX_BBF_C3_LSB);
+-	uint8_t reg1E6 = ad9361_spi_read(phy->spi, REG_RX_BBF_R2346);
++	int32_t ret;
++
++	int32_t reg1EB = ad9361_spi_read(phy->spi, REG_RX_BBF_C3_MSB);
++	if (reg1EB < 0)
++		return reg1EB;
++	int32_t reg1EC = ad9361_spi_read(phy->spi, REG_RX_BBF_C3_LSB);
++	if (reg1EC < 0)
++		return reg1EC;
++	int32_t reg1E6 = ad9361_spi_read(phy->spi, REG_RX_BBF_R2346);
++	if (reg1E6 < 0)
++		return reg1E6;
+
+diff --git a/ad9361/sw/ad9361.c b/ad9361/sw/ad9361.c
+--- a/ad9361/sw/ad9361.c
++++ b/ad9361/sw/ad9361.c
+@@ -2355,3 +2355,9 @@
+-	uint8_t c3_msb = ad9361_spi_read(phy->spi, REG_RX_BBF_C3_MSB);
+-	uint8_t c3_lsb = ad9361_spi_read(phy->spi, REG_RX_BBF_C3_LSB);
+-	uint8_t r2346 = ad9361_spi_read(phy->spi, REG_RX_BBF_R2346);
++	int32_t c3_msb = ad9361_spi_read(phy->spi, REG_RX_BBF_C3_MSB);
++	if (c3_msb < 0)
++		return c3_msb;
++	int32_t c3_lsb = ad9361_spi_read(phy->spi, REG_RX_BBF_C3_LSB);
++	if (c3_lsb < 0)
++		return c3_lsb;
++	int32_t r2346 = ad9361_spi_read(phy->spi, REG_RX_BBF_R2346);
++	if (r2346 < 0)
++		return r2346;

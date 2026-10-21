@@ -2829,7 +2829,8 @@ TEST(TEST_LIBBLADERF, gain_mode_failures)
                                "--tx-calibration-status", "--gain-errors",
                                "--tracking-errors", "--retune-errors",
                                "--tx-calibration-poll", "--bandwidth-errors",
-                               "--spi-disconnect"}) {
+                               "--spi-disconnect",
+                               "--bandwidth-calibration-errors"}) {
         std::string command = "\"" BLADERF_TEST_GAIN_MODE_FAILURES "\" ";
         command += option;
 #ifdef BLADERF_TEST_VALGRIND
