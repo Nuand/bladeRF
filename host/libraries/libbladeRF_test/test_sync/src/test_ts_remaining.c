@@ -42,6 +42,23 @@ static struct bladerf_sync *disconnect_sync;
 static bool disconnect_released;
 static unsigned int disconnect_runs;
 static unsigned int unexpected_submissions;
+static struct bladerf_sync *startup_sync;
+static int startup_error;
+static unsigned int startup_runs;
+static bool startup_observed;
+static bool startup_released;
+
+static void *startup_worker(void *argument)
+{
+    struct bladerf_sync *sync = argument;
+    MUTEX_LOCK(&sync->worker->request_lock);
+    while (!startup_released) {
+        pthread_cond_wait(&sync->worker->requests_pending,
+                           &sync->worker->request_lock);
+    }
+    MUTEX_UNLOCK(&sync->worker->request_lock);
+    return sync_worker_task(sync);
+}
 
 struct deadline_wake {
     struct bladerf_sync *sync;
@@ -93,6 +110,26 @@ static void *wake_deadline_buffer(void *argument)
 
 static int buffer_wait(COND *condition, MUTEX *lock, unsigned int timeout_ms)
 {
+    if (startup_sync != NULL &&
+        condition == &startup_sync->worker->state_changed) {
+        MUTEX_UNLOCK(lock);
+        MUTEX_LOCK(&startup_sync->worker->request_lock);
+        startup_released = true;
+        COND_SIGNAL(&startup_sync->worker->requests_pending);
+        MUTEX_UNLOCK(&startup_sync->worker->request_lock);
+        for (unsigned int wait = 0; wait < 1000; ++wait) {
+            MUTEX_LOCK(lock);
+            if (startup_sync->worker->state == SYNC_WORKER_STATE_IDLE &&
+                startup_sync->worker->err_code != 0) {
+                startup_observed = true;
+                return 0;
+            }
+            MUTEX_UNLOCK(lock);
+            usleep(1000);
+        }
+        MUTEX_LOCK(lock);
+        return THREAD_TIMEOUT;
+    }
     if (disconnect_sync != NULL &&
         condition == &disconnect_sync->buf_mgmt.buf_ready) {
         MUTEX_LOCK(&disconnect_sync->worker->request_lock);
@@ -123,6 +160,10 @@ int async_run_stream(struct bladerf_stream *stream, bladerf_channel_layout layou
     struct bladerf_sync *sync = reorder_sync;
     (void)stream;
     (void)layout;
+    if (startup_sync != NULL) {
+        ++startup_runs;
+        return startup_error;
+    }
     if (disconnect_sync != NULL) {
         ++disconnect_runs;
         MUTEX_LOCK(&sync->worker->request_lock);
@@ -163,6 +204,81 @@ int async_run_stream(struct bladerf_stream *stream, bladerf_channel_layout layou
 
 int main(int argc, char **argv)
 {
+    if (argc == 2 && strcmp(argv[1], "--startup-error") == 0) {
+        const int errors[] = {BLADERF_ERR_NODEV, BLADERF_ERR_IO,
+                               BLADERF_ERR_MEM, BLADERF_ERR_UNEXPECTED};
+        unsigned int failures = 0;
+        alarm(10);
+        for (unsigned int direction = 0; direction < 2; ++direction) {
+            for (unsigned int i = 0; i < ARRAY_SIZE(errors); ++i) {
+                struct bladerf_sync sync = { .dev = NULL };
+                struct bladerf_stream stream = { .state = STREAM_IDLE };
+                struct sync_worker worker = { .stream = &stream };
+                uint8_t storage[2][8192] = { { 0 } };
+                void *buffers[] = { storage[0], storage[1] };
+                size_t lengths[] = { 2048, 2048 };
+                sync_buffer_status states[] = {
+                    SYNC_BUFFER_EMPTY, SYNC_BUFFER_EMPTY,
+                };
+                int16_t samples[2] = { 0 };
+                MUTEX_INIT(&sync.lock);
+                MUTEX_INIT(&sync.buf_mgmt.lock);
+                COND_INIT(&sync.buf_mgmt.buf_ready);
+                MUTEX_INIT(&worker.state_lock);
+                MUTEX_INIT(&worker.request_lock);
+                COND_INIT(&worker.state_changed);
+                COND_INIT(&worker.requests_pending);
+                sync.initialized = true;
+                sync.worker = &worker;
+                sync.state = SYNC_STATE_START_WORKER;
+                sync.stream_config.layout = BLADERF_RX_X1;
+                if (direction == 1) sync.stream_config.layout = BLADERF_TX_X1;
+                sync.stream_config.format = BLADERF_FORMAT_SC16_Q11;
+                sync.stream_config.samples_per_buffer = 2048;
+                sync.stream_config.bytes_per_sample = 4;
+                sync.stream_config.num_xfers = 1;
+                sync.meta.samples_per_ts = 1;
+                sync.buf_mgmt.num_buffers = 2;
+                sync.buf_mgmt.buffers = buffers;
+                sync.buf_mgmt.actual_lengths = lengths;
+                sync.buf_mgmt.status = states;
+                worker.state = SYNC_WORKER_STATE_IDLE;
+                startup_sync = &sync;
+                startup_error = errors[i];
+                startup_runs = 0;
+                startup_observed = false;
+                startup_released = false;
+                if (THREAD_CREATE(&worker.thread, startup_worker, &sync) != 0) {
+                    return 1;
+                }
+                int result;
+                if (direction == 0) {
+                    result = sync_rx(&sync, samples, 1, NULL, 100);
+                } else {
+                    result = sync_tx(&sync, samples, 1, NULL, 100);
+                }
+                sync_worker_submit_request(&worker, SYNC_WORKER_STOP);
+                THREAD_JOIN(worker.thread, NULL);
+                const bool passed = result == errors[i] && startup_observed &&
+                                    startup_runs == 1 && worker.err_code == 0;
+                printf("startup-error direction=%u error=%d result=%d "
+                       "observed=%u runs=%u remaining_error=%d passed=%u\n",
+                       direction, errors[i], result, startup_observed,
+                       startup_runs, worker.err_code, passed);
+                failures += !passed;
+                pthread_cond_destroy(&worker.requests_pending);
+                pthread_cond_destroy(&worker.state_changed);
+                MUTEX_DESTROY(&worker.request_lock);
+                MUTEX_DESTROY(&worker.state_lock);
+                pthread_cond_destroy(&sync.buf_mgmt.buf_ready);
+                MUTEX_DESTROY(&sync.buf_mgmt.lock);
+                MUTEX_DESTROY(&sync.lock);
+            }
+        }
+        printf("startup-error cases=%zu failures=%u\n",
+               2 * ARRAY_SIZE(errors), failures);
+        return failures != 0 || unexpected_submissions != 0;
+    }
     if (argc == 2 && strcmp(argv[1], "--packet-bounds") == 0) {
         const struct {
             unsigned int direction, length, capacity, received;
