@@ -202,6 +202,8 @@ static int16_t samples[2048];
 static unsigned int submissions, waits, unnecessary_waits, stale_flags;
 static bool stop_on_start, stop_without_callback;
 static bool startup_completion, fail_first_submission;
+static bool event_failures;
+static int event_error;
 static unsigned int disconnect_stage;
 static int16_t startup_samples[3][2048];
 static void *startup_buffers[] = {
@@ -386,7 +388,7 @@ static int LIBUSB_CALL submit_transfer_mock(struct libusb_transfer *transfer)
 static void *finish_stream(void *unused)
 {
     (void)unused;
-    if (startup_completion || disconnect_stage != 0) {
+    if (startup_completion || disconnect_stage != 0 || event_failures) {
         struct lusb_stream_data *data = active_stream->backend_data;
         pthread_mutex_lock(&event_lock);
         for (size_t i = 0; i < data->num_transfers; ++i) {
@@ -427,6 +429,24 @@ static int handle_completed_mock(libusb_context *context, struct timeval *timeou
     (void)context;
     (void)timeout;
     ++waits;
+    if (event_failures) {
+        if (waits == 1 && event_error != 0) {
+            return event_error;
+        }
+        if (waits == 2 && event_error == LIBUSB_ERROR_IO) {
+            return LIBUSB_ERROR_NO_MEM;
+        }
+        if (stop_without_callback) {
+            if (event_error == 0 || event_error == LIBUSB_ERROR_INTERRUPTED) {
+                bladerf_submit_stream_buffer(active_stream,
+                                              BLADERF_STREAM_SHUTDOWN, 0);
+            }
+            usleep(1000);
+        } else {
+            finish_stream(NULL);
+        }
+        return 0;
+    }
     if (submit_cancel_race) {
         pthread_mutex_lock(&submit_gate);
         while (producer_done == 0) {
@@ -562,6 +582,82 @@ int main(int argc, char **argv)
     MUTEX_INIT(&stream.lock);
     COND_INIT(&stream.can_submit_buffer);
     unsigned int failures = 0;
+    if (argc == 2 && strcmp(argv[1], "--event-failures") == 0) {
+        const struct backend_fns stream_fns = {
+            .stream = stream_backend, .submit_stream_buffer = submit_backend,
+        };
+        const struct board_fns board = {
+            .stream = async_run_stream, .submit_stream_buffer = submit_board,
+        };
+        const struct {
+            bladerf_channel_layout layout;
+            unsigned int active;
+            bool drain;
+        } profiles[] = {
+            {BLADERF_TX_X1, 0, false},
+            {BLADERF_TX_X1, 1, false}, {BLADERF_TX_X1, 2, false},
+            {BLADERF_RX_X1, 1, false}, {BLADERF_RX_X1, 2, false},
+            {BLADERF_TX_X1, 1, true}, {BLADERF_TX_X1, 2, true},
+        };
+        const int errors[] = {LIBUSB_ERROR_IO, LIBUSB_ERROR_NO_MEM,
+                              LIBUSB_ERROR_INTERRUPTED, 0};
+        const int expected[] = {BLADERF_ERR_IO, BLADERF_ERR_MEM, 0, 0};
+        const struct rlimit no_core = {0, 0};
+        setrlimit(RLIMIT_CORE, &no_core);
+        dev.backend = &stream_fns;
+        dev.board = &board;
+        COND_INIT(&stream.stream_started);
+        event_failures = true;
+        for (unsigned int profile = 0; profile < ARRAY_SIZE(profiles); ++profile) {
+            for (unsigned int reason = 0; reason < ARRAY_SIZE(errors); ++reason) {
+                fflush(NULL);
+                const pid_t child = fork();
+                if (child < 0) {
+                    return 1;
+                }
+                if (child == 0) {
+                    stop_without_callback = profiles[profile].active == 0;
+                    event_error = errors[reason];
+                    if (profiles[profile].active != 0) {
+                        data.num_transfers = profiles[profile].active;
+                    }
+                    data.num_avail = data.num_transfers;
+                    stream.buffers = startup_buffers;
+                    stream.transfer_timeout = 0;
+                    if (profiles[profile].drain) {
+                        stream.drain_on_shutdown = true;
+                        stream.transfer_timeout = 1000;
+                    }
+                    alarm(3);
+                    const int result = bladerf_stream(&stream,
+                                                      profiles[profile].layout);
+                    alarm(0);
+                    const bool canceled = expected[reason] == 0 ||
+                        cancellations == profiles[profile].active;
+                    printf("event-failure profile=%u reason=%u result=%d "
+                           "state=%d available=%zu canceled=%u\n", profile,
+                           reason, result, stream.state, data.num_avail,
+                           cancellations);
+                    fflush(NULL);
+                    _exit(result != expected[reason] || !canceled ||
+                          stream.state != STREAM_DONE ||
+                          data.num_avail != data.num_transfers);
+                }
+                int child_status;
+                if (waitpid(child, &child_status, 0) != child) {
+                    return 1;
+                }
+                printf("event-failure profile=%u reason=%u child_status=%d\n",
+                       profile, reason, child_status);
+                failures += !WIFEXITED(child_status) ||
+                            WEXITSTATUS(child_status) != 0;
+            }
+        }
+        pthread_cond_destroy(&stream.stream_started);
+        pthread_cond_destroy(&stream.can_submit_buffer);
+        MUTEX_DESTROY(&stream.lock);
+        return failures != 0;
+    }
     if (argc == 2 && strcmp(argv[1], "--submit-cancel-race") == 0) {
         const struct backend_fns submit_fns = {
             .stream = stream_backend, .submit_stream_buffer = submit_backend,

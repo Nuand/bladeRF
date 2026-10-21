@@ -1463,6 +1463,16 @@ static int lusb_stream(void *driver, struct bladerf_stream *stream,
             log_warning("unexpected value from events processing: "
                         "%d: %s\n", status, libusb_error_name(status));
             status = error_conv(status);
+            MUTEX_LOCK(&stream->lock);
+            if (stream->error_code == 0) {
+                stream->error_code = status;
+            }
+            stream->state = STREAM_SHUTTING_DOWN;
+            cancel_all_transfers(stream);
+            if (stream_data->num_avail == stream_data->num_transfers) {
+                stream->state = STREAM_DONE;
+            }
+            MUTEX_UNLOCK(&stream->lock);
         }
     }
 
