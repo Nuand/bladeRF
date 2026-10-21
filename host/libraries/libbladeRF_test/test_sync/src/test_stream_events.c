@@ -24,6 +24,8 @@
  */
 
 #include <libusb.h>
+#include <sys/resource.h>
+#include <sys/wait.h>
 #include "thread.h"
 static int submit_wait(pthread_cond_t *condition, pthread_mutex_t *mutex);
 static int submit_timed_wait(pthread_cond_t *condition, pthread_mutex_t *mutex,
@@ -41,6 +43,10 @@ void lock_events_mock(libusb_context *context);
 void unlock_events_mock(libusb_context *context);
 static int handle_completed_mock(libusb_context *context, struct timeval *timeout,
                                   int *completed);
+static struct libusb_transfer *LIBUSB_CALL allocate_transfer_mock(int packets);
+static void LIBUSB_CALL free_transfer_mock(struct libusb_transfer *transfer);
+#define libusb_alloc_transfer allocate_transfer_mock
+#define libusb_free_transfer free_transfer_mock
 #define libusb_lock_events lock_events_mock
 #define libusb_unlock_events unlock_events_mock
 #define libusb_submit_transfer submit_transfer_mock
@@ -51,6 +57,49 @@ static int handle_completed_mock(libusb_context *context, struct timeval *timeou
 #include "streaming/async.c"
 #include "bladerf.c"
 #include "streaming/sync.c"
+#undef libusb_alloc_transfer
+#undef libusb_free_transfer
+
+static unsigned int transfer_allocations, fail_transfer, live_transfers;
+
+static struct libusb_transfer *LIBUSB_CALL allocate_transfer_mock(int packets)
+{
+    if (++transfer_allocations == fail_transfer) {
+        return NULL;
+    }
+    struct libusb_transfer *transfer = libusb_alloc_transfer(packets);
+    if (transfer != NULL) {
+        ++live_transfers;
+    }
+    return transfer;
+}
+
+static void LIBUSB_CALL free_transfer_mock(struct libusb_transfer *transfer)
+{
+    if (transfer != NULL) {
+        --live_transfers;
+    }
+    libusb_free_transfer(transfer);
+}
+
+static int init_backend(struct bladerf_stream *stream, size_t transfers)
+{
+    return lusb_init_stream(NULL, stream, transfers);
+}
+
+static void deinit_backend(struct bladerf_stream *stream)
+{
+    lusb_deinit_stream(NULL, stream);
+}
+
+static int firmware_version(struct bladerf *dev, struct bladerf_version *version)
+{
+    (void)dev;
+    version->major = 2;
+    version->minor = 6;
+    version->patch = 0;
+    return 0;
+}
 
 static pthread_mutex_t event_lock = PTHREAD_MUTEX_INITIALIZER;
 static struct libusb_transfer *pending;
@@ -377,6 +426,68 @@ int main(int argc, char **argv)
     MUTEX_INIT(&stream.lock);
     COND_INIT(&stream.can_submit_buffer);
     unsigned int failures = 0;
+    if (argc == 2 && strcmp(argv[1], "--init-transfer-failures") == 0) {
+        const struct backend_fns init_fns = {
+            .init_stream = init_backend, .deinit_stream = deinit_backend,
+        };
+        const struct board_fns board = {
+            .init_stream = async_init_stream, .get_fw_version = firmware_version,
+        };
+        const struct rlimit no_core = {0, 0};
+        setrlimit(RLIMIT_CORE, &no_core);
+        dev.backend = &init_fns;
+        dev.board = &board;
+        for (unsigned int public_api = 0; public_api < 2; ++public_api) {
+            for (fail_transfer = 0; fail_transfer <= 4; ++fail_transfer) {
+                fflush(NULL);
+                const pid_t child = fork();
+                if (child < 0) {
+                    return 1;
+                }
+                if (child == 0) {
+                    struct bladerf_stream *initialized = NULL;
+                    transfer_allocations = live_transfers = 0;
+                    MUTEX_INIT(&dev.lock);
+                    int result;
+                    if (public_api) {
+                        result = bladerf_init_stream(&initialized, &dev,
+                            callback, NULL, 4, BLADERF_FORMAT_SC16_Q11,
+                            8192, 4, NULL);
+                        if (result == 0) {
+                            async_deinit_stream(initialized);
+                        }
+                    } else {
+                        stream.backend_data = NULL;
+                        result = lusb_init_stream(NULL, &stream, 4);
+                        if (result == 0) {
+                            lusb_deinit_stream(NULL, &stream);
+                        }
+                    }
+                    MUTEX_DESTROY(&dev.lock);
+                    int expected = 0;
+                    if (fail_transfer != 0) {
+                        expected = BLADERF_ERR_MEM;
+                    }
+                    printf("init public=%u allocation=%u result=%d live=%u\n",
+                           public_api, fail_transfer, result, live_transfers);
+                    fflush(NULL);
+                    _exit(result != expected || live_transfers != 0);
+                }
+                int child_status;
+                if (waitpid(child, &child_status, 0) != child) {
+                    return 1;
+                }
+                const bool passed = WIFEXITED(child_status) &&
+                                    WEXITSTATUS(child_status) == 0;
+                printf("init public=%u allocation=%u child_status=%d\n",
+                       public_api, fail_transfer, child_status);
+                failures += !passed;
+            }
+        }
+        pthread_cond_destroy(&stream.can_submit_buffer);
+        MUTEX_DESTROY(&stream.lock);
+        return failures != 0;
+    }
     if (argc == 2 && strcmp(argv[1], "--sync-startup") == 0) {
         const struct backend_fns submit_fns = {
             .submit_stream_buffer = submit_backend,

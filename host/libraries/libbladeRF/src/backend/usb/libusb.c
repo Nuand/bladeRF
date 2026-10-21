@@ -1324,12 +1324,11 @@ static int lusb_init_stream(void *driver, struct bladerf_stream *stream,
             /* Note: <= 0 not appropriate as we're dealing
              *       with an unsigned index */
             while (i > 0) {
-                if (--i) {
-                    libusb_free_transfer(stream_data->transfers[i]);
-                    stream_data->transfers[i] = NULL;
-                    stream_data->transfer_status[i] = TRANSFER_UNINITIALIZED;
-                    stream_data->num_avail--;
-                }
+                --i;
+                libusb_free_transfer(stream_data->transfers[i]);
+                stream_data->transfers[i] = NULL;
+                stream_data->transfer_status[i] = TRANSFER_UNINITIALIZED;
+                stream_data->num_avail--;
             }
 
             status = BLADERF_ERR_MEM;
@@ -1526,6 +1525,10 @@ static int lusb_deinit_stream(void *driver, struct bladerf_stream *stream)
 {
     size_t i;
     struct lusb_stream_data *stream_data = stream->backend_data;
+
+    if (stream_data == NULL) {
+        return 0;
+    }
 
     for (i = 0; i < stream_data->num_transfers; i++) {
         libusb_free_transfer(stream_data->transfers[i]);
