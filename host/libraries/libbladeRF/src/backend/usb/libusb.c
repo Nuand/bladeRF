@@ -951,6 +951,9 @@ static int lusb_control_transfer(void *driver,
         status = 0;
     } else {
         log_debug("%s failed: status = %d\n", __FUNCTION__, status);
+        if (status == 0) {
+            status = LIBUSB_ERROR_IO;
+        }
     }
 
     return error_conv(status);
