@@ -1171,3 +1171,10 @@ index 3c88529..f4f7385 100644
  };
  
  struct axiadc_chip_info {
+
+diff --git a/ad9361/sw/ad9361.c b/ad9361/sw/ad9361.c
+--- a/ad9361/sw/ad9361.c
++++ b/ad9361/sw/ad9361.c
+@@ -2958 +2958 @@
+-	uint8_t __rx_phase = 0, reg_inv_bits = 0, val, decim;
++	uint8_t __rx_phase = 0, reg_inv_bits = 0, val = 0, decim;

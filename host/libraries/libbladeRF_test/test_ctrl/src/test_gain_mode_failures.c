@@ -30,6 +30,8 @@
 static uint8_t registers[1024];
 static unsigned int operations, fail_operation;
 static int operation_error;
+static bool tx_calibration;
+static int calibration_error;
 
 const char *bladerf_strerror(int error)
 {
@@ -60,8 +62,15 @@ int __wrap_spi_write(struct spi_device *spi, uint16_t command,
         return operation_error;
     }
     unsigned int address = command & 0x3ff;
+    if (tx_calibration && address == REG_CALIBRATION_CTRL &&
+        calibration_error != 0) {
+        return calibration_error;
+    }
     for (unsigned int i = 0; i < length; ++i) {
         registers[address--] = buffer[i];
+    }
+    if (tx_calibration && (command & 0x3ff) == REG_CALIBRATION_CTRL) {
+        registers[REG_CALIBRATION_CTRL] = 0;
     }
     return 0;
 }
@@ -69,13 +78,16 @@ int __wrap_spi_write(struct spi_device *spi, uint16_t command,
 uint32_t __wrap_clk_get_rate(struct ad9361_rf_phy *phy,
                              struct refclk_scale *clock)
 {
+    if (tx_calibration) {
+        return 56000000;
+    }
     if (clock->source == RX_SAMPL_CLK) {
         return 30720000;
     }
     return 61440000;
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
     struct ad9361_phy_platform_data pdata = { .rx2tx2 = false };
     struct spi_device spi = { .userdata = NULL };
@@ -96,6 +108,26 @@ int main(void)
     for (unsigned int i = 0; i < NUM_AD9361_CLKS; ++i) {
         scales[i].source = i;
         phy.ref_clk_scale[i] = &scales[i];
+    }
+    if (argc == 2 && strcmp(argv[1], "--tx-calibration-errors") == 0) {
+        tx_calibration = true;
+        phy.current_rx_bw_Hz = 56000000;
+        phy.current_tx_bw_Hz = 56000000;
+        for (unsigned int i = 0; i < ARRAY_SIZE(errors); ++i) {
+            memset(registers, 0, sizeof(registers));
+            registers[REG_QUAD_CAL_STATUS_TX1] = TX1_LO_CONV | TX1_SSB_CONV;
+            registers[REG_QUAD_CAL_STATUS_TX2] = TX1_LO_CONV | TX1_SSB_CONV;
+            phy.last_tx_quad_cal_phase = 31;
+            operations = 0;
+            calibration_error = errors[i];
+            const int result = ad9361_do_calib(&phy, TX_QUAD_CAL, -1);
+            printf("TX calibration error=%d result=%d operations=%u\n",
+                   errors[i], result, operations);
+            if (errors[i] == 0 && result != 0) {
+                ++failures;
+            }
+        }
+        return failures != 0;
     }
     for (unsigned int layout = 0; layout < 3; ++layout) {
         pdata.rx2tx2 = layout == 0;
