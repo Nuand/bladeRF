@@ -35,9 +35,15 @@ static int LIBUSB_CALL close_release(libusb_device_handle *handle,
                                      int interface);
 static void LIBUSB_CALL close_handle(libusb_device_handle *handle);
 static void LIBUSB_CALL close_context(libusb_context *context);
+static int LIBUSB_CALL control_reply(libusb_device_handle *handle,
+                                     uint8_t type, uint8_t request,
+                                     uint16_t value, uint16_t index,
+                                     unsigned char *data, uint16_t length,
+                                     unsigned int timeout);
 #define libusb_release_interface close_release
 #define libusb_close close_handle
 #define libusb_exit close_context
+#define libusb_control_transfer control_reply
 #define log_write close_log_write
 #include "backend/usb/libusb.c"
 static int fpga_poll_sleep(useconds_t delay);
@@ -55,6 +61,7 @@ static unsigned int retunes, rffe_reads, rffe_writes, resets, errors;
 static bool reset_failure;
 static unsigned int released, closed, exited, settings, deinitialized;
 static bool fpga_initialized;
+static int control_length;
 static unsigned int fpga_queries, fpga_polls;
 static const struct fpga_progress_case {
     int setting_status, begin_status, begin_result, bulk_status;
@@ -62,6 +69,25 @@ static const struct fpga_progress_case {
     int response, query_status, expected;
     unsigned int expected_queries;
 } *fpga_case;
+
+static int LIBUSB_CALL control_reply(libusb_device_handle *handle,
+                                     uint8_t type, uint8_t request,
+                                     uint16_t value, uint16_t index,
+                                     unsigned char *data, uint16_t length,
+                                     unsigned int timeout)
+{
+    (void)request;
+    (void)value;
+    (void)index;
+    (void)timeout;
+    if (handle == NULL || control_length > length) {
+        return LIBUSB_ERROR_INVALID_PARAM;
+    }
+    if (control_length > 0 && (type & LIBUSB_ENDPOINT_IN)) {
+        memset(data, 0, (size_t)control_length);
+    }
+    return control_length;
+}
 
 static int fpga_poll_sleep(useconds_t delay)
 {
@@ -232,6 +258,49 @@ const struct controller_fns rfic_fpga_control = {
 
 int main(int argc, char **argv)
 {
+    if (argc == 2 && strcmp(argv[1], "--control-progress") == 0) {
+        const unsigned int lengths[] = {0, 1, 4, 16};
+        const int errors[] = {LIBUSB_ERROR_IO, LIBUSB_ERROR_NO_DEVICE,
+            LIBUSB_ERROR_TIMEOUT, LIBUSB_ERROR_ACCESS, LIBUSB_ERROR_PIPE};
+        const usb_direction directions[] = {
+            USB_DIR_DEVICE_TO_HOST, USB_DIR_HOST_TO_DEVICE,
+        };
+        struct bladerf_lusb backend = {
+            .handle = (libusb_device_handle *)&backend,
+        };
+        unsigned char buffer[16] = {0};
+        unsigned int failures = 0, cases = 0;
+        for (unsigned int direction = 0; direction < ARRAY_SIZE(directions);
+             ++direction) {
+            for (unsigned int size = 0; size < ARRAY_SIZE(lengths); ++size) {
+                const unsigned int length = lengths[size];
+                for (unsigned int reply = 0;
+                     reply <= length + ARRAY_SIZE(errors); ++reply) {
+                    control_length = (int)reply;
+                    if (reply > length) {
+                        control_length = errors[reply - length - 1];
+                    }
+                    const int result = lusb_control_transfer(&backend,
+                        USB_TARGET_DEVICE, USB_REQUEST_VENDOR,
+                        directions[direction], BLADE_USB_CMD_QUERY_FPGA_STATUS,
+                        0, 0, buffer, length, 1000);
+                    bool passed = result < 0;
+                    if (control_length == (int)length) {
+                        passed = result == 0;
+                    } else if (control_length < 0) {
+                        passed = result == error_conv(control_length);
+                    }
+                    printf("control-progress direction=%u length=%u "
+                           "reply=%d result=%d passed=%u\n", direction, length,
+                           control_length, result, passed);
+                    failures += !passed;
+                    ++cases;
+                }
+            }
+        }
+        printf("control-progress cases=%u failures=%u\n", cases, failures);
+        return failures != 0;
+    }
     if (argc == 2 && strcmp(argv[1], "--fpga-progress") == 0) {
         const struct fpga_progress_case cases[] = {
             {.ready_at = 1, .response = 1, .expected_queries = 1},
