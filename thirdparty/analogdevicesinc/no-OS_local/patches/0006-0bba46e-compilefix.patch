@@ -210,3 +210,53 @@ diff --git a/ad9361/sw/ad9361.c b/ad9361/sw/ad9361.c
 +++ b/ad9361/sw/ad9361.c
 @@ -3163,0 +3164,1 @@
 +	int32_t ret = 0;
+
+diff --git a/ad9361/sw/ad9361.c b/ad9361/sw/ad9361.c
+--- a/ad9361/sw/ad9361.c
++++ b/ad9361/sw/ad9361.c
+@@ -6898,2 +6898,4 @@
+-			ad9361_rfpll_int_set_rate(phy->ref_clk_scale[RX_RFPLL_INT], rate,
+-					phy->clks[phy->ref_clk_scale[RX_RFPLL_INT]->parent_source]->rate);
++			ret = ad9361_rfpll_int_set_rate(phy->ref_clk_scale[RX_RFPLL_INT], rate,
++					phy->clks[phy->ref_clk_scale[RX_RFPLL_INT]->parent_source]->rate);
++			if (ret < 0)
++				return ret;
+@@ -6913,2 +6915,4 @@
+-			ad9361_rfpll_int_set_rate(phy->ref_clk_scale[TX_RFPLL_INT], rate,
+-					phy->clks[phy->ref_clk_scale[TX_RFPLL_INT]->parent_source]->rate);
++			ret = ad9361_rfpll_int_set_rate(phy->ref_clk_scale[TX_RFPLL_INT], rate,
++					phy->clks[phy->ref_clk_scale[TX_RFPLL_INT]->parent_source]->rate);
++			if (ret < 0)
++				return ret;
+
+diff --git a/ad9361/sw/ad9361.c b/ad9361/sw/ad9361.c
+--- a/ad9361/sw/ad9361.c
++++ b/ad9361/sw/ad9361.c
+@@ -1199,1 +1199,3 @@
+-		if (state == done_state)
++		if (state < 0)
++			return state;
++		if ((uint32_t)state == done_state)
+
+diff --git a/ad9361/sw/ad9361.c b/ad9361/sw/ad9361.c
+--- a/ad9361/sw/ad9361.c
++++ b/ad9361/sw/ad9361.c
+@@ -1195,1 +1195,1 @@
+-	uint32_t state;
++	int32_t state;
+
+diff --git a/ad9361/sw/util.c b/ad9361/sw/util.c
+--- a/ad9361/sw/util.c
++++ b/ad9361/sw/util.c
+@@ -158,1 +158,3 @@
+-				ad9361_rfpll_set_rate(clk_priv, round_rate);
++				ret = ad9361_rfpll_set_rate(clk_priv, round_rate);
++				if (ret < 0)
++					return ret;
+
+diff --git a/ad9361/sw/util.c b/ad9361/sw/util.c
+--- a/ad9361/sw/util.c
++++ b/ad9361/sw/util.c
+@@ -126,1 +126,1 @@
+-	int32_t i;
++	int32_t i, ret;
