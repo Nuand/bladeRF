@@ -24,6 +24,7 @@
  */
 
 #include <libusb.h>
+#include <stdlib.h>
 #include <sys/resource.h>
 #include <sys/wait.h>
 #include "thread.h"
@@ -56,10 +57,10 @@ static void stream_free(void *allocation);
 #define libusb_cancel_transfer cancel_transfer_mock
 #define libusb_handle_events_timeout handle_events_mock
 #define libusb_handle_events_timeout_completed handle_completed_mock
-#include "backend/usb/libusb.c"
 #define malloc stream_malloc
 #define calloc stream_calloc
 #define free stream_free
+#include "backend/usb/libusb.c"
 #include "streaming/async.c"
 #undef malloc
 #undef calloc
@@ -71,10 +72,14 @@ static void stream_free(void *allocation);
 
 static unsigned int transfer_allocations, fail_transfer, live_transfers;
 static unsigned int stream_allocations;
+static unsigned int host_allocations, fail_host_allocation;
 static uint64_t stream_capabilities;
 
 static void *stream_malloc(size_t bytes)
 {
+    if (++host_allocations == fail_host_allocation) {
+        return NULL;
+    }
     void *allocation = malloc(bytes);
     stream_allocations += allocation != NULL;
     return allocation;
@@ -82,6 +87,9 @@ static void *stream_malloc(size_t bytes)
 
 static void *stream_calloc(size_t count, size_t bytes)
 {
+    if (++host_allocations == fail_host_allocation) {
+        return NULL;
+    }
     void *allocation = calloc(count, bytes);
     stream_allocations += allocation != NULL;
     return allocation;
@@ -666,7 +674,10 @@ int main(int argc, char **argv)
         MUTEX_DESTROY(&stream.lock);
         return failures != 0;
     }
-    if (argc == 2 && strcmp(argv[1], "--init-transfer-failures") == 0) {
+    if (argc == 2 && (strcmp(argv[1], "--init-transfer-failures") == 0 ||
+                     strcmp(argv[1], "--init-host-allocations") == 0)) {
+        const bool host_failures =
+            strcmp(argv[1], "--init-host-allocations") == 0;
         const struct backend_fns init_fns = {
             .init_stream = init_backend, .deinit_stream = deinit_backend,
         };
@@ -678,7 +689,14 @@ int main(int argc, char **argv)
         dev.backend = &init_fns;
         dev.board = &board;
         for (unsigned int public_api = 0; public_api < 2; ++public_api) {
-            for (fail_transfer = 0; fail_transfer <= 4; ++fail_transfer) {
+            unsigned int allocations = 4;
+            if (host_failures) {
+                allocations = 3;
+                if (public_api) {
+                    allocations = 9;
+                }
+            }
+            for (unsigned int failure = 0; failure <= allocations; ++failure) {
                 fflush(NULL);
                 const pid_t child = fork();
                 if (child < 0) {
@@ -687,6 +705,12 @@ int main(int argc, char **argv)
                 if (child == 0) {
                     struct bladerf_stream *initialized = NULL;
                     transfer_allocations = live_transfers = 0;
+                    stream_allocations = host_allocations = 0;
+                    if (host_failures) {
+                        fail_host_allocation = failure;
+                    } else {
+                        fail_transfer = failure;
+                    }
                     MUTEX_INIT(&dev.lock);
                     int result;
                     if (public_api) {
@@ -705,13 +729,15 @@ int main(int argc, char **argv)
                     }
                     MUTEX_DESTROY(&dev.lock);
                     int expected = 0;
-                    if (fail_transfer != 0) {
+                    if (failure != 0) {
                         expected = BLADERF_ERR_MEM;
                     }
-                    printf("init public=%u allocation=%u result=%d live=%u\n",
-                           public_api, fail_transfer, result, live_transfers);
+                    printf("init public=%u allocation=%u result=%d live=%u "
+                           "host=%u\n", public_api, failure, result,
+                           live_transfers, stream_allocations);
                     fflush(NULL);
-                    _exit(result != expected || live_transfers != 0);
+                    _exit(result != expected || live_transfers != 0 ||
+                          stream_allocations != 0);
                 }
                 int child_status;
                 if (waitpid(child, &child_status, 0) != child) {
@@ -720,7 +746,7 @@ int main(int argc, char **argv)
                 const bool passed = WIFEXITED(child_status) &&
                                     WEXITSTATUS(child_status) == 0;
                 printf("init public=%u allocation=%u child_status=%d\n",
-                       public_api, fail_transfer, child_status);
+                       public_api, failure, child_status);
                 failures += !passed;
             }
         }

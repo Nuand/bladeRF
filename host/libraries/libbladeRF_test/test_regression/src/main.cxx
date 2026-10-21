@@ -2961,6 +2961,13 @@ TEST(TEST_LIBBLADERF, stream_events) {
         SCOPED_TRACE(option);
         ASSERT_EQ(0, std::system((command + option).c_str()));
     }
+    std::string allocations = command + "--init-host-allocations";
+#ifdef BLADERF_TEST_VALGRIND
+    allocations = "\"" BLADERF_TEST_VALGRIND "\" --quiet --leak-check=full "
+                  "--errors-for-leak-kinds=definite,indirect "
+                  "--error-exitcode=99 " + allocations;
+#endif
+    ASSERT_EQ(0, std::system(allocations.c_str()));
 }
 TEST(TEST_LIBBLADERF, stream_disconnect) {
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_STREAM_EVENTS
