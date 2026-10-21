@@ -479,6 +479,12 @@ int sync_worker_wait_for_state(struct sync_worker *w, sync_worker_state state,
         }
         MUTEX_LOCK(&w->state_lock);
         while (w->state != state && status == THREAD_SUCCESS) {
+            if (state == SYNC_WORKER_STATE_RUNNING &&
+                w->state == SYNC_WORKER_STATE_IDLE && w->err_code != 0) {
+                status = w->err_code;
+                w->err_code = 0;
+                break;
+            }
             status = remaining_timeout_ms(&deadline, &remaining_ms);
             if (status == 0) {
                 status = COND_TIMED_WAIT(&w->state_changed,
@@ -498,11 +504,11 @@ int sync_worker_wait_for_state(struct sync_worker *w, sync_worker_state state,
         MUTEX_UNLOCK(&w->state_lock);
     }
 
-    if (status != 0) {
+    if (status > 0) {
         log_debug("%s: Wait on state change failed: %s\n",
                    __FUNCTION__, strerror(status));
 
-        if (status == THREAD_TIMEOUT || status == BLADERF_ERR_TIMEOUT) {
+        if (status == THREAD_TIMEOUT) {
             status = BLADERF_ERR_TIMEOUT;
         } else {
             status = BLADERF_ERR_UNEXPECTED;
