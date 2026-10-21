@@ -41,6 +41,30 @@ static bool calibration_status;
 static bool calibration_poll, failed_poll;
 static unsigned int reads_after_failed_poll, calibration_busy_polls;
 
+static uint16_t backend_command;
+static uint64_t backend_data;
+
+int __real_spi_read(struct spi_device *, uint16_t, uint8_t *, unsigned int);
+int __real_spi_write(struct spi_device *, uint16_t, const uint8_t *, unsigned int);
+
+static int spi_backend_read(struct bladerf *dev, uint16_t command, uint64_t *data)
+{
+    ++operations;
+    backend_command = command;
+    if (operation_error == 0) {
+        *data = backend_data;
+    }
+    return operation_error;
+}
+
+static int spi_backend_write(struct bladerf *dev, uint16_t command, uint64_t data)
+{
+    ++operations;
+    backend_command = command;
+    backend_data = data;
+    return operation_error;
+}
+
 const char *bladerf_strerror(int error)
 {
     return "injected failure";
@@ -151,6 +175,74 @@ int main(int argc, char **argv)
     for (unsigned int i = 0; i < NUM_AD9361_CLKS; ++i) {
         scales[i].source = i;
         phy.ref_clk_scale[i] = &scales[i];
+    }
+    if (argc == 2 && strcmp(argv[1], "--spi-disconnect") == 0) {
+        const struct backend_fns backend = {
+            .ad9361_spi_read = spi_backend_read,
+            .ad9361_spi_write = spi_backend_write,
+        };
+        const unsigned int lengths[] = {1, 4, 8};
+        const uint64_t words[] = {
+            0x1200000000000000ULL, 0x1234567800000000ULL,
+            0x123456789abcdef0ULL,
+        };
+        const uint8_t bytes[] = {0x12, 0x34, 0x56, 0x78,
+                                 0x9a, 0xbc, 0xde, 0xf0};
+        const int io_errors[] = {
+            0, BLADERF_ERR_IO, BLADERF_ERR_TIMEOUT, BLADERF_ERR_NODEV,
+        };
+        dev.backend = &backend;
+        spi.userdata = &dev;
+        for (unsigned int write = 0; write < 2; ++write) {
+            for (unsigned int length = 0; length < ARRAY_SIZE(lengths);
+                 ++length) {
+                for (unsigned int error = 0; error < ARRAY_SIZE(io_errors);
+                     ++error) {
+                    uint8_t actual[8], expected[8];
+                    memset(actual, 0xa5, sizeof(actual));
+                    memcpy(expected, actual, sizeof(expected));
+                    if (io_errors[error] == 0) {
+                        memcpy(expected, bytes, lengths[length]);
+                    }
+                    dev.invalidated = false;
+                    operation_error = io_errors[error];
+                    operations = 0;
+                    backend_data = words[2];
+                    uint16_t command =
+                        AD_ADDR(0x123) | AD_CNT(lengths[length]);
+                    int status;
+                    if (write) {
+                        command |= AD_WRITE;
+                        status = __real_spi_write(&spi, command, bytes,
+                                                  lengths[length]);
+                    } else {
+                        status = __real_spi_read(&spi, command, actual,
+                                                 lengths[length]);
+                    }
+                    const int expected_status =
+                        io_errors[error] == 0 ? 0 : -EIO;
+                    bool passed = status == expected_status &&
+                        operations == 1 && backend_command == command &&
+                        dev.invalidated ==
+                            (io_errors[error] == BLADERF_ERR_NODEV);
+                    if (write) {
+                        passed &= backend_data == words[length];
+                    } else {
+                        passed &=
+                            memcmp(actual, expected, sizeof(actual)) == 0;
+                    }
+                    ++cases;
+                    if (!passed) {
+                        ++failures;
+                        printf("SPI write=%u len=%u backend=%d status=%d "
+                               "invalidated=%u FAIL\n", write, lengths[length],
+                               io_errors[error], status, dev.invalidated);
+                    }
+                }
+            }
+        }
+        printf("SPI disappearance: %u/%u failed\n", failures, cases);
+        return failures != 0;
     }
     if (argc == 2 &&
         (strcmp(argv[1], "--retune-errors") == 0 ||

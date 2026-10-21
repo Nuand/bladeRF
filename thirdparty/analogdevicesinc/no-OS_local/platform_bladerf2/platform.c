@@ -38,6 +38,9 @@ int spi_write(struct spi_device *spi, uint16_t cmd, const uint8_t *buf,
     /* SPI transaction */
     status = dev->backend->ad9361_spi_write(dev, cmd, data);
     if (status < 0) {
+        if (status == BLADERF_ERR_NODEV) {
+            dev->invalidated = true;
+        }
         return -EIO;
     }
 
@@ -61,6 +64,9 @@ int spi_read(struct spi_device *spi, uint16_t cmd, uint8_t *buf,
     /* SPI transaction */
     status = dev->backend->ad9361_spi_read(dev, cmd, &data);
     if (status < 0) {
+        if (status == BLADERF_ERR_NODEV) {
+            dev->invalidated = true;
+        }
         return -EIO;
     }
 
