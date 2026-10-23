@@ -276,7 +276,10 @@ int main(int argc, char **argv)
          strcmp(argv[1], "--bandwidth-errors") == 0 ||
          strcmp(argv[1], "--bandwidth-calibration-errors") == 0 ||
          strcmp(argv[1], "--bandwidth-recovery-errors") == 0 ||
-         strcmp(argv[1], "--bandwidth-state-errors") == 0)) {
+         strcmp(argv[1], "--bandwidth-state-errors") == 0 ||
+         strcmp(argv[1], "--sample-clock-errors") == 0)) {
+        const bool sample_clock =
+            strcmp(argv[1], "--sample-clock-errors") == 0;
         const bool bandwidth_state =
             strcmp(argv[1], "--bandwidth-state-errors") == 0;
         bandwidth_recovery =
@@ -332,6 +335,119 @@ int main(int argc, char **argv)
                 registers[REG_RFPLL_DIVIDERS]           = 0x22;
                 registers[REG_RX_CP_OVERRANGE_VCO_LOCK] = VCO_LOCK;
                 registers[REG_TX_CP_OVERRANGE_VCO_LOCK] = VCO_LOCK;
+                if (sample_clock) {
+                    const struct {
+                        unsigned int source;
+                        uint32_t rate;
+                        uint16_t address;
+                        unsigned int read;
+                    } targets[] = {
+                        {BBPLL_CLK, 800000000, REG_CH_1_OVERFLOW, 1},
+                        {BBPLL_CLK, 1000000000, REG_CH_1_OVERFLOW, 1},
+                        {ADC_CLK, 125000000, REG_BBPLL, 0},
+                        {R2_CLK, 250000000, REG_RX_ENABLE_FILTER_CTRL, 0},
+                        {R1_CLK, 125000000, REG_RX_ENABLE_FILTER_CTRL, 0},
+                        {CLKRF_CLK, 62500000, REG_RX_ENABLE_FILTER_CTRL, 0},
+                        {RX_SAMPL_CLK, 15625000, REG_RX_ENABLE_FILTER_CTRL, 0},
+                        {DAC_CLK, 125000000, REG_BBPLL, 0},
+                        {T2_CLK, 250000000, REG_TX_ENABLE_FILTER_CTRL, 0},
+                        {T1_CLK, 125000000, REG_TX_ENABLE_FILTER_CTRL, 0},
+                        {CLKTF_CLK, 62500000, REG_TX_ENABLE_FILTER_CTRL, 0},
+                        {TX_SAMPL_CLK, 15625000, REG_TX_ENABLE_FILTER_CTRL, 0},
+                    };
+                    tx_calibration = true;
+                    phy.bbpll_initialized = false;
+                    phy.bypass_rx_fir = phy.bypass_tx_fir = true;
+                    phy.rx_fir_dec = phy.tx_fir_int = 1;
+                    phy.current_rx_bw_Hz = phy.current_tx_bw_Hz = 18000000;
+                    pdata.port_ctrl.pp_conf[2] = LVDS_MODE;
+                    pdata.auxadc_ctrl.auxadc_clock_rate = 40000000;
+                    pdata.auxadc_ctrl.auxadc_decimation = 256;
+                    pdata.auxadc_ctrl.temp_sensor_decimation = 256;
+                    registers[REG_CH_1_OVERFLOW] = BBPLL_LOCK;
+                    registers[REG_STATE] = ENSM_STATE_FDD;
+                    registers[REG_RX_BBF_R2346] = 1;
+                    registers[REG_RX_BBF_C3_MSB] = 8;
+                    registers[REG_QUAD_CAL_STATUS_TX1] = TX1_LO_CONV | TX1_SSB_CONV;
+                    registers[REG_QUAD_CAL_STATUS_TX2] = TX1_LO_CONV | TX1_SSB_CONV;
+                    const struct ad9361_rf_phy initial = phy;
+                    struct clk initial_clocks[NUM_AD9361_CLKS];
+                    struct refclk_scale initial_scales[NUM_AD9361_CLKS];
+                    uint8_t initial_registers[1024];
+                    memcpy(initial_clocks, clocks, sizeof(clocks));
+                    memcpy(initial_scales, scales, sizeof(scales));
+                    memcpy(initial_registers, registers, sizeof(registers));
+                    for (unsigned int target = 0; target <= ARRAY_SIZE(targets);
+                         ++target) {
+                        if (tx != 0 && target != 0) {
+                            continue;
+                        }
+                        phy = initial;
+                        memcpy(clocks, initial_clocks, sizeof(clocks));
+                        memcpy(scales, initial_scales, sizeof(scales));
+                        memcpy(registers, initial_registers, sizeof(registers));
+                        unsigned int source = BBPLL_CLK;
+                        uint32_t rate = 20000000;
+                        bandwidth_register = REG_CH_1_OVERFLOW;
+                        bandwidth_read_occurrence = 1;
+                        if (target != 0) {
+                            source = targets[target - 1].source;
+                            rate = targets[target - 1].rate;
+                            bandwidth_register = targets[target - 1].address;
+                            bandwidth_read_occurrence = targets[target - 1].read;
+                        }
+                        bandwidth_read_count = bandwidth_write_count = 0;
+                        bandwidth_error = errors[error];
+                        operations = 0;
+                        int status;
+                        if (target != 0) {
+                            status = clk_set_rate(&phy, &scales[source], rate);
+                        } else if (tx) {
+                            status = ad9361_set_tx_sampling_freq(&phy, rate);
+                        } else {
+                            status = ad9361_set_rx_sampling_freq(&phy, rate);
+                        }
+                        bool passed = status == errors[error];
+                        if (error != 0) {
+                            passed &= clocks[source].rate == rates[source];
+                            if (source == BBPLL_CLK) {
+                                passed &= !phy.bbpll_initialized;
+                            }
+                        }
+                        const unsigned int initial_operations = operations;
+                        bandwidth_error = 0;
+                        operations = 0;
+                        int retry;
+                        if (target != 0) {
+                            retry = clk_set_rate(&phy, &scales[source], rate);
+                        } else if (tx) {
+                            retry = ad9361_set_tx_sampling_freq(&phy, rate);
+                        } else {
+                            retry = ad9361_set_rx_sampling_freq(&phy, rate);
+                        }
+                        passed &= retry == 0;
+                        if (target == 0) {
+                            unsigned int sample_source = RX_SAMPL_CLK;
+                            if (tx) {
+                                sample_source = TX_SAMPL_CLK;
+                            }
+                            passed &= __real_clk_get_rate(
+                                &phy, &scales[sample_source]) == rate;
+                        }
+                        if (error != 0) {
+                            passed &= operations > 0;
+                        }
+                        ++cases;
+                        if (!passed) {
+                            ++failures;
+                        }
+                        printf("sample clock tx=%u target=%u error=%d status=%d "
+                               "ops=%u retry=%d retry_ops=%u %s\n", tx, target,
+                               errors[error], status, initial_operations, retry,
+                               operations, passed ? "PASS" : "FAIL");
+                    }
+                    continue;
+                }
                 if (bandwidth) {
                     if (error != 0) {
                         continue;
@@ -664,6 +780,9 @@ int main(int argc, char **argv)
         const char *test_name = "retune";
         if (bandwidth) {
             test_name = "bandwidth";
+        }
+        if (sample_clock) {
+            test_name = "sample clock";
         }
         printf("%s errors: %u/%u failed\n", test_name, failures, cases);
         return failures != 0;

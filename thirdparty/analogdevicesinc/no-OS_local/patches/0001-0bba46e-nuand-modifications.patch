@@ -1178,3 +1178,42 @@ diff --git a/ad9361/sw/ad9361.c b/ad9361/sw/ad9361.c
 @@ -2958 +2958 @@
 -	uint8_t __rx_phase = 0, reg_inv_bits = 0, val, decim;
 +	uint8_t __rx_phase = 0, reg_inv_bits = 0, val = 0, decim;
+
+diff --git a/ad9361/sw/util.c b/ad9361/sw/util.c
+--- a/ad9361/sw/util.c
++++ b/ad9361/sw/util.c
+@@ -166,2 +166,4 @@
+-				ad9361_bbpll_set_rate(clk_priv, round_rate,
+-					phy->clks[clk_priv->parent_source]->rate);
++				ret = ad9361_bbpll_set_rate(clk_priv, round_rate,
++					phy->clks[clk_priv->parent_source]->rate);
++				if (ret < 0)
++					return ret;
+@@ -184,2 +186,4 @@
+-				ad9361_clk_factor_set_rate(clk_priv, round_rate,
+-						phy->clks[clk_priv->parent_source]->rate);
++				ret = ad9361_clk_factor_set_rate(clk_priv, round_rate,
++						phy->clks[clk_priv->parent_source]->rate);
++				if (ret < 0)
++					return ret;
+@@ -221,2 +225,4 @@
+-			ad9361_bbpll_set_rate(clk_priv, round_rate,
+-				phy->clks[clk_priv->parent_source]->rate);
++			ret = ad9361_bbpll_set_rate(clk_priv, round_rate,
++				phy->clks[clk_priv->parent_source]->rate);
++			if (ret < 0)
++				return ret;
+
+diff --git a/ad9361/sw/ad9361_api.c b/ad9361/sw/ad9361_api.c
+--- a/ad9361/sw/ad9361_api.c
++++ b/ad9361/sw/ad9361_api.c
+@@ -819 +819,3 @@
+-	ad9361_set_trx_clock_chain(phy, rx, tx);
++	ret = ad9361_set_trx_clock_chain(phy, rx, tx);
++	if (ret < 0)
++		return ret;
+@@ -1456 +1458,3 @@
+-	ad9361_set_trx_clock_chain(phy, rx, tx);
++	ret = ad9361_set_trx_clock_chain(phy, rx, tx);
++	if (ret < 0)
++		return ret;
