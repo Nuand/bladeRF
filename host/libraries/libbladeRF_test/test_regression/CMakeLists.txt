@@ -86,7 +86,7 @@ set(LIBBLADERF_REGRESSION_TARGETS
 
 foreach(fixture ctrl sync_init sync_ts_remaining device_cleanup rfic_port lms_dc config_lock
                 rfic_queue tuning_mode stream_events nios_vctcxo quick_readback close
-                gain_mode_failures)
+                gain_mode_failures fpga_load)
     if(TARGET libbladeRF_test_${fixture})
         list(APPEND BLADERF_HIL_HOST_TARGETS libbladeRF_test_${fixture})
         string(TOUPPER "${fixture}" fixture_name)
@@ -154,9 +154,9 @@ add_custom_target(test_cli
 set(BLADERF_HIL_DEVICES "" CACHE STRING
     "Optional two full serials; defaults to first two discovered devices")
 set(BLADERF_HIL_FPGA_IMAGE "" CACHE FILEPATH
-    "Optional RAM FPGA image for both selected radios")
+    "RAM FPGA image for both radios; required by hil.fpga_reload")
 set(BLADERF_HIL_RESTORE_FPGA_IMAGE "" CACHE FILEPATH
-    "FPGA image to restore after each HIL case")
+    "FPGA image to restore after each HIL case; required by hil.fpga_reload")
 set(BLADERF_HIL_ENV)
 if(BLADERF_HIL_DEVICES)
     list(APPEND BLADERF_HIL_ENV "BLADERF_HIL_DEVICES=${BLADERF_HIL_DEVICES}")

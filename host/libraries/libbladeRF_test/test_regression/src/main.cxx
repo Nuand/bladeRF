@@ -61,6 +61,18 @@
 #define BLADERF_MODELSIM_DIR "../../hdl/fpga/platforms/bladerf-micro/modelsim/"
 int status = 0;
 
+static std::string shell_quote(const std::string &value) {
+    std::string out = "'";
+    for (char c : value) {
+        if (c == '\'') {
+            out += "'\\''";
+        } else {
+            out += c;
+        }
+    }
+    return out + "'";
+}
+
 #define TEST_HDL_COMPILE(test_name) \
     TEST_F(hdl, compile_##test_name) { \
         status = std::system("vsim -c -do \"do test.do " #test_name ".do\""); \
@@ -966,6 +978,23 @@ TEST_F(hil_power, chirp_fault_control) {
         power(samples, 0, 0, 0, 1);
     }
     EXPECT_GT(failures.size(), 0);
+}
+
+TEST_F(hil, fpga_reload) {
+    ASSERT_NE(nullptr, fpga_image) << "Set BLADERF_HIL_FPGA_IMAGE and "
+                                    "BLADERF_HIL_RESTORE_FPGA_IMAGE";
+    for (size_t index = 0; index < devices.size(); ++index) {
+        SCOPED_TRACE(serials[index]);
+        bladerf_close(devices[index]);
+        devices[index] = nullptr;
+        const std::string identifier = "*:serial=" + serials[index];
+        const std::string command = "timeout 120 " +
+            shell_quote(BLADERF_TEST_FPGA_LOAD) + " -d " +
+            shell_quote(identifier) + " -f " + shell_quote(fpga_image);
+        const int result = std::system(command.c_str());
+        ASSERT_EQ(0, bladerf_open(&devices[index], identifier.c_str()));
+        EXPECT_EQ(0, result);
+    }
 }
 
 TEST_F(hil, sampling_formats) {

@@ -2585,6 +2585,10 @@ static int bladerf2_load_fpga(struct bladerf *dev,
         RETURN_INVAL("fpga file", "incorrect file size");
     }
 
+    if (board_data->state >= STATE_INITIALIZED) {
+        CHECK_STATUS(board_data->rfic->deinitialize(dev));
+    }
+    board_data->state = STATE_FIRMWARE_LOADED;
     CHECK_STATUS(dev->backend->load_fpga(dev, buf, length));
 
     /* Update device state */
