@@ -11,21 +11,13 @@ enable_testing()
 
 FetchContent_Declare(
   googletest
-  GIT_REPOSITORY https://github.com/google/googletest.git
-  GIT_TAG        v1.16.x
+  URL https://codeload.github.com/google/googletest/tar.gz/refs/tags/v1.16.0
+  URL_HASH SHA256=78c676fc63881529bf97bf9d45948d905a66833fbfa5318ea2cd7478cb98f399
 )
 
 # For Windows: Prevent overriding the parent project's compiler/linker settings
 set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)
 FetchContent_MakeAvailable(googletest)
-
-set(ABSL_PROPAGATE_CXX_STD ON)
-FetchContent_Declare(
-  abseil
-  GIT_REPOSITORY https://github.com/abseil/abseil-cpp.git
-  GIT_TAG lts_2025_01_27
-)
-FetchContent_MakeAvailable(abseil)
 
 set(INCLUDES
     ./include
@@ -43,8 +35,20 @@ set(SRC
 add_executable(${PROJECT_NAME} ${SRC})
 target_compile_definitions(${PROJECT_NAME} PRIVATE
     BLADERF_TEST_GTEST_SOURCE="${googletest_SOURCE_DIR}"
-    BLADERF_TEST_ABSEIL_SOURCE="${abseil_SOURCE_DIR}"
 )
+
+set(LIBBLADERF_REGRESSION_TARGETS
+    ${PROJECT_NAME}
+    libbladeRF_test_version libbladeRF_test_c libbladeRF_test_cpp
+    libbladeRF_test_parse libbladeRF_test_interleaver libbladeRF_test_open
+    libbladeRF_test_freq_hop libbladeRF_test_peripheral_timing
+    libbladeRF_test_repeated_stream libbladeRF_test_quick_retune
+    libbladeRF_test_tune_timing libbladeRF_test_rx_discont
+    libbladeRF_test_unused_sync libbladeRF_test_ctrl
+    libbladeRF_test_timestamps libbladeRF_test_digital_loopback
+    libbladeRF_test_async libbladeRF_test_sync libbladeRF_test_rx_meta
+    libbladeRF_test_scheduled_retune libbladeRF_test_gain_calibration
+    libbladeRF_test_flash_id)
 
 add_custom_target(test
                   COMMAND ${CMAKE_COMMAND} -E echo ""
@@ -61,7 +65,7 @@ add_custom_target(test_all
                   COMMAND ${PROJECT_NAME} --gtest_filter="environment.hdl"
                   COMMAND ${PROJECT_NAME} --gtest_filter="environment.synthesis"
                   COMMAND ${PROJECT_NAME} --gtest_filter="-environment.*" --gtest_output="json"
-                  DEPENDS ${PROJECT_NAME}
+                  DEPENDS ${LIBBLADERF_REGRESSION_TARGETS}
                   WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
 
 add_custom_target(test_hdl
@@ -72,7 +76,7 @@ add_custom_target(test_hdl
 
 add_custom_target(test_libbladeRF
                   COMMAND ${PROJECT_NAME} --gtest_filter="libbladeRF*" --gtest_output="json"
-                  DEPENDS ${PROJECT_NAME}
+                  DEPENDS ${LIBBLADERF_REGRESSION_TARGETS}
                   WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
 
 add_custom_target(test_cli
@@ -101,5 +105,36 @@ target_link_libraries(
     ${PROJECT_NAME}
     libbladerf_shared
     gtest_main
-    absl::strings
 )
+
+
+if(NOT DEFINED BUILD_BLADERF_CLI OR BUILD_BLADERF_CLI)
+    add_custom_target(test_cli_hil
+        COMMAND ${CMAKE_COMMAND} -E env ${BLADERF_HIL_ENV}
+                $<TARGET_FILE:${PROJECT_NAME}>
+                --gtest_filter="hil.cli_*" --gtest_output="json:cli-hil.json"
+        DEPENDS ${PROJECT_NAME}
+        WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
+        USES_TERMINAL)
+    if(NOT TARGET test_hil)
+        add_custom_target(test_hil DEPENDS test_cli_hil)
+    else()
+        add_dependencies(test_hil test_cli_hil)
+    endif()
+endif()
+
+
+add_custom_target(test_iq_restore_hil
+    COMMAND ${CMAKE_COMMAND} -E env ${BLADERF_HIL_ENV}
+            $<TARGET_FILE:${PROJECT_NAME}>
+            --gtest_filter="iq_mode/hil_corrections.*"
+            --gtest_output="json:iq-restore-hil.json"
+    DEPENDS ${PROJECT_NAME}
+    WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
+    USES_TERMINAL)
+if(TARGET test_cli_hil)
+    add_dependencies(test_cli_hil test_iq_restore_hil)
+endif()
+if(NOT TARGET test_hil)
+    add_custom_target(test_hil DEPENDS test_iq_restore_hil)
+endif()

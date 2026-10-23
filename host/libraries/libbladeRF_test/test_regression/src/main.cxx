@@ -25,9 +25,6 @@
 
 #include "conversions.h"
 #include "log.h"
-#include <absl/strings/string_view.h>
-#include <absl/strings/str_cat.h>
-#include <absl/algorithm/container.h>
 #include <cstdlib>
 #include <getopt.h>
 #include <gtest/gtest.h>
@@ -36,6 +33,21 @@
 #include <stdlib.h>
 #include <limits.h>
 #include <fstream>
+#ifdef __linux__
+#include <unistd.h>
+#endif
+#include <bladeRF2.h>
+#include <cctype>
+#include <thread>
+#include <sstream>
+#include <filesystem>
+#include <complex>
+#include <cmath>
+#include <chrono>
+#include <atomic>
+#include <array>
+#include <algorithm>
+#include <string>
 
 #define TEST_CLI cli
 #define TEST_LIBBLADERF libbladeRF
@@ -77,52 +89,14 @@ TEST(TEST_CLI, comments) {
     ASSERT_EQ(0, status);
 }
 
-TEST(TEST_CLI, bitmode_format) {
-    status = std::system("bash \"" BLADERF_CLI_TEST_BITMODE "\" \""
-                         BLADERF_CLI_TEST_COMMANDS "\"");
-    ASSERT_EQ(0, status);
-}
 
-TEST(TEST_CLI, range_errors) {
-    status = std::system("bash \"" BLADERF_CLI_TEST_RANGE "\" \""
-                         BLADERF_CLI_TEST_COMMANDS "\"");
-    ASSERT_EQ(0, status);
-}
 
 TEST(TEST_CLI, stream_errors) {
     status = std::system("\"" BLADERF_CLI_TEST_WAIT "\"");
     ASSERT_EQ(0, status);
 }
 
-TEST(TEST_CLI, tx_sample_size) {
-    status = std::system("bash \"" BLADERF_CLI_TEST_TX_SIZE "\" \""
-                         BLADERF_CLI_TEST_COMMANDS "\"");
-    ASSERT_EQ(0, status);
-}
 
-TEST(TEST_CLI, tx_lock_order) {
-#ifdef BLADERF_CLI_TEST_VALGRIND
-    FILE *output = tmpfile();
-    ASSERT_NE(nullptr, output);
-    std::string command = "bash \"" BLADERF_CLI_TEST_TX_SIZE "\" \""
-                          BLADERF_CLI_TEST_VALGRIND
-                          "\" --tool=helgrind --log-fd=" +
-                          std::to_string(fileno(output)) + " \""
-                          BLADERF_CLI_TEST_COMMANDS "\"";
-    status = std::system(command.c_str());
-    EXPECT_EQ(0, status);
-    EXPECT_GT(ftell(output), 0);
-    rewind(output);
-    char line[256];
-    while (fgets(line, sizeof(line), output) != nullptr) {
-        EXPECT_EQ(std::string::npos, std::string(line).find("lock order"))
-            << line;
-    }
-    fclose(output);
-#else
-    GTEST_SKIP() << "Valgrind is unavailable";
-#endif
-}
 
 #ifndef _WIN32
 TEST(TEST_CLI, idle_requests) {
@@ -148,7 +122,6 @@ TEST(TEST_CLI, libedit_script) {
 TEST(TEST_CLI, component_build) {
     status = std::system("BLADERF_TEST_REGRESSION=ON "
                          "BLADERF_TEST_GTEST=\"" BLADERF_TEST_GTEST_SOURCE
-                         "\" BLADERF_TEST_ABSEIL=\"" BLADERF_TEST_ABSEIL_SOURCE
                          "\" sh \"" BLADERF_HOST_TEST_COMPONENT "\"");
     ASSERT_EQ(0, status);
 }
@@ -158,6 +131,439 @@ TEST(TEST_CLI, input_selection) {
     ASSERT_EQ(0, status);
 }
 #endif
+
+class hil : public ::testing::Test {
+protected:
+    struct correction_state {
+        std::array<uint8_t, 16> values{};
+        std::array<uint8_t, 2> forces{};
+        uint8_t port = 0;
+    };
+    static constexpr std::array<uint16_t, 16> correction_registers{
+        0x170, 0x171, 0x179, 0x17a, 0x172, 0x173, 0x17b, 0x17c,
+        0x08e, 0x08f, 0x096, 0x097, 0x090, 0x091, 0x098, 0x099};
+    static constexpr std::array<uint16_t, 2> force_registers{0x182, 0x09f};
+    std::array<correction_state, 2> corrections{}, user_corrections{};
+    std::array<bool, 2> correction_control_saved{};
+    int correction_control = -1;
+
+    struct channel_state {
+        bladerf_frequency frequency;
+        bladerf_sample_rate rate;
+        bladerf_bandwidth bandwidth;
+        bladerf_gain gain;
+        bladerf_gain_mode mode;
+        std::string rf_port;
+    };
+    std::array<bladerf *, 2> devices{};
+    std::array<std::array<channel_state, 4>, 2> saved{};
+    std::array<bool, 2> saved_valid{};
+    std::array<bladerf_loopback, 2> loopbacks{};
+    std::array<bladerf_feature, 2> features{};
+    std::array<uint32_t, 2> gpios{};
+    std::array<std::string, 2> serials;
+    std::thread transmitter;
+    std::atomic<bool> stop{false};
+    std::atomic<int> tx_status{0};
+    std::vector<int16_t> tx_samples;
+    unsigned capture_index = 0;
+
+    void SetUp() override {
+        const char *selection = std::getenv("BLADERF_HIL_DEVICES");
+        if (selection != nullptr && selection[0] != '\0') {
+            std::istringstream input(selection);
+            std::string extra;
+            ASSERT_TRUE(input >> serials[0] >> serials[1]);
+            ASSERT_FALSE(input >> extra) << "Select exactly two devices";
+        } else {
+            struct bladerf_devinfo *list = nullptr;
+            const int count = bladerf_get_device_list(&list);
+            if (count >= 2) {
+                serials[0] = list[0].serial;
+                serials[1] = list[1].serial;
+            }
+            bladerf_free_device_list(list);
+            ASSERT_GE(count, 2) << "At least two bladeRF devices are required";
+        }
+        for (auto &serial : serials) {
+            ASSERT_EQ(32u, serial.size());
+            ASSERT_TRUE(std::all_of(serial.begin(), serial.end(),
+                        [](unsigned char ch) { return std::isxdigit(ch); }));
+            std::transform(serial.begin(), serial.end(), serial.begin(),
+                           [](unsigned char ch) { return std::tolower(ch); });
+        }
+        ASSERT_NE(serials[0], serials[1]);
+        RecordProperty("devices", serials[0] + " " + serials[1]);
+        for (size_t index = 0; index < devices.size(); ++index) {
+            const std::string identifier = "*:serial=" + serials[index];
+            ASSERT_EQ(0, bladerf_open(&devices[index], identifier.c_str()));
+            auto *device = devices[index];
+            ASSERT_GE(bladerf_get_channel_count(device, BLADERF_RX), 2u);
+            ASSERT_GE(bladerf_get_channel_count(device, BLADERF_TX), 2u);
+            ASSERT_EQ(0, bladerf_get_loopback(device, &loopbacks[index]));
+            ASSERT_EQ(0, bladerf_get_feature(device, &features[index]));
+            ASSERT_EQ(0, bladerf_config_gpio_read(device, &gpios[index]));
+            auto &correction = corrections[index];
+            ASSERT_EQ(0, bladerf_get_rfic_register(device, 0x004, &correction.port));
+            for (size_t field = 0; field < force_registers.size(); ++field) {
+                ASSERT_EQ(0, bladerf_get_rfic_register(device, force_registers[field],
+                                                       &correction.forces[field]));
+            }
+            for (size_t field = 0; field < correction_registers.size(); ++field) {
+                ASSERT_EQ(0, bladerf_get_rfic_register(device, correction_registers[field],
+                                                       &correction.values[field]));
+            }
+            for (int ch = 0; ch < 4; ++ch) {
+                auto &state = saved[index][ch];
+                ASSERT_EQ(0, bladerf_get_frequency(device, ch, &state.frequency));
+                ASSERT_EQ(0, bladerf_get_sample_rate(device, ch, &state.rate));
+                ASSERT_EQ(0, bladerf_get_bandwidth(device, ch, &state.bandwidth));
+                ASSERT_EQ(0, bladerf_get_gain(device, ch, &state.gain));
+                const char *port = nullptr;
+                const int result = bladerf_get_rf_port(device, ch, &port);
+                ASSERT_TRUE(result == 0 || result == BLADERF_ERR_UNSUPPORTED);
+                if (result == 0) {
+                    state.rf_port = port;
+                }
+                if (!BLADERF_CHANNEL_IS_TX(ch)) {
+                    ASSERT_EQ(0, bladerf_get_gain_mode(device, ch, &state.mode));
+                }
+            }
+            saved_valid[index] = true;
+            struct bladerf_version firmware{}, fpga{};
+            ASSERT_EQ(0, bladerf_fw_version(device, &firmware));
+            ASSERT_EQ(0, bladerf_fpga_version(device, &fpga));
+            RecordProperty("firmware_" + std::to_string(index),
+                           std::string(firmware.describe));
+            RecordProperty("fpga_" + std::to_string(index),
+                           std::string(fpga.describe));
+            ASSERT_EQ(0, bladerf_set_loopback(device, BLADERF_LB_NONE));
+            ASSERT_EQ(0, bladerf_enable_feature(device, BLADERF_FEATURE_DEFAULT, true));
+            if (correction_control >= 0) {
+                user_corrections[index] = corrections[index];
+                correction_control_saved[index] = true;
+                for (auto &force : corrections[index].forces) {
+                    force = (force & ~0x33) | correction_control;
+                }
+                restore_corrections(index);
+            }
+            RecordProperty("correction_force_rx_" + std::to_string(index),
+                           int(corrections[index].forces[0]));
+            RecordProperty("correction_force_tx_" + std::to_string(index),
+                           int(corrections[index].forces[1]));
+            configure(device, 2000000);
+            ASSERT_FALSE(HasFatalFailure());
+        }
+    }
+
+    void configure(bladerf *device, unsigned rate) {
+        for (int ch = 0; ch < 4; ++ch) {
+            ASSERT_EQ(0, bladerf_enable_module(device, ch, false));
+        }
+        for (int ch = 0; ch < 4; ++ch) {
+            const bladerf_range *range;
+            ASSERT_EQ(0, bladerf_get_frequency_range(device, ch, &range));
+            ASSERT_LE(range->min * range->scale, 915000000);
+            ASSERT_GE(range->max * range->scale, 915000000);
+            ASSERT_EQ(0, bladerf_set_frequency(device, ch, 915000000));
+            ASSERT_EQ(0, bladerf_get_sample_rate_range(device, ch, &range));
+            ASSERT_LE(range->min * range->scale, rate);
+            ASSERT_GE(range->max * range->scale, rate);
+            ASSERT_EQ(0, bladerf_set_sample_rate(device, ch, rate, nullptr));
+            ASSERT_EQ(0, bladerf_set_bandwidth(device, ch, rate, nullptr));
+            if (!BLADERF_CHANNEL_IS_TX(ch)) {
+                ASSERT_EQ(0, bladerf_set_gain_mode(device, ch, BLADERF_GAIN_MGC));
+            }
+            bladerf_gain gain = 20;
+            if (BLADERF_CHANNEL_IS_TX(ch)) {
+                gain = 10;
+            }
+            ASSERT_EQ(0, bladerf_set_gain(device, ch, gain));
+        }
+    }
+
+    void start_tx(size_t sender, int lane) {
+        auto *device = devices[sender];
+        tx_samples.assign(8192 * 4, 0);
+        const int16_t tone[8] = {2047, 0, 0, 2047, -2047, 0, 0, -2047};
+        for (size_t frame = 0; frame < 8192; ++frame) {
+            tx_samples[frame * 4 + lane * 2] = tone[(frame % 4) * 2];
+            tx_samples[frame * 4 + lane * 2 + 1] = tone[(frame % 4) * 2 + 1];
+        }
+        ASSERT_EQ(0, bladerf_sync_config(device, BLADERF_TX_X2,
+                     BLADERF_FORMAT_SC16_Q11, 16, 8192, 8, 3000));
+        ASSERT_EQ(0, bladerf_enable_module(device, BLADERF_CHANNEL_TX(0), true));
+        ASSERT_EQ(0, bladerf_enable_module(device, BLADERF_CHANNEL_TX(1), true));
+        stop = false;
+        tx_status = 0;
+        transmitter = std::thread([this, device] {
+            while (!stop) {
+                int result = bladerf_sync_tx(device, tx_samples.data(),
+                              tx_samples.size() / 2, nullptr, 3000);
+                if (result != 0) {
+                    tx_status = result;
+                    break;
+                }
+            }
+        });
+    }
+
+    void stop_tx() {
+        stop = true;
+        if (transmitter.joinable()) {
+            transmitter.join();
+            EXPECT_EQ(0, tx_status.load()) << bladerf_strerror(tx_status);
+        }
+    }
+
+    std::vector<int16_t> capture(size_t receiver, unsigned frames = 32768) {
+        std::vector<int16_t> samples(frames * 4);
+        const int result = bladerf_sync_rx(devices[receiver], samples.data(),
+                                          frames * 2, nullptr, 3000);
+        EXPECT_EQ(0, result) << bladerf_strerror(result);
+        if (result != 0) {
+            return {};
+        }
+        std::filesystem::create_directories("hil-captures");
+        const std::string name = std::string(
+            ::testing::UnitTest::GetInstance()->current_test_info()->name()) +
+            "-" + serials[receiver] + "-" +
+            std::to_string(capture_index++) + ".sc16";
+        std::ofstream output("hil-captures/" + name, std::ios::binary);
+        output.write(reinterpret_cast<const char *>(samples.data()),
+                     samples.size() * sizeof(samples[0]));
+        EXPECT_TRUE(output.good());
+        return samples;
+    }
+
+    double power(const std::vector<int16_t> &samples, int lane,
+                 size_t first = 0, size_t count = 0) {
+        if (count == 0) {
+            count = samples.size() / 4 - first;
+        }
+        double total = 0;
+        double peak = 0;
+        std::complex<double> correlation{};
+        std::complex<double> previous{};
+        for (size_t frame = first; frame < first + count; ++frame) {
+            const double i = samples[frame * 4 + lane * 2];
+            const double q = samples[frame * 4 + lane * 2 + 1];
+            const std::complex<double> current(i, q);
+            if (frame != first) {
+                correlation += current * std::conj(previous);
+            }
+            previous = current;
+            total += i * i + q * q;
+            peak = std::max(peak, std::max(std::abs(i), std::abs(q)));
+        }
+        EXPECT_LT(peak, 2047);
+        EXPECT_NEAR(.25, std::arg(correlation) / (2 * std::acos(-1)), .005);
+        return 10 * std::log10(std::max(total / count / (2048.0 * 2048), 1e-20));
+    }
+
+    void TearDown() override {
+        stop_tx();
+        for (size_t index = 0; index < devices.size(); ++index) {
+            auto *device = devices[index];
+            if (device == nullptr) {
+                continue;
+            }
+            if (saved_valid[index]) {
+                for (int ch = 0; ch < 4; ++ch) {
+                    EXPECT_EQ(0, bladerf_enable_module(device, ch, false));
+                }
+                EXPECT_EQ(0, bladerf_enable_feature(device,
+                                                   BLADERF_FEATURE_DEFAULT, true));
+                for (int ch = 0; ch < 4; ++ch) {
+                    const auto &state = saved[index][ch];
+                    EXPECT_EQ(0, bladerf_set_frequency(device, ch, state.frequency));
+                    EXPECT_EQ(0, bladerf_set_bandwidth(device, ch, state.bandwidth,
+                                                       nullptr));
+                    EXPECT_EQ(0, bladerf_set_sample_rate(device, ch, state.rate,
+                                                         nullptr));
+                    EXPECT_EQ(0, bladerf_set_gain(device, ch, state.gain));
+                    if (!BLADERF_CHANNEL_IS_TX(ch)) {
+                        EXPECT_EQ(0, bladerf_set_gain_mode(device, ch, state.mode));
+                    }
+                }
+                EXPECT_EQ(0, bladerf_enable_feature(device, features[index], true));
+                EXPECT_EQ(0, bladerf_set_loopback(device, loopbacks[index]));
+                EXPECT_EQ(0, bladerf_config_gpio_write(device, gpios[index]));
+                for (int ch = 0; ch < 4; ++ch) {
+                    channel_state actual{};
+                    const auto &state = saved[index][ch];
+                    if (!state.rf_port.empty()) {
+                        EXPECT_EQ(0, bladerf_set_rf_port(device, ch, state.rf_port.c_str()));
+                        const char *port = nullptr;
+                        EXPECT_EQ(0, bladerf_get_rf_port(device, ch, &port));
+                        if (port != nullptr) {
+                            EXPECT_EQ(state.rf_port, std::string(port));
+                        }
+                    }
+                    EXPECT_EQ(0, bladerf_get_frequency(device, ch, &actual.frequency));
+                    EXPECT_EQ(state.frequency, actual.frequency);
+                    EXPECT_EQ(0, bladerf_get_sample_rate(device, ch, &actual.rate));
+                    EXPECT_EQ(state.rate, actual.rate);
+                    EXPECT_EQ(0, bladerf_get_bandwidth(device, ch, &actual.bandwidth));
+                    EXPECT_EQ(state.bandwidth, actual.bandwidth);
+                    EXPECT_EQ(0, bladerf_get_gain(device, ch, &actual.gain));
+                    EXPECT_EQ(state.gain, actual.gain);
+                    if (!BLADERF_CHANNEL_IS_TX(ch)) {
+                        EXPECT_EQ(0, bladerf_get_gain_mode(device, ch, &actual.mode));
+                        EXPECT_EQ(state.mode, actual.mode);
+                    }
+                }
+                restore_corrections(index);
+                if (correction_control_saved[index]) {
+                    corrections[index] = user_corrections[index];
+                    restore_corrections(index);
+                }
+                bladerf_feature feature;
+                bladerf_loopback loopback;
+                uint32_t gpio;
+                EXPECT_EQ(0, bladerf_get_feature(device, &feature));
+                EXPECT_EQ(features[index], feature);
+                EXPECT_EQ(0, bladerf_get_loopback(device, &loopback));
+                EXPECT_EQ(loopbacks[index], loopback);
+                EXPECT_EQ(0, bladerf_config_gpio_read(device, &gpio));
+                EXPECT_EQ(gpios[index], gpio);
+            }
+            bladerf_close(device);
+        }
+    }
+
+    void run_cli(const std::string &command) {
+        for (size_t index = 0; index < devices.size(); ++index) {
+            SCOPED_TRACE("serial=" + serials[index]);
+            bladerf_close(devices[index]);
+            devices[index] = nullptr;
+            const int result = std::system((command +
+                " -d '*:serial=" + serials[index] + "'").c_str());
+            EXPECT_EQ(0, bladerf_open(&devices[index],
+                                     ("*:serial=" + serials[index]).c_str()));
+            EXPECT_EQ(0, result);
+        }
+    }
+
+    void restore_corrections(size_t index) {
+        auto *device = devices[index];
+        const auto &state = corrections[index];
+        for (size_t field = 0; field < force_registers.size(); ++field) {
+            uint8_t force = 0;
+            const int result = bladerf_get_rfic_register(device, force_registers[field], &force);
+            EXPECT_EQ(0, result);
+            if (result == 0) {
+                EXPECT_EQ(0, bladerf_set_rfic_register(device, force_registers[field],
+                                                       force | (state.forces[field] & 0x33)));
+            }
+        }
+        std::array<bool, 16> forced{};
+        for (size_t field = 0; field < correction_registers.size(); ++field) {
+            const size_t direction = field / 8;
+            const size_t lane = (field % 8) / 4;
+            const size_t bank = (field % 4) / 2;
+            forced[field] = (state.forces[direction] & (1u << (lane + 4 * bank))) != 0;
+            if (forced[field]) {
+                EXPECT_EQ(0, bladerf_set_rfic_register(device, correction_registers[field],
+                                                       state.values[field]));
+            }
+        }
+        EXPECT_EQ(0, bladerf_set_rfic_register(device, 0x004, state.port));
+        for (size_t field = 0; field < force_registers.size(); ++field) {
+            EXPECT_EQ(0, bladerf_set_rfic_register(device, force_registers[field],
+                                                   state.forces[field]));
+        }
+        uint8_t actual = 0;
+        EXPECT_EQ(0, bladerf_get_rfic_register(device, 0x004, &actual));
+        EXPECT_EQ(state.port, actual);
+        for (size_t field = 0; field < force_registers.size(); ++field) {
+            EXPECT_EQ(0, bladerf_get_rfic_register(device, force_registers[field], &actual));
+            EXPECT_EQ(state.forces[field], actual);
+        }
+        for (size_t field = 0; field < correction_registers.size(); ++field) {
+            if (forced[field]) {
+                EXPECT_EQ(0, bladerf_get_rfic_register(device, correction_registers[field], &actual));
+                EXPECT_EQ(state.values[field], actual);
+            }
+        }
+    }
+
+};
+
+class hil_corrections : public hil, public ::testing::WithParamInterface<std::pair<unsigned, unsigned>> {
+    void SetUp() override {
+        correction_control = GetParam().first;
+        hil::SetUp();
+    }
+};
+
+TEST_P(hil_corrections, restore_controls) {
+    for (size_t index = 0; index < devices.size(); ++index) {
+        for (size_t field = 0; field < correction_registers.size(); ++field) {
+            if ((GetParam().second & (1u << field)) != 0) {
+                EXPECT_EQ(0, bladerf_set_rfic_register(devices[index], correction_registers[field],
+                                                       corrections[index].values[field] ^ 1));
+            }
+        }
+        for (size_t field = 0; field < force_registers.size(); ++field) {
+            EXPECT_EQ(0, bladerf_set_rfic_register(devices[index], force_registers[field],
+                                                   corrections[index].forces[field] ^ 0x33));
+        }
+    }
+}
+
+INSTANTIATE_TEST_SUITE_P(iq_mode, hil_corrections,
+    ::testing::Values(std::make_pair(0x00u, 0x0000u),
+                      std::make_pair(0x33u, 0xffffu),
+                      std::make_pair(0x21u, 0xc3c3u),
+                      std::make_pair(0x12u, 0x3c3cu)));
+
+
+#ifdef BLADERF_CLI_TEST_COMMANDS
+TEST_F(hil, cli_bitmode_format) {
+    run_cli("bash \"" BLADERF_CLI_TEST_BITMODE "\" \""
+                         BLADERF_CLI_TEST_COMMANDS "\"");
+
+}
+
+TEST_F(hil, cli_range_errors) {
+    run_cli("bash \"" BLADERF_CLI_TEST_RANGE "\" \""
+                         BLADERF_CLI_TEST_COMMANDS "\"");
+
+}
+
+TEST_F(hil, cli_tx_sample_size) {
+    run_cli("bash \"" BLADERF_CLI_TEST_TX_SIZE "\" \""
+                         BLADERF_CLI_TEST_COMMANDS "\"");
+
+}
+
+TEST_F(hil, cli_tx_lock_order) {
+#ifdef BLADERF_CLI_TEST_VALGRIND
+    FILE *output = tmpfile();
+    ASSERT_NE(nullptr, output);
+    std::string command = "bash \"" BLADERF_CLI_TEST_TX_SIZE "\" \""
+                          BLADERF_CLI_TEST_VALGRIND
+                          "\" --tool=helgrind --log-fd=" +
+                          std::to_string(fileno(output)) + " \""
+                          BLADERF_CLI_TEST_COMMANDS "\"";
+    run_cli(command.c_str());
+
+    EXPECT_GT(ftell(output), 0);
+    rewind(output);
+    char line[256];
+    while (fgets(line, sizeof(line), output) != nullptr) {
+        EXPECT_EQ(std::string::npos, std::string(line).find("lock order"))
+            << line;
+    }
+    fclose(output);
+#else
+    GTEST_SKIP() << "Valgrind is unavailable";
+#endif
+}
+#endif
+
+
 
 TEST(TEST_LIBBLADERF, version) {
     status = std::system("./output/libbladeRF_test_version");
@@ -446,11 +852,11 @@ INSTANTIATE_TEST_SUITE_P(hdl, verify,
         testing::Bool(),
         testing::Bool()),
     [](const testing::TestParamInfo<verify::ParamType>& info) {
-        std::string name = absl::StrCat(
-            std::get<0>(info.param) ? "8b" : "16b",
-            std::get<1>(info.param),
-            std::get<2>(info.param));
-        absl::c_replace_if(name, [](char c) { return !std::isalnum(c); }, '_');
+        std::string name = std::get<0>(info.param) ? "8b" : "16b";
+        name += std::to_string(std::get<1>(info.param)) +
+                std::to_string(std::get<2>(info.param));
+        std::replace_if(name.begin(), name.end(),
+                        [](char c) { return !std::isalnum(c); }, '_');
         return name;
     });
 
@@ -663,10 +1069,9 @@ TEST_P(synth_ci, synthesis) {
  * @return     The output folder name
  */
 std::string build_folder_name(const std::tuple<std::string, std::string, std::string>& row) {
-    std::string name = absl::StrCat(
-        std::get<1>(row), "x",
-        std::get<2>(row));
-    absl::c_replace_if(name, [](char c) { return !std::isalnum(c); }, '_');
+    std::string name = std::get<1>(row) + "x" + std::get<2>(row);
+    std::replace_if(name.begin(), name.end(),
+                    [](char c) { return !std::isalnum(c); }, '_');
     return name;
 }
 
@@ -678,11 +1083,10 @@ std::string build_folder_name(const std::tuple<std::string, std::string, std::st
  * @return     The name of the test
  */
 std::string test_name(const std::tuple<std::string, std::string, std::string>& row) {
-    std::string name = absl::StrCat(
-        std::get<0>(row), "_",
-        std::get<1>(row), "_",
-        std::get<2>(row));
-    absl::c_replace_if(name, [](char c) { return !std::isalnum(c); }, '_');
+    std::string name = std::get<0>(row) + "_" + std::get<1>(row) + "_" +
+                       std::get<2>(row);
+    std::replace_if(name.begin(), name.end(),
+                    [](char c) { return !std::isalnum(c); }, '_');
     return name;
 }
 
