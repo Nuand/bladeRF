@@ -203,24 +203,68 @@ static int16_t samples[2048];
 static unsigned int submissions, waits, unnecessary_waits, stale_flags;
 static bool stop_on_start, stop_without_callback;
 static bool startup_completion, fail_first_submission;
+static bool startup_event_completion;
+static bool startup_sync;
+static bool startup_terminal, startup_terminal_ready;
+static enum libusb_transfer_status startup_terminal_status;
+static bool startup_progress, startup_owner_hold;
+static bool startup_owner_ready, startup_lock_waiting;
+static bool startup_completion_ready, startup_consumer_done;
+static pthread_mutex_t startup_gate = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t startup_changed = PTHREAD_COND_INITIALIZER;
 static bool event_failures;
 static int event_error;
 static unsigned int disconnect_stage;
-static int16_t startup_samples[3][2048];
+static int16_t startup_samples[4][2048];
 static void *startup_buffers[] = {
-    startup_samples[0], startup_samples[1], startup_samples[2],
+    startup_samples[0], startup_samples[1], startup_samples[2], startup_samples[3],
 };
 static unsigned int startup_order[3], startup_callbacks;
+static unsigned int startup_callback_order[3];
 
 void lock_events_mock(libusb_context *context)
 {
     (void)context;
+    if (startup_progress) {
+        pthread_mutex_lock(&startup_gate);
+        startup_lock_waiting = true;
+        pthread_cond_broadcast(&startup_changed);
+        pthread_mutex_unlock(&startup_gate);
+    }
+    if (startup_event_completion) {
+        startup_event_completion = false;
+        startup_terminal_ready = startup_terminal;
+        if (startup_terminal &&
+            startup_terminal_status == LIBUSB_TRANSFER_CANCELLED) {
+            MUTEX_LOCK(&active_stream->lock);
+            lusb_submit_stream_buffer(NULL, active_stream,
+                                      BLADERF_STREAM_SHUTDOWN, NULL, 0, false);
+            MUTEX_UNLOCK(&active_stream->lock);
+        }
+        finish_stream(NULL);
+        if (startup_sync) {
+            struct bladerf_sync *sync = active_stream->user_data;
+            for (unsigned int round = 0; round < 2; ++round) {
+                MUTEX_LOCK(&sync->buf_mgmt.lock);
+                const bool ready = sync->buf_mgmt.status[0] == SYNC_BUFFER_FULL;
+                MUTEX_UNLOCK(&sync->buf_mgmt.lock);
+                if (ready) break;
+                finish_stream(NULL);
+            }
+        }
+    }
     pthread_mutex_lock(&event_lock);
 }
 
 void unlock_events_mock(libusb_context *context)
 {
     (void)context;
+    if (startup_sync) {
+        struct bladerf_sync *sync = active_stream->user_data;
+        MUTEX_LOCK(&sync->worker->request_lock);
+        sync->worker->requests = SYNC_WORKER_STOP;
+        MUTEX_UNLOCK(&sync->worker->request_lock);
+    }
     pthread_mutex_unlock(&event_lock);
 }
 static unsigned int cancellations;
@@ -315,6 +359,10 @@ static void *submit_buffers(void *opaque)
 {
     submit_producer = opaque;
     struct bladerf_stream *stream = submit_producer->stream;
+    if (startup_progress) {
+        submit_producer->status = stream_backend(stream, BLADERF_RX_X1);
+        return NULL;
+    }
     if (submit_producer->sync != NULL) {
         struct bladerf_sync *sync = submit_producer->sync;
         if (sync_submit_deadline) {
@@ -406,7 +454,31 @@ static int LIBUSB_CALL submit_transfer_mock(struct libusb_transfer *transfer)
 static void *finish_stream(void *unused)
 {
     (void)unused;
-    if (startup_completion || disconnect_stage != 0 || event_failures) {
+    if (startup_progress && unused != NULL) {
+        pthread_mutex_lock(&event_lock);
+        pthread_mutex_lock(&startup_gate);
+        startup_owner_ready = true;
+        pthread_cond_broadcast(&startup_changed);
+        while (!startup_lock_waiting) {
+            pthread_cond_wait(&startup_changed, &startup_gate);
+        }
+        pthread_mutex_unlock(&startup_gate);
+        struct lusb_stream_data *data = active_stream->backend_data;
+        struct libusb_transfer *transfer = data->transfers[0];
+        transfer->status = LIBUSB_TRANSFER_COMPLETED;
+        transfer->actual_length = transfer->length;
+        transfer->callback(transfer);
+        pthread_mutex_lock(&startup_gate);
+        startup_completion_ready = true;
+        pthread_cond_broadcast(&startup_changed);
+        while (startup_owner_hold && !startup_consumer_done) {
+            pthread_cond_wait(&startup_changed, &startup_gate);
+        }
+        pthread_mutex_unlock(&startup_gate);
+        pthread_mutex_unlock(&event_lock);
+        return NULL;
+    }
+    if (startup_progress || startup_completion || disconnect_stage != 0 || event_failures) {
         struct lusb_stream_data *data = active_stream->backend_data;
         pthread_mutex_lock(&event_lock);
         for (size_t i = 0; i < data->num_transfers; ++i) {
@@ -417,6 +489,8 @@ static void *finish_stream(void *unused)
             }
             if (data->transfer_status[i] == TRANSFER_CANCEL_PENDING) {
                 transfer->status = LIBUSB_TRANSFER_CANCELLED;
+            } else if (startup_terminal_ready) {
+                transfer->status = startup_terminal_status;
             } else if (disconnect_stage == 4) {
                 transfer->status = LIBUSB_TRANSFER_NO_DEVICE;
             } else {
@@ -447,6 +521,10 @@ static int handle_completed_mock(libusb_context *context, struct timeval *timeou
     (void)context;
     (void)timeout;
     ++waits;
+    if (startup_progress) {
+        finish_stream(NULL);
+        return 0;
+    }
     if (sync_terminal_error) {
         pthread_mutex_lock(&submit_gate);
         while (terminal_error == 0 && !terminal_finish) {
@@ -587,6 +665,11 @@ static void *callback(struct bladerf *dev, struct bladerf_stream *stream,
         return samples;
     }
     if (startup_completion) {
+        if (startup_callbacks < ARRAY_SIZE(startup_callback_order)) {
+            startup_callback_order[startup_callbacks] =
+                ((unsigned char *)buffer - (unsigned char *)startup_samples) /
+                sizeof(startup_samples[0]);
+        }
         if (++startup_callbacks == 1) {
             return startup_buffers[2];
         }
@@ -623,6 +706,28 @@ int main(int argc, char **argv)
     MUTEX_INIT(&stream.lock);
     COND_INIT(&stream.can_submit_buffer);
     unsigned int failures = 0;
+    if (argc == 2 && strcmp(argv[1], "--rx-startup-pending-errors") == 0) {
+        char *options[] = {
+            "--rx-startup-pending-nodev", "--rx-startup-pending-io",
+            "--rx-startup-pending-timeout", "--rx-startup-pending-stop",
+        };
+        for (size_t i = 0; i < ARRAY_SIZE(options); ++i) {
+            fflush(NULL);
+            const pid_t child = fork();
+            assert(child >= 0);
+            if (child == 0) {
+                char *arguments[] = {argv[0], options[i], NULL};
+                exit(main(2, arguments));
+            }
+            int status;
+            assert(waitpid(child, &status, 0) == child);
+            failures += !WIFEXITED(status) || WEXITSTATUS(status) != 0;
+        }
+        printf("RX pending terminal cases=4 failures=%u\n", failures);
+        COND_DESTROY(&stream.can_submit_buffer);
+        MUTEX_DESTROY(&stream.lock);
+        return failures != 0;
+    }
     if (argc == 2 && strcmp(argv[1], "--sync-terminal-errors") == 0) {
         const struct backend_fns functions = {
             .init_stream = init_backend, .deinit_stream = deinit_backend,
@@ -1491,9 +1596,163 @@ int main(int argc, char **argv)
         MUTEX_DESTROY(&stream.lock);
         return failures != 0;
     }
+    if (argc == 2 && (strcmp(argv[1], "--rx-startup-progress") == 0 ||
+                     strcmp(argv[1], "--rx-startup-progress-release") == 0)) {
+        sync_buffer_status buffers[] = {
+            SYNC_BUFFER_IN_FLIGHT, SYNC_BUFFER_IN_FLIGHT,
+            SYNC_BUFFER_EMPTY, SYNC_BUFFER_EMPTY,
+        };
+        size_t lengths[4] = {0};
+        uint32_t sequences[4];
+        struct sync_worker worker = {
+            .stream = &stream, .state = SYNC_WORKER_STATE_RUNNING,
+        };
+        struct bladerf_sync sync = {
+            .worker = &worker, .initialized = true,
+            .state = SYNC_STATE_WAIT_FOR_BUFFER,
+            .stream_config = {
+                .layout = BLADERF_RX_X1, .format = BLADERF_FORMAT_SC16_Q11,
+                .samples_per_buffer = 1024, .num_xfers = 2,
+                .bytes_per_sample = 4,
+            },
+            .meta = {.samples_per_ts = 1},
+            .buf_mgmt = {
+                .buffers = startup_buffers, .status = buffers,
+                .actual_lengths = lengths, .buffer_seq = sequences,
+                .num_buffers = 4, .prod_i = 2,
+            },
+        };
+        MUTEX_INIT(&worker.request_lock);
+        MUTEX_INIT(&worker.state_lock);
+        MUTEX_INIT(&sync.lock);
+        MUTEX_INIT(&sync.buf_mgmt.lock);
+        COND_INIT(&sync.buf_mgmt.buf_ready);
+        sync_reset_sequence_tracking(&sync.buf_mgmt, 2);
+        startup_progress = true;
+        startup_owner_hold = strcmp(argv[1], "--rx-startup-progress") == 0;
+        startup_samples[0][0] = 0x123;
+        startup_samples[0][1] = 0x456;
+        stream.layout = BLADERF_RX_X1;
+        stream.state = STREAM_RUNNING;
+        stream.buffers = startup_buffers;
+        stream.cb = rx_callback;
+        stream.user_data = &sync;
+        data.num_transfers = data.num_avail = 2;
+        pthread_t owner, receiver;
+        struct submit_producer producer = {.stream = &stream};
+        alarm(5);
+        assert(pthread_create(&owner, NULL, finish_stream, &event_lock) == 0);
+        pthread_mutex_lock(&startup_gate);
+        while (!startup_owner_ready) {
+            pthread_cond_wait(&startup_changed, &startup_gate);
+        }
+        pthread_mutex_unlock(&startup_gate);
+        assert(pthread_create(&receiver, NULL, submit_buffers, &producer) == 0);
+        pthread_mutex_lock(&startup_gate);
+        while (!startup_completion_ready) {
+            pthread_cond_wait(&startup_changed, &startup_gate);
+        }
+        pthread_mutex_unlock(&startup_gate);
+        int16_t received[] = {0, 0};
+        struct timespec before, after;
+        clock_gettime(CLOCK_MONOTONIC, &before);
+        const int result = sync_rx(&sync, received, 1, NULL, 100);
+        clock_gettime(CLOCK_MONOTONIC, &after);
+        const double elapsed_ms = (after.tv_sec - before.tv_sec) * 1000.0 +
+                                  (after.tv_nsec - before.tv_nsec) / 1000000.0;
+        const bool delivered = result == 0 && received[0] == 0x123 &&
+                               received[1] == 0x456 && elapsed_ms < 500;
+        MUTEX_LOCK(&worker.request_lock);
+        worker.requests = SYNC_WORKER_STOP;
+        MUTEX_UNLOCK(&worker.request_lock);
+        pthread_mutex_lock(&startup_gate);
+        startup_consumer_done = true;
+        pthread_cond_broadcast(&startup_changed);
+        pthread_mutex_unlock(&startup_gate);
+        assert(pthread_join(owner, NULL) == 0);
+        assert(pthread_join(receiver, NULL) == 0);
+        const bool retired = producer.status == 0 && stream.error_code == 0 &&
+            stream.state == STREAM_DONE && data.num_avail == 2;
+        printf("RX progress held=%d status=%d payload=%x,%x elapsed_ms=%.2f "
+               "retired=%d passed=%d\n", startup_owner_hold, result,
+               received[0], received[1], elapsed_ms, retired,
+               delivered && retired);
+        COND_DESTROY(&sync.buf_mgmt.buf_ready);
+        MUTEX_DESTROY(&sync.buf_mgmt.lock);
+        MUTEX_DESTROY(&sync.lock);
+        MUTEX_DESTROY(&worker.state_lock);
+        MUTEX_DESTROY(&worker.request_lock);
+        COND_DESTROY(&stream.can_submit_buffer);
+        MUTEX_DESTROY(&stream.lock);
+        alarm(0);
+        return !(delivered && retired);
+    }
+    if (argc == 2 && strcmp(argv[1], "--rx-startup-sync") == 0) {
+        sync_buffer_status buffers[] = {
+            SYNC_BUFFER_IN_FLIGHT, SYNC_BUFFER_IN_FLIGHT,
+            SYNC_BUFFER_EMPTY, SYNC_BUFFER_EMPTY,
+        };
+        size_t lengths[4] = {0};
+        uint32_t sequences[4];
+        struct sync_worker worker = { .stream = NULL };
+        struct bladerf_sync sync = {
+            .worker = &worker,
+            .stream_config = {.layout = BLADERF_RX_X1, .num_xfers = 2},
+            .buf_mgmt = {
+                .buffers = startup_buffers, .status = buffers,
+                .actual_lengths = lengths, .buffer_seq = sequences,
+                .num_buffers = 4, .prod_i = 2,
+            },
+        };
+        MUTEX_INIT(&worker.request_lock);
+        MUTEX_INIT(&sync.buf_mgmt.lock);
+        COND_INIT(&sync.buf_mgmt.buf_ready);
+        sync_reset_sequence_tracking(&sync.buf_mgmt, 2);
+        startup_completion = startup_event_completion = startup_sync = true;
+        stream.layout = BLADERF_RX_X1;
+        stream.state = STREAM_RUNNING;
+        stream.buffers = startup_buffers;
+        stream.cb = rx_callback;
+        stream.user_data = &sync;
+        data.num_transfers = data.num_avail = 2;
+        const int result = lusb_stream(&backend, &stream, BLADERF_RX_X1);
+        const bool passed = result == 0 && stream.error_code == 0 &&
+            stream.state == STREAM_DONE && data.num_avail == 2 &&
+            buffers[0] == SYNC_BUFFER_FULL && buffers[1] == SYNC_BUFFER_FULL &&
+            lengths[0] == 1024 && lengths[1] == 1024 &&
+            sync.buf_mgmt.expected_seq == 2 && sync.buf_mgmt.reorder_len == 0 &&
+            !sync.buf_mgmt.overrun_pending;
+        printf("RX startup status=%d ready=%d,%d expected=%u held=%zu "
+               "overrun=%d submissions=%u\n", result, buffers[0], buffers[1],
+               sync.buf_mgmt.expected_seq, sync.buf_mgmt.reorder_len,
+               sync.buf_mgmt.overrun_pending, submissions);
+        COND_DESTROY(&sync.buf_mgmt.buf_ready);
+        MUTEX_DESTROY(&sync.buf_mgmt.lock);
+        MUTEX_DESTROY(&worker.request_lock);
+        COND_DESTROY(&stream.can_submit_buffer);
+        MUTEX_DESTROY(&stream.lock);
+        return !passed;
+    }
     if (argc == 2 && (strcmp(argv[1], "--rx-startup") == 0 ||
+                      strcmp(argv[1], "--rx-startup-handoff") == 0 ||
+                      strncmp(argv[1], "--rx-startup-pending-", 21) == 0 ||
                       strcmp(argv[1], "--rx-startup-error") == 0)) {
+        startup_terminal = strncmp(argv[1], "--rx-startup-pending-", 21) == 0;
+        startup_terminal_status = LIBUSB_TRANSFER_CANCELLED;
+        int terminal_status = 0;
+        if (strcmp(argv[1], "--rx-startup-pending-nodev") == 0) {
+            startup_terminal_status = LIBUSB_TRANSFER_NO_DEVICE;
+            terminal_status = BLADERF_ERR_NODEV;
+        } else if (strcmp(argv[1], "--rx-startup-pending-io") == 0) {
+            startup_terminal_status = LIBUSB_TRANSFER_ERROR;
+            terminal_status = BLADERF_ERR_IO;
+        } else if (strcmp(argv[1], "--rx-startup-pending-timeout") == 0) {
+            startup_terminal_status = LIBUSB_TRANSFER_TIMED_OUT;
+            terminal_status = BLADERF_ERR_TIMEOUT;
+        }
         startup_completion = true;
+        startup_event_completion = startup_terminal ||
+            strcmp(argv[1], "--rx-startup-handoff") == 0;
         fail_first_submission = strcmp(argv[1], "--rx-startup-error") == 0;
         stream.layout = BLADERF_RX_X1;
         stream.state = STREAM_RUNNING;
@@ -1504,14 +1763,31 @@ int main(int argc, char **argv)
             data.num_avail == 2 && submissions == 3 &&
             startup_order[0] == 0 && startup_order[1] == 1 &&
             startup_order[2] == 2;
+        if (strcmp(argv[1], "--rx-startup-handoff") == 0) {
+            passed = passed && startup_callbacks == 2 &&
+                     startup_callback_order[0] == 0 &&
+                     startup_callback_order[1] == 1;
+        }
         if (fail_first_submission) {
             passed = result == BLADERF_ERR_IO &&
                      stream.error_code == BLADERF_ERR_IO &&
                      stream.state == STREAM_DONE && data.num_avail == 2 &&
                      submissions == 1 && waits == 0;
         }
-        printf("status=%d submissions=%u order=%u,%u,%u\n", result,
-               submissions, startup_order[0], startup_order[1], startup_order[2]);
+        if (startup_terminal) {
+            passed = result == 0 && stream.error_code == terminal_status &&
+                     stream.state == STREAM_DONE && data.num_avail == 2 &&
+                     startup_callbacks == 0 && submissions == 2;
+            printf("RX pending terminal=%d error=%d expected=%d callbacks=%u "
+                   "submissions=%u retired=%d passed=%d\n",
+                   startup_terminal_status, stream.error_code, terminal_status,
+                   startup_callbacks, submissions,
+                   stream.state == STREAM_DONE && data.num_avail == 2, passed);
+        }
+        printf("status=%d submissions=%u order=%u,%u,%u callbacks=%u,%u\n",
+               result, submissions, startup_order[0], startup_order[1],
+               startup_order[2], startup_callback_order[0],
+               startup_callback_order[1]);
         pthread_cond_destroy(&stream.can_submit_buffer);
         MUTEX_DESTROY(&stream.lock);
         return !passed;

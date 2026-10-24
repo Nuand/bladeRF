@@ -3199,10 +3199,20 @@ TEST(TEST_LIBBLADERF, stream_disconnect) {
 TEST(TEST_LIBBLADERF, rx_startup_order) {
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_STREAM_EVENTS
                               "\" --rx-startup"));
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_STREAM_EVENTS
+                              "\" --rx-startup-handoff"));
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_STREAM_EVENTS
+                              "\" --rx-startup-sync"));
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_STREAM_EVENTS
+                              "\" --rx-startup-progress"));
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_STREAM_EVENTS
+                              "\" --rx-startup-progress-release"));
 }
 TEST(TEST_LIBBLADERF, rx_startup_error) {
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_STREAM_EVENTS
                               "\" --rx-startup-error"));
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_STREAM_EVENTS
+                              "\" --rx-startup-pending-errors"));
 }
 TEST(TEST_LIBBLADERF, tx_reconfigure_drain) {
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_STREAM_EVENTS
