@@ -111,6 +111,8 @@ architecture hosted_bladerf of bladerf is
     signal rx_gen_q         : signed(15 downto 0) ;
     signal rx_gen_valid     : std_logic ;
 
+    signal rx_loopback_current, rx_loopback_future : sample_stream_t := ZERO_SAMPLE;
+
     signal rx_loopback_i     : signed(15 downto 0) := (others =>'0') ;
     signal rx_loopback_q     : signed(15 downto 0) := (others =>'0') ;
     signal rx_loopback_valid : std_logic := '0' ;
@@ -730,20 +732,27 @@ begin
       ) ;
 
     rx_loopback_enabled <= '1' when rx_enable = '1' and rx_mux_mode = RX_MUX_DIGITAL_LOOPBACK else '0' ;
-    rx_loopback_i <= resize(signed(rx_loopback_fifo.rdata(31 downto 16)), rx_loopback_i'length) ;
-    rx_loopback_q <= resize(signed(rx_loopback_fifo.rdata(15 downto 0)), rx_loopback_q'length) ;
+    rx_loopback_i <= rx_loopback_current.data_i;
+    rx_loopback_q <= rx_loopback_current.data_q;
+    rx_loopback_valid <= rx_loopback_current.data_v;
+
+    loopback_comb : process(all)
+    begin
+        rx_loopback_future <= rx_loopback_current;
+        rx_loopback_future.data_v <= '0';
+        if rx_loopback_fifo.rempty = '0' then
+            rx_loopback_future.data_i <= signed(rx_loopback_fifo.rdata(31 downto 16));
+            rx_loopback_future.data_q <= signed(rx_loopback_fifo.rdata(15 downto 0));
+            rx_loopback_future.data_v <= rx_loopback_fifo.rreq;
+        end if;
+    end process;
 
     loopback_valid : process(rx_reset, rx_clock)
     begin
-        if (rx_reset = '1') then
-            rx_loopback_valid <= '0';
+        if rx_reset = '1' then
+            rx_loopback_current <= ZERO_SAMPLE;
         elsif rising_edge(rx_clock) then
-             if (rx_loopback_fifo.rempty = '0') then
-                -- Delay fifo read request by one clock to indicate sample validity
-                rx_loopback_valid <= rx_loopback_fifo.rreq ;
-            else
-                rx_loopback_valid <= '0' ;
-            end if;
+            rx_loopback_current <= rx_loopback_future;
         end if;
     end process loopback_valid;
 

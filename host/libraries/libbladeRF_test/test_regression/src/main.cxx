@@ -3488,6 +3488,29 @@ TEST_F(hdl, rx_mux_corrections) {
     ASSERT_EQ(0, status);
 }
 
+TEST_F(hdl, rx_loopback_fifo) {
+    const std::string output = std::string(build_dir) +
+        "/output/classic-loopback-fifo.log";
+    const std::string command = "CLASSIC_LOOPBACK_EVIDENCE=" +
+        shell_quote(std::string(build_dir) + "/output/classic-loopback-fifo") +
+        " timeout --kill-after=5 600 vsim -c -do "
+        "\"cd ../../bladerf/modelsim; do rx_loopback_fifo.do\" > " +
+        shell_quote(output) + " 2>&1";
+    status = std::system(command.c_str());
+    ASSERT_EQ(0, status);
+    std::ifstream input(output);
+    ASSERT_TRUE(input.good());
+    bool completed = false;
+    std::string line;
+    while (std::getline(input, line)) {
+        std::cout << line << '\n';
+        if (line == "CLASSIC_FIFO_SUMMARY cases=8 failed=0") {
+            completed = true;
+        }
+    }
+    ASSERT_TRUE(completed);
+}
+
 TEST_F(hdl, agc_responses) {
     status = std::system("vsim -c -do \"set agc_response_cdc 1; "
                          "cd ../../bladerf/modelsim; "
