@@ -2694,6 +2694,108 @@ TEST_F(hil, active_rate_changes)
 }
 
 #ifdef BLADERF_CLI_TEST_COMMANDS
+TEST_F(hil, finite_cli_tx) {
+    constexpr unsigned rate = 7680000, expected = 92160;
+    constexpr auto capture_duration = std::chrono::seconds(15);
+    std::filesystem::create_directories(capture_dir);
+    for (size_t sender = 0; sender < devices.size(); ++sender) {
+        const size_t receiver = 1 - sender;
+        for (unsigned bits : {16u, 8u}) {
+            const std::string suffix = std::to_string(sender) + "_" +
+                                       std::to_string(bits);
+            SCOPED_TRACE(suffix);
+            auto *rx = devices[receiver];
+            configure(rx, rate);
+            ASSERT_FALSE(HasFatalFailure());
+            ASSERT_EQ(0, bladerf_set_gain(rx, BLADERF_CHANNEL_RX(0), rx_gain));
+            ASSERT_EQ(0, bladerf_sync_config(rx, BLADERF_RX_X1,
+                         BLADERF_FORMAT_SC16_Q11_META, 64, 32768, 16, 3000));
+            rx_formats[receiver] = BLADERF_FORMAT_SC16_Q11_META;
+            ASSERT_EQ(0, bladerf_enable_module(rx, BLADERF_CHANNEL_RX(0), true));
+            const std::string filename = capture_dir + "/finite-" + suffix;
+            std::ofstream waveform(filename, std::ios::binary);
+            const int16_t tone[] = {2047, 0, 0, 2047, -2047, 0, 0, -2047};
+            const int8_t raw[] = {127, 0, 0, 127, -127, 0, 0, -127};
+            for (unsigned sample = 0; sample < expected; sample += 4) {
+                if (bits == 8) {
+                    waveform.write(reinterpret_cast<const char *>(raw),
+                                   sizeof(raw));
+                } else {
+                    waveform.write(reinterpret_cast<const char *>(tone),
+                                   sizeof(tone));
+                }
+            }
+            waveform.close();
+            ASSERT_TRUE(waveform.good());
+            std::vector<int16_t> samples(8192 * 2), recording;
+            recording.reserve(2 * (rate * capture_duration.count() + 64 * 32768));
+            bladerf_metadata meta{};
+            meta.flags = BLADERF_META_FLAG_RX_NOW;
+            ASSERT_EQ(0, bladerf_sync_rx(rx, samples.data(), 8192, &meta, 3000));
+            bladerf_close(devices[sender]);
+            devices[sender] = nullptr;
+            const std::string command = "timeout --kill-after=5 20 \""
+                BLADERF_CLI_TEST_COMMANDS
+                "\" -d '*:serial=" + serials[sender] +
+                "' -e 'set tuning_mode host; set bitmode " +
+                std::to_string(bits) +
+                "; set samplerate tx 7680000; set frequency tx 915000000; "
+                "set bandwidth tx 7680000; set gain tx1 30; "
+                "tx config file=\"" + filename +
+                "\" format=bin repeat=1 channel=1; tx start; tx wait; quit' "
+                ">\"" + filename + ".log\" 2>&1";
+            std::atomic<bool> finished{false};
+            int cli_status = -1;
+            std::thread writer([&] {
+                cli_status = std::system(command.c_str());
+                finished = true;
+            });
+            unsigned trailing = 0;
+            int result = 0;
+            const auto deadline = std::chrono::steady_clock::now() +
+                                  capture_duration;
+            while (result == 0 && trailing < 64 * 32768 &&
+                   std::chrono::steady_clock::now() < deadline) {
+                result = bladerf_sync_rx(rx, samples.data(), 8192, &meta, 3000);
+                EXPECT_EQ(0, result);
+                EXPECT_EQ(8192u, meta.actual_count);
+                EXPECT_EQ(0u, meta.status & BLADERF_META_STATUS_OVERRUN);
+                recording.insert(recording.end(), samples.begin(), samples.end());
+                if (finished) {
+                    trailing += 8192;
+                }
+            }
+            writer.join();
+            EXPECT_EQ(0, cli_status) << filename << ".log";
+            ASSERT_EQ(0, bladerf_open(&devices[sender],
+                         ("*:serial=" + serials[sender]).c_str()));
+            ASSERT_EQ(0, bladerf_enable_module(rx, BLADERF_CHANNEL_RX(0), false));
+            EXPECT_GE(trailing, 64u * 32768u);
+            uint64_t peak = 0;
+            for (size_t i = 0; i < recording.size(); i += 2) {
+                const int64_t real = recording[i], imag = recording[i + 1];
+                peak = std::max(peak, uint64_t(real * real + imag * imag));
+            }
+            unsigned emitting = 0;
+            for (size_t i = 0; i < recording.size(); i += 2) {
+                const int64_t real = recording[i], imag = recording[i + 1];
+                if (uint64_t(real * real + imag * imag) > peak / 4) {
+                    ++emitting;
+                }
+            }
+            EXPECT_GT(peak, 4096u);
+            EXPECT_GE(emitting, expected * .98);
+            EXPECT_LE(emitting, expected * 1.02);
+            RecordProperty("emitting_" + suffix, emitting);
+            RecordProperty("peak_" + suffix, std::to_string(peak));
+            std::ofstream captured(filename + ".sc16", std::ios::binary);
+            captured.write(reinterpret_cast<const char *>(recording.data()),
+                           recording.size() * sizeof(recording[0]));
+            EXPECT_TRUE(captured.good());
+        }
+    }
+}
+
 TEST_F(hil, active_rate_cli) {
     for (size_t index = 0; index < devices.size(); ++index) {
         bladerf_tuning_mode mode;

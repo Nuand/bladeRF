@@ -220,9 +220,18 @@ static int tx_task_exec_running(struct rxtx_data *tx, struct cli_state *s)
     if (status == 0) {
         const unsigned int num_buffers = tx->data_mgmt.num_buffers;
         unsigned int i;
+        unsigned int flush_buffers = num_buffers + 1;
+
+        if (sample_size == sizeof(int8_t)) {
+            bladerf_loopback loopback;
+            status = bladerf_get_loopback(s->dev, &loopback);
+            if (status == 0 && loopback != BLADERF_LB_FIRMWARE) {
+                flush_buffers *= sizeof(int16_t) / sample_size;
+            }
+        }
 
         memset(tx_buffer, 0, samples_per_buffer * 2 * sample_size);
-        for (i = 0; i < (num_buffers + 1) && status == 0; i++) {
+        for (i = 0; i < flush_buffers && status == 0; i++) {
             status = bladerf_sync_tx(s->dev, tx_buffer, samples_per_buffer,
                                      NULL, timeout_ms);
         }
