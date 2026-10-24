@@ -148,7 +148,8 @@ EOF
         test -n "$COMPONENT_TIMING_GATE"
         COMPONENT_FAILURES=0
         for COMPONENT_CASE in valid negative missing_slack pll loop loop_node \
-                              missing_report empty_report; do
+                              missing_report empty_report clock_sync clock_sync_vector \
+                              clock_sync_params tx_reset vendor_fifo unused_ip; do
             printf 'Slack : 0.100\n' > "$COMPONENT_BUILD/timing.sta.summary"
             printf 'TimeQuest timing report\n' > "$COMPONENT_BUILD/timing.sta.rpt"
             COMPONENT_EXPECTED=1
@@ -159,6 +160,18 @@ EOF
                 pll) printf 'Critical Warning (332056): PLL cross checking found inconsistent PLL clock settings\n' >> "$COMPONENT_BUILD/timing.sta.rpt" ;;
                 loop) printf 'Critical Warning (332081): Design contains combinational loop of 507 nodes.\n' >> "$COMPONENT_BUILD/timing.sta.rpt" ;;
                 loop_node) printf 'Warning (332125): Found combinational loop containing node U_dsss|future.consecutive_ones\n' >> "$COMPONENT_BUILD/timing.sta.rpt" ;;
+                clock_sync) printf 'Warning (332174): Ignored filter at qsta_default_script.tcl(1297): *clock_sync_logic|*_r* could not be matched with a register\n' >> "$COMPONENT_BUILD/timing.sta.rpt" ;;
+                clock_sync_vector) printf 'Warning (332174): Ignored filter at qsta_default_script.tcl(1297): *clock_sync_logic_vector|*_r* could not be matched with a register\n' >> "$COMPONENT_BUILD/timing.sta.rpt" ;;
+                clock_sync_params) printf 'Warning (332174): Ignored filter at qsta_default_script.tcl(1297): *clock_sync_params|*_r* could not be matched with a register\n' >> "$COMPONENT_BUILD/timing.sta.rpt" ;;
+                tx_reset) printf 'Warning (332174): Ignored filter at bladerf.sdc(89): tx:U_tx|tx_sample_fifo|common_dcfifo|dffpipe_3dc:wraclr|dffe12a[0] could not be matched\n' >> "$COMPONENT_BUILD/timing.sta.rpt" ;;
+                vendor_fifo)
+                    COMPONENT_EXPECTED=0
+                    printf 'Warning (332174): Ignored filter at qsta_default_script.tcl(1297): *ws_dgrp|dffpipe_jd9:dffpipe9|dffe10a* could not be matched\n' >> "$COMPONENT_BUILD/timing.sta.rpt"
+                    ;;
+                unused_ip)
+                    COMPONENT_EXPECTED=0
+                    printf 'Warning (20013): Ignored assignments for entity "fft64" -- entity does not exist in design\n' >> "$COMPONENT_BUILD/timing.sta.rpt"
+                    ;;
                 missing_report) cmake -E rm -f "$COMPONENT_BUILD/timing.sta.rpt" ;;
                 empty_report) : > "$COMPONENT_BUILD/timing.sta.rpt" ;;
             esac

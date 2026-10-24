@@ -595,8 +595,10 @@ EOF
     if grep -Eq -e 'Warning \((332056|332081|332125)\)' \
         -e 'PLL cross checking found inconsistent PLL clock settings' \
         -e 'Design contains combinational loop' \
+        -e 'Ignored filter .*clock_sync_(logic|params)' \
+        -e 'Ignored filter at bladerf\.sdc.*:wraclr' \
         "$BUILD_OUTPUT_DIR/$BUILD_NAME.sta.rpt"; then
-        echo "ERROR: FPGA clock definitions or combinational feedback are invalid" >&2
+        echo "ERROR: FPGA clocks, combinational feedback or required timing exceptions are invalid" >&2
         exit 1
     elif [ "$?" -ne 1 ]; then
         echo "ERROR: FPGA timing report could not be checked" >&2
