@@ -74,7 +74,7 @@ int perform_format_config(struct bladerf *dev,
     CHECK_BOARD_STATE(STATE_INITIALIZED);
 
     struct bladerf2_board_data *board_data = dev->board_data;
-    bool use_timestamps, other_using_timestamps;
+    bool use_timestamps;
     bladerf_channel other;
     uint32_t gpio_val;
     int status;
@@ -99,10 +99,10 @@ int perform_format_config(struct bladerf *dev,
             return BLADERF_ERR_INVAL;
     }
 
-    status = requires_timestamps(board_data->module_format[other],
-                                 &other_using_timestamps);
-    if ((status == 0) && (other_using_timestamps != use_timestamps)) {
-        log_debug("Format conflict detected: RX=%d, TX=%d\n");
+    if (board_data->module_format[other] != (bladerf_format)-1 &&
+        board_data->module_format[other] != format) {
+        log_debug("Format conflict detected: requested=%d, other=%d\n",
+                  format, board_data->module_format[other]);
         return BLADERF_ERR_INVAL;
     }
 

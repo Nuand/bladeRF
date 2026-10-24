@@ -264,6 +264,64 @@ const struct controller_fns rfic_fpga_control = {
 
 int main(int argc, char **argv)
 {
+    if (argc == 2 && strcmp(argv[1], "--format-conflicts") == 0) {
+        log_set_verbosity(BLADERF_LOG_LEVEL_DEBUG);
+        const bladerf_format formats[] = {
+            BLADERF_FORMAT_SC16_Q11, BLADERF_FORMAT_SC16_Q11_META,
+            BLADERF_FORMAT_SC16_Q11_PACKED, BLADERF_FORMAT_SC8_Q7,
+            BLADERF_FORMAT_SC8_Q7_META, BLADERF_FORMAT_PACKET_META,
+        };
+        const struct backend_fns backend = {
+            .config_gpio_read = close_rffe_read,
+            .config_gpio_write = close_rffe_write,
+        };
+        struct board_fns board;
+        memset(&board, 0, sizeof(board));
+        unsigned int cases = 0, failures = 0;
+        for (unsigned int direction = 0; direction < 2; ++direction) {
+            for (size_t active = 0; active <= ARRAY_SIZE(formats); ++active) {
+                for (size_t next = 0; next < ARRAY_SIZE(formats); ++next) {
+                    struct bladerf2_board_data data = {
+                        .state = STATE_INITIALIZED, .module_format = {-1, -1},
+                    };
+                    struct bladerf dev = {
+                        .board = &board, .board_data = &data,
+                        .backend = &backend,
+                    };
+                    bladerf_format other = (bladerf_format)-1;
+                    if (active < ARRAY_SIZE(formats)) {
+                        other = formats[active];
+                    }
+                    data.module_format[1 - direction] = other;
+                    const bool compatible = other == (bladerf_format)-1 ||
+                                            other == formats[next];
+                    int expected = BLADERF_ERR_INVAL;
+                    bladerf_format expected_format = (bladerf_format)-1;
+                    if (compatible) {
+                        expected = 0;
+                        expected_format = formats[next];
+                    }
+                    rffe_reads = rffe_writes = 0;
+                    const int status = perform_format_config(
+                        &dev, (bladerf_direction)direction, formats[next]);
+                    ++cases;
+                    if (status != expected || rffe_reads != compatible ||
+                        rffe_writes != compatible ||
+                        data.module_format[direction] != expected_format ||
+                        data.module_format[1 - direction] != other) {
+                        fprintf(stderr, "Format admission: dir=%u active=%d "
+                                "next=%d status=%d expected=%d reads=%u "
+                                "writes=%u\n", direction, other, formats[next],
+                                status, expected, rffe_reads, rffe_writes);
+                        ++failures;
+                    }
+                }
+            }
+        }
+        printf("Sample format admission: %u cases, %u failures\n", cases,
+               failures);
+        return failures != 0;
+    }
     if (argc == 2 && strcmp(argv[1], "--fpga-reload-failure") == 0) {
         const int errors[] = {BLADERF_ERR_IO, BLADERF_ERR_NODEV,
                               BLADERF_ERR_TIMEOUT};

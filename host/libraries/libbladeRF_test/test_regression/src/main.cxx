@@ -2920,6 +2920,10 @@ TEST(TEST_LIBBLADERF, gain_mode_failures)
 #endif
 
 #ifdef BLADERF_TEST_CLOSE
+TEST(TEST_LIBBLADERF, sample_format_conflicts) {
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_CLOSE "\" --format-conflicts"));
+}
+
 TEST(TEST_LIBBLADERF, close_disconnect)
 {
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_CLOSE "\""));
