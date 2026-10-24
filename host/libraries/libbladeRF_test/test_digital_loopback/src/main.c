@@ -35,6 +35,7 @@
 #include <libbladeRF.h>
 #include "async.h"
 #include "thread.h"
+#include "helpers/timeout.h"
 
 /******************************************************************************
  * Type definitions
@@ -44,6 +45,7 @@ enum data_mode { DATA_CONSTANT, DATA_COUNTING, DATA_RANDOM };
 enum loopback_mode { LOOPBACK_FW, LOOPBACK_FPGA, LOOPBACK_RFIC };
 
 struct tx_buffer_state {
+    struct bladerf_stream *rx_stream;
     void **buffers;
     unsigned int idx;
     unsigned int num;
@@ -54,6 +56,7 @@ struct tx_buffer_state {
 };
 
 struct rx_buffer_state {
+    bool tx_thread_ready;
     void **buffers;
     unsigned int idx;
     unsigned int num;
@@ -135,8 +138,11 @@ void *tx_callback(struct bladerf *dev,
         return BLADERF_STREAM_SHUTDOWN;
     }
 
-    buf        = state->buffers[state->idx];
-    state->idx = (state->idx + 1) % state->num;
+    buf = samples;
+    if (buf == NULL) {
+        buf = state->buffers[state->idx];
+        state->idx = (state->idx + 1) % state->num;
+    }
 
     /* The AD9361 tends to swap channels when loopbacking */
     size_t skip_by = (LOOPBACK_RFIC == state->lb_mode) ? 4 : 2;
@@ -203,8 +209,42 @@ void *tx_callback(struct bladerf *dev,
 void *tx_streamer(void *context)
 {
     struct bladerf_stream *tx_stream = context;
+    struct tx_buffer_state *state = tx_stream->user_data;
+    struct bladerf_stream *rx_stream = state->rx_stream;
+    struct timespec deadline;
+    unsigned int remaining;
+    int status = populate_abs_timeout(&deadline, 1000);
 
-    int status;
+    MUTEX_LOCK(&rx_stream->lock);
+    while (rx_stream->state == STREAM_IDLE && status == 0) {
+        status = remaining_timeout_ms(&deadline, &remaining);
+        if (status == 0) {
+            status = COND_TIMED_WAIT(&rx_stream->stream_started,
+                                     &rx_stream->lock, remaining);
+        }
+    }
+    if (status > 0) {
+        status = remaining_timeout_ms(&deadline, &remaining);
+        if (status == 0) {
+            status = BLADERF_ERR_UNEXPECTED;
+        }
+    }
+    if (rx_stream->state != STREAM_RUNNING) {
+        if (rx_stream->error_code != 0) {
+            status = rx_stream->error_code;
+        } else if (status == 0) {
+            status = BLADERF_ERR_TIMEOUT;
+        }
+    }
+    if (status != 0) {
+        tx_status = status;
+        do_shutdown = true;
+        COND_BROADCAST(&rx_stream->stream_started);
+    }
+    MUTEX_UNLOCK(&rx_stream->lock);
+    if (status != 0) {
+        return NULL;
+    }
 
     status = bladerf_stream(tx_stream, BLADERF_TX_X1);
     tx_status = status;
@@ -421,9 +461,6 @@ void *rx_callback(struct bladerf *dev,
 #endif
     }
 
-    buf        = state->buffers[state->idx];
-    state->idx = (state->idx + 1) % state->num;
-
     if ((good_count + bad_count - last_status_print) > 100000000) {
         log_info("IQ Matches: %zu / %zu (%.1f%%), %d blocks\n", good_count,
                  good_count + bad_count,
@@ -446,8 +483,36 @@ void *rx_callback(struct bladerf *dev,
 void *rx_streamer(void *context)
 {
     struct bladerf_stream *rx_stream = context;
+    struct rx_buffer_state *state = rx_stream->user_data;
+    struct timespec deadline;
+    unsigned int remaining;
+    int status = populate_abs_timeout(&deadline, 1000);
 
-    int status;
+    MUTEX_LOCK(&rx_stream->lock);
+    while (!state->tx_thread_ready && !do_shutdown && status == 0) {
+        status = remaining_timeout_ms(&deadline, &remaining);
+        if (status == 0) {
+            status = COND_TIMED_WAIT(&rx_stream->stream_started,
+                                     &rx_stream->lock, remaining);
+        }
+    }
+    if (status > 0) {
+        status = remaining_timeout_ms(&deadline, &remaining);
+        if (status == 0) {
+            status = BLADERF_ERR_UNEXPECTED;
+        }
+    }
+    bool start = state->tx_thread_ready && !do_shutdown && status == 0;
+    if (status != 0) {
+        rx_stream->error_code = status;
+        rx_stream->state = STREAM_DONE;
+        COND_BROADCAST(&rx_stream->stream_started);
+    }
+    MUTEX_UNLOCK(&rx_stream->lock);
+    if (!start) {
+        rx_status = status;
+        return NULL;
+    }
 
     status = bladerf_stream(rx_stream, BLADERF_RX_X1);
     rx_status = status;
@@ -522,7 +587,7 @@ int main(int argc, char *argv[])
     bladerf_rx_mux rx_mux;
     struct rx_buffer_state rx_state;
     struct tx_buffer_state tx_state;
-    struct bladerf_stream *rx_stream, *tx_stream;
+    struct bladerf_stream *rx_stream = NULL, *tx_stream = NULL;
     THREAD rx_thread, tx_thread;
     bladerf_log_level level;
     int status;
@@ -661,6 +726,7 @@ int main(int argc, char *argv[])
     * RX init & config
     ******************************************************************************/
 
+    rx_state.tx_thread_ready = false;
     rx_state.idx       = 0;
     rx_state.num       = NUM_TRANSFERS;
     rx_state.i_count   = 0;
@@ -692,6 +758,7 @@ int main(int argc, char *argv[])
     * TX init & config
     ******************************************************************************/
 
+    tx_state.rx_stream = rx_stream;
     tx_state.idx     = 0;
     tx_state.num     = NUM_TRANSFERS;
     tx_state.i_count = 0;
@@ -789,12 +856,6 @@ int main(int argc, char *argv[])
         goto error;
     }
 
-    status = THREAD_CREATE(&tx_thread, tx_streamer, tx_stream);
-    if (status != THREAD_SUCCESS) {
-        log_error("THREAD_CREATE(TX): %s\n", strerror(status));
-        goto error;
-    }
-
     status = bladerf_enable_module(dev, BLADERF_CHANNEL_RX(0), true);
     if (status < 0) {
         log_error("bladerf_enable_module(RX): %s\n", bladerf_strerror(status));
@@ -807,6 +868,22 @@ int main(int argc, char *argv[])
         goto error;
     }
 
+    status = THREAD_CREATE(&tx_thread, tx_streamer, tx_stream);
+    if (status != THREAD_SUCCESS) {
+        log_error("THREAD_CREATE(TX): %s\n", strerror(status));
+        MUTEX_LOCK(&rx_stream->lock);
+        do_shutdown = true;
+        COND_BROADCAST(&rx_stream->stream_started);
+        MUTEX_UNLOCK(&rx_stream->lock);
+        THREAD_JOIN(rx_thread, NULL);
+        goto error;
+    }
+
+    MUTEX_LOCK(&rx_stream->lock);
+    rx_state.tx_thread_ready = true;
+    COND_BROADCAST(&rx_stream->stream_started);
+    MUTEX_UNLOCK(&rx_stream->lock);
+
     log_info("Loopback test running. Press Ctrl-C to exit...\n");
 
     THREAD_JOIN(tx_thread, NULL);
@@ -817,7 +894,9 @@ int main(int argc, char *argv[])
              100.0 * ((double)good_count) / ((double)(good_count + bad_count)));
 
     bladerf_deinit_stream(tx_stream);
+    tx_stream = NULL;
     bladerf_deinit_stream(rx_stream);
+    rx_stream = NULL;
 
     status = bladerf_enable_module(dev, BLADERF_CHANNEL_TX(0), false);
     if (status < 0) {
@@ -839,6 +918,8 @@ int main(int argc, char *argv[])
     return status;
 
 error:
+    bladerf_deinit_stream(tx_stream);
+    bladerf_deinit_stream(rx_stream);
     bladerf_close(dev);
     return 1;
 }

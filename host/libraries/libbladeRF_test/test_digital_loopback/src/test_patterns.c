@@ -23,9 +23,160 @@
  * THE SOFTWARE.
  */
 
+#include "async.h"
+#include "helpers/timeout.h"
+
+static unsigned int rx_backend_calls, tx_backend_calls;
+static int test_stream(struct bladerf_stream *stream,
+                        bladerf_channel_layout layout);
+#define bladerf_stream(...) test_stream(__VA_ARGS__)
 #define main digital_loopback_main
 #include "main.c"
 #undef main
+#undef bladerf_stream
+
+static int test_stream(struct bladerf_stream *stream,
+                        bladerf_channel_layout layout)
+{
+    struct tx_buffer_state *state = stream->user_data;
+    if (layout == BLADERF_RX_X1) {
+        MUTEX_LOCK(&stream->lock);
+        ++rx_backend_calls;
+        stream->state = STREAM_RUNNING;
+        COND_BROADCAST(&stream->stream_started);
+        int status = 0;
+        while (tx_backend_calls == 0 && status == 0) {
+            status = COND_TIMED_WAIT(&stream->stream_started, &stream->lock,
+                                     1000);
+        }
+        stream->state = STREAM_DONE;
+        MUTEX_UNLOCK(&stream->lock);
+        if (status != 0) {
+            return BLADERF_ERR_TIMEOUT;
+        }
+        return 0;
+    }
+    MUTEX_LOCK(&state->rx_stream->lock);
+    bool running = state->rx_stream->state == STREAM_RUNNING;
+    if (running) {
+        ++tx_backend_calls;
+        COND_BROADCAST(&state->rx_stream->stream_started);
+    }
+    MUTEX_UNLOCK(&state->rx_stream->lock);
+    if (!running) {
+        return BLADERF_ERR_UNEXPECTED;
+    }
+    return 0;
+}
+
+static void *start_rx(void *context)
+{
+    struct bladerf_stream *stream = context;
+    MUTEX_LOCK(&stream->lock);
+    COND_TIMED_WAIT(&stream->stream_started, &stream->lock, 100);
+    stream->state = STREAM_RUNNING;
+    COND_BROADCAST(&stream->stream_started);
+    MUTEX_UNLOCK(&stream->lock);
+    return NULL;
+}
+
+static unsigned int startup_case(bool start, int error)
+{
+    struct bladerf_stream rx = { .error_code = error, .state = STREAM_IDLE };
+    struct tx_buffer_state state = { .rx_stream = &rx };
+    struct bladerf_stream tx = { .user_data = &state };
+    THREAD thread;
+    MUTEX_INIT(&rx.lock);
+    (void)COND_INIT(&rx.stream_started);
+    if (error != 0) {
+        rx.state = STREAM_DONE;
+    }
+    do_shutdown = false;
+    tx_status = 0;
+    if (start && THREAD_CREATE(&thread, start_rx, &rx) != THREAD_SUCCESS) {
+        COND_DESTROY(&rx.stream_started);
+        MUTEX_DESTROY(&rx.lock);
+        return 1;
+    }
+    tx_streamer(&tx);
+    if (start) {
+        THREAD_JOIN(thread, NULL);
+    }
+    int expected = error;
+    if (!start && error == 0) {
+        expected = BLADERF_ERR_TIMEOUT;
+    }
+    bool passed = tx_status == expected && do_shutdown == !start;
+    printf("startup start=%u error=%d status=%d passed=%u\n",
+           start, error, tx_status, passed);
+    COND_DESTROY(&rx.stream_started);
+    MUTEX_DESTROY(&rx.lock);
+    return !passed;
+}
+
+static void *wake_rx(void *context)
+{
+    struct bladerf_stream *stream = context;
+    struct timespec deadline;
+    unsigned int remaining;
+    COND tick;
+    (void)COND_INIT(&tick);
+    populate_abs_timeout(&deadline, 1500);
+    MUTEX_LOCK(&stream->lock);
+    while (remaining_timeout_ms(&deadline, &remaining) == 0) {
+        if (remaining > 100) {
+            remaining = 100;
+        }
+        COND_TIMED_WAIT(&tick, &stream->lock, remaining);
+        COND_BROADCAST(&stream->stream_started);
+    }
+    MUTEX_UNLOCK(&stream->lock);
+    COND_DESTROY(&tick);
+    return NULL;
+}
+
+static unsigned int spurious_startup_case(bool receive)
+{
+    struct rx_buffer_state rx_state = { .tx_thread_ready = false };
+    struct bladerf_stream rx = { .state = STREAM_IDLE, .user_data = &rx_state };
+    struct tx_buffer_state state = { .rx_stream = &rx };
+    struct bladerf_stream tx = { .user_data = &state };
+    struct timespec before, after;
+    THREAD thread;
+    MUTEX_INIT(&rx.lock);
+    (void)COND_INIT(&rx.stream_started);
+    do_shutdown = false;
+    tx_status = rx_status = 0;
+    rx_backend_calls = tx_backend_calls = 0;
+    if (THREAD_CREATE(&thread, wake_rx, &rx) != THREAD_SUCCESS) {
+        COND_DESTROY(&rx.stream_started);
+        MUTEX_DESTROY(&rx.lock);
+        return 1;
+    }
+    populate_abs_timeout(&before, 0);
+    if (receive) {
+        rx_streamer(&rx);
+    } else {
+        tx_streamer(&tx);
+    }
+    populate_abs_timeout(&after, 0);
+    const double elapsed = after.tv_sec - before.tv_sec +
+                           (after.tv_nsec - before.tv_nsec) / 1e9;
+    int status = tx_status;
+    bool stopped = do_shutdown;
+    if (receive) {
+        status = rx_status;
+        stopped = rx_backend_calls == 0 && rx.state == STREAM_DONE &&
+                  rx.error_code == BLADERF_ERR_TIMEOUT;
+    }
+    bool passed = status == BLADERF_ERR_TIMEOUT && stopped && elapsed < 1.5;
+    printf("spurious startup rx=%u status=%d elapsed=%.6f passed=%u\n",
+           receive, status, elapsed, passed);
+    THREAD_JOIN(thread, NULL);
+    COND_DESTROY(&rx.stream_started);
+    MUTEX_DESTROY(&rx.lock);
+    return !passed;
+}
 
 static unsigned int pattern_case(enum data_mode mode, bladerf_format format,
                                  unsigned int offset, unsigned int fault)
@@ -103,6 +254,49 @@ static unsigned int pattern_case(enum data_mode mode, bladerf_format format,
     return !passed;
 }
 
+static unsigned int ownership_case(enum data_mode mode, bladerf_format format)
+{
+    uint16_t memory[3][256];
+    uint16_t active[2][256];
+    void *buffers[] = {memory[0], memory[1], memory[2]};
+    void *generated = memory[2];
+    struct tx_buffer_state tx = {
+        .buffers = buffers, .num = 3, .mode = mode,
+        .lb_mode = LOOPBACK_FPGA,
+    };
+    struct tx_buffer_state generator = {
+        .buffers = &generated, .num = 1, .mode = mode,
+        .lb_mode = LOOPBACK_FPGA,
+    };
+    struct rx_buffer_state rx = {
+        .buffers = buffers, .num = 3, .mode = mode,
+        .lb_mode = LOOPBACK_FPGA,
+    };
+    struct bladerf_stream stream = { .format = format };
+    struct bladerf_metadata metadata = { .timestamp = 0 };
+    memset(memory, 0x55, sizeof(memory));
+    memcpy(active, memory, sizeof(active));
+    randval_init(&tx.rand_state, 0);
+    randval_init(&generator.rand_state, 0);
+    randval_init(&rx.rand_state, 0);
+    do_shutdown = false;
+    void *returned = tx_callback(NULL, &stream, &metadata, memory[2], 128, &tx);
+    bool tx_owned = returned == memory[2] &&
+                    memcmp(active, memory, sizeof(active)) == 0;
+    memcpy(memory, active, sizeof(active));
+    tx_callback(NULL, &stream, &metadata, NULL, 128, &generator);
+    do_shutdown = false;
+    good_count = bad_count = 0;
+    returned = rx_callback(NULL, &stream, &metadata, memory[2], 128, &rx);
+    bool rx_owned = returned == memory[2] && good_count == 128 && bad_count == 0 &&
+                    memcmp(active, memory, sizeof(active)) == 0;
+    printf("ownership mode=%d format=%d tx=%u rx=%u\n", mode, format,
+           tx_owned, rx_owned);
+    return !(tx_owned && rx_owned);
+}
+
+static unsigned int startup_cleanup_case(unsigned int fail_thread);
+
 int main(void)
 {
     const bladerf_format formats[] = {
@@ -111,8 +305,17 @@ int main(void)
     const unsigned int offsets[] = {0, 1, 17, 4096};
     unsigned int failures = 0;
     log_set_verbosity(BLADERF_LOG_LEVEL_CRITICAL);
+    failures += startup_case(true, 0);
+    failures += startup_case(false, BLADERF_ERR_NODEV);
+    failures += startup_case(false, 0);
+    failures += spurious_startup_case(false);
+    failures += spurious_startup_case(true);
+    failures += startup_cleanup_case(1);
+    failures += startup_cleanup_case(2);
+    failures += startup_cleanup_case(0);
     for (unsigned int f = 0; f < ARRAY_SIZE(formats); ++f) {
         for (int mode = DATA_CONSTANT; mode <= DATA_RANDOM; ++mode) {
+            failures += ownership_case(mode, formats[f]);
             for (unsigned int o = 0; o < ARRAY_SIZE(offsets); ++o) {
                 for (unsigned int fault = 0; fault < 4; ++fault) {
                     if (mode == DATA_CONSTANT && fault > 1) {
@@ -170,4 +373,108 @@ int main(void)
         }
     }
     return failures != 0;
+}
+
+static THREAD created_threads[2];
+static unsigned int created_count, joined_count, close_count, deinit_count, deinit_mask;
+static struct bladerf_stream *expected_rx, *expected_tx;
+static unsigned int fail_thread;
+static bool closed_with_unjoined_threads;
+
+static int create_test_thread(THREAD *thread, void *(*function)(void *),
+                              void *context)
+{
+    if ((fail_thread == 1 && function == rx_streamer) ||
+        (fail_thread == 2 && function == tx_streamer)) {
+        return EAGAIN;
+    }
+    int status = THREAD_CREATE(thread, function, context);
+    if (status == THREAD_SUCCESS) {
+        created_threads[created_count++] = *thread;
+    }
+    return status;
+}
+
+static int join_test_thread(THREAD thread, void **result)
+{
+    int status = THREAD_JOIN(thread, result);
+    if (status == THREAD_SUCCESS) {
+        ++joined_count;
+    }
+    return status;
+}
+
+static int enable_test_module(struct bladerf *device, bladerf_channel channel,
+                               bool enable)
+{
+    (void)device;
+    (void)channel;
+    (void)enable;
+    return 0;
+}
+
+static void close_test_device(struct bladerf *device)
+{
+    (void)device;
+    ++close_count;
+    closed_with_unjoined_threads |= created_count != joined_count;
+}
+
+static inline void deinit_test_stream(struct bladerf_stream *stream)
+{
+    ++deinit_count;
+    if (stream == expected_rx) {
+        deinit_mask |= 1;
+    } else if (stream == expected_tx) {
+        deinit_mask |= 2;
+    }
+    closed_with_unjoined_threads |= created_count != joined_count;
+}
+
+#undef THREAD_CREATE
+#undef THREAD_JOIN
+#define THREAD_CREATE(...) create_test_thread(__VA_ARGS__)
+#define THREAD_JOIN(...) join_test_thread(__VA_ARGS__)
+#define bladerf_enable_module(...) enable_test_module(__VA_ARGS__)
+#define bladerf_close(...) close_test_device(__VA_ARGS__)
+#define bladerf_deinit_stream(...) deinit_test_stream(__VA_ARGS__)
+
+static unsigned int startup_cleanup_case(unsigned int failure)
+{
+    struct rx_buffer_state rx_state = { .tx_thread_ready = false };
+    struct bladerf_stream rx = { .user_data = &rx_state, .state = STREAM_IDLE };
+    struct tx_buffer_state tx_state = { .rx_stream = &rx };
+    struct bladerf_stream tx = { .user_data = &tx_state };
+    struct bladerf_stream *rx_stream = &rx, *tx_stream = &tx;
+    struct bladerf *dev = NULL;
+    THREAD rx_thread, tx_thread;
+    int status = 0;
+    MUTEX_INIT(&rx.lock);
+    (void)COND_INIT(&rx.stream_started);
+    do_shutdown = false;
+    tx_status = rx_status = 0;
+    fail_thread = failure;
+    created_count = joined_count = close_count = rx_backend_calls = tx_backend_calls = 0;
+    deinit_count = deinit_mask = 0;
+    expected_rx = rx_stream;
+    expected_tx = tx_stream;
+    closed_with_unjoined_threads = false;
+#include "loopback_startup.inc"
+    const unsigned int joined_before_cleanup = joined_count;
+    while (joined_count < created_count) {
+        join_test_thread(created_threads[joined_count], NULL);
+    }
+    bool passed = status == EAGAIN && close_count == 1 &&
+                  !closed_with_unjoined_threads && rx_backend_calls == 0 &&
+                  deinit_count == 2 && deinit_mask == 3;
+    if (failure == 0) {
+        passed = status == 0 && close_count == 0 && created_count == 2 &&
+                 rx_backend_calls == 1 && tx_backend_calls == 1 && deinit_count == 0;
+    }
+    printf("startup cleanup fail_thread=%u created=%u joined_at_branch_exit=%u "
+           "rx_backend=%u tx_backend=%u deinit=%u passed=%u\n", failure, created_count,
+           joined_before_cleanup, rx_backend_calls, tx_backend_calls, deinit_count, passed);
+    COND_DESTROY(&rx.stream_started);
+    MUTEX_DESTROY(&rx.lock);
+    return !passed;
 }
