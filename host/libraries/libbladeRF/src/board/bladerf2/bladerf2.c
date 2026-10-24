@@ -1146,11 +1146,23 @@ static int bladerf2_configure_oversample(struct bladerf *dev)
         { 0x1ef, 0x00 }, /* RX BBF CC2 Control */
         { 0x3f6, 0x03 }, /* BIST and Data Port Test Config */
     };
+    struct bladerf2_board_data *board_data = dev->board_data;
+    bladerf_sample_rate rate = 0;
     size_t i;
+
+    if (board_data->fpga_size == BLADERF_FPGA_A9) {
+        CHECK_STATUS(board_data->rfic->get_sample_rate(
+            dev, BLADERF_CHANNEL_TX(0), &rate));
+    }
 
     for (i = 0; i < ARRAY_SIZE(registers); ++i) {
         CHECK_STATUS(bladerf2_set_rfic_register_locked(
             dev, registers[i].address, registers[i].value));
+    }
+
+    if (board_data->fpga_size == BLADERF_FPGA_A9 &&
+        rate == bladerf2_sample_rate_range_base.max) {
+        CHECK_STATUS(bladerf2_set_rfic_register_locked(dev, 0x007, 0x0b));
     }
 
     return 0;

@@ -1887,6 +1887,13 @@ TEST_F(hil, async_tx_high_rate) {
                 result = bladerf_enable_module(tx, BLADERF_CHANNEL_TX(0), true);
                 EXPECT_EQ(0, result);
             }
+            if (result == 0) {
+                uint8_t tx_delay = 0;
+                result = bladerf_get_rfic_register(tx, 0x007, &tx_delay);
+                EXPECT_EQ(0, result);
+                RecordProperty("tx_delay_" + std::to_string(sender) + "_" +
+                               std::to_string(rate), int(tx_delay));
+            }
             if (result != 0) {
                 bladerf_deinit_stream(stream);
                 return;
@@ -3098,6 +3105,10 @@ TEST(TEST_LIBBLADERF, tx_reconfigure_drain) {
 #endif
 
 #ifdef BLADERF_TEST_COMPONENTS
+TEST(TEST_LIBBLADERF, optional_tuning_fixture) {
+    ASSERT_EQ(0, std::system("BLADERF_TEST_GTEST=\"" BLADERF_TEST_GTEST_SOURCE
+                            "\" sh \"" BLADERF_TEST_COMPONENTS "\" library_no_tuning"));
+}
 TEST(TEST_LIBBLADERF, timing_reports) {
     ASSERT_EQ(0, std::system("sh \"" BLADERF_TEST_COMPONENTS "\" timing"));
 }
@@ -3127,6 +3138,11 @@ TEST(TEST_LIBBLADERF, windows_headers) {
 TEST(TEST_LIBBLADERF, tuning_mode) {
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_TUNING_MODE "\""));
 }
+TEST(TEST_LIBBLADERF, oversample_timing) {
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_TUNING_MODE
+                            "\" --oversample-timing"));
+}
+
 TEST(TEST_LIBBLADERF, stream_admission) {
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_TUNING_MODE
                               "\" --stream-admission"));

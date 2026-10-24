@@ -188,6 +188,11 @@ EOF
         COMPONENT_TARGET=bladeRF-cli
         COMPONENT_FORBIDDEN='libbladerf_shared|bladeRF-update|bladeRF-power|bladeRF-fsk'
         ;;
+    library_no_tuning)
+        BLADERF_TEST_REGRESSION=ON \
+            CXXFLAGS="${CXXFLAGS:-} -UBLADERF_TEST_TUNING_MODE" sh "$0" library
+        exit
+        ;;
     library)
         COMPONENT_REGRESSION=${BLADERF_TEST_REGRESSION:-OFF}
         COMPONENT_OPTION=BUILD_LIBBLADERF
@@ -195,7 +200,7 @@ EOF
         COMPONENT_FORBIDDEN='bladeRF-cli|bladeRF-update|bladeRF-power|bladeRF-fsk'
         ;;
     *)
-        printf 'Usage: %s {all|cli|library|windows_headers|windows_imports|windows_usb|patches|timing}\n' "$0" >&2
+        printf 'Usage: %s {all|cli|library|library_no_tuning|windows_headers|windows_imports|windows_usb|patches|timing}\n' "$0" >&2
         exit 2
         ;;
 esac

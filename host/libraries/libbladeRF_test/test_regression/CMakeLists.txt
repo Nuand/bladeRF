@@ -187,6 +187,7 @@ string(CONCAT BLADERF_HIL_FILTER
     "libbladeRF.sync_disconnect:"
     "libbladeRF.rfic_port:libbladeRF.lms_dc:libbladeRF.python_formats:"
     "libbladeRF.nios_vctcxo:"
+    "libbladeRF.oversample_timing:"
     "libbladeRF.configuration_ranges:libbladeRF.feature_assignments:"
     "libbladeRF.dc_calibration:libbladeRF.rfic_queue:libbladeRF.tuning_mode:"
     "libbladeRF.stream_admission:libbladeRF.rate_idempotence:"
