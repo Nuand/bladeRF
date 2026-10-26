@@ -1105,7 +1105,7 @@ static int bladerf2_set_rfic_register_locked(struct bladerf *dev,
     uint64_t data = ((uint64_t)value) << AD936X_SPI_FIRST_BYTE_SHIFT;
 
     address |= AD936X_WRITE | AD936X_CNT(1);
-    CHECK_AD936X(dev->backend->ad9361_spi_write(dev, address, data));
+    CHECK_STATUS(dev->backend->ad9361_spi_write(dev, address, data));
 
     return 0;
 }
@@ -1150,7 +1150,8 @@ static int bladerf2_configure_oversample(struct bladerf *dev)
     bladerf_sample_rate rate = 0;
     size_t i;
 
-    if (board_data->fpga_size == BLADERF_FPGA_A9) {
+    if (board_data->fpga_size == BLADERF_FPGA_A4 ||
+        board_data->fpga_size == BLADERF_FPGA_A9) {
         CHECK_STATUS(board_data->rfic->get_sample_rate(
             dev, BLADERF_CHANNEL_TX(0), &rate));
     }
@@ -1160,8 +1161,14 @@ static int bladerf2_configure_oversample(struct bladerf *dev)
             dev, registers[i].address, registers[i].value));
     }
 
-    if (board_data->fpga_size == BLADERF_FPGA_A9 &&
-        rate == bladerf2_sample_rate_range_base.max) {
+    if (board_data->fpga_size == BLADERF_FPGA_A4) {
+        uint8_t tx_delay = 0x05;
+        if (rate == bladerf2_sample_rate_range_base.max) {
+            tx_delay = 0x08;
+        }
+        CHECK_STATUS(bladerf2_set_rfic_register_locked(dev, 0x007, tx_delay));
+    } else if (board_data->fpga_size == BLADERF_FPGA_A9 &&
+               rate == bladerf2_sample_rate_range_base.max) {
         CHECK_STATUS(bladerf2_set_rfic_register_locked(dev, 0x007, 0x0b));
     }
 

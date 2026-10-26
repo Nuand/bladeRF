@@ -25,10 +25,14 @@ static uint8_t correction_registers[1024];
 static uint32_t correction_port;
 static unsigned int register_writes;
 static int rate_error;
+static int register_error;
 
 static int write_register(struct bladerf *dev, uint16_t address, uint64_t value)
 {
     ++register_writes;
+    if ((address & 0x3ff) == 0x007 && register_error != 0) {
+        return register_error;
+    }
     correction_registers[address & 0x3ff] =
         value >> AD936X_SPI_FIRST_BYTE_SHIFT;
     return 0;
@@ -96,6 +100,14 @@ static int read_route(struct bladerf *dev, uint32_t *value)
     return 0;
 }
 
+static unsigned int frequency_writes;
+
+static int set_frequency(struct bladerf *dev, bladerf_channel ch,
+                         bladerf_frequency frequency)
+{
+    ++frequency_writes;
+    return 0;
+}
 
 static int get_rate(struct bladerf *dev, bladerf_channel ch,
                     bladerf_sample_rate *rate)
@@ -144,6 +156,7 @@ const struct controller_fns rfic_host_control = {
     .deinitialize = deinitialize,
     .get_sample_rate = get_rate,
     .set_sample_rate = set_rate,
+    .set_frequency = set_frequency,
     .get_filter = get_filters,
     .set_filter = set_filters,
 };
@@ -153,6 +166,7 @@ const struct controller_fns rfic_fpga_control = {
     .deinitialize = deinitialize,
     .get_sample_rate = get_rate,
     .set_sample_rate = set_rate,
+    .set_frequency = set_frequency,
     .get_filter = get_filters,
     .set_filter = set_filters,
 };
@@ -235,6 +249,9 @@ int main(int argc, char **argv)
         };
         const bladerf_sample_rate rates[] = {38400000, 50000000, 61440000};
         unsigned int cases = 0;
+        for (int dir = 0; dir < 2; ++dir) {
+            MUTEX_INIT(&data.sync_admission[dir]);
+        }
         for (unsigned int mode = 0; mode < 2; ++mode) {
             data.rfic = &rfic_host_control;
             if (mode != 0) {
@@ -246,7 +263,10 @@ int main(int argc, char **argv)
                     raw_rate = rates[rate];
                     correction_registers[0x007] = 5;
                     uint8_t expected = 5;
-                    if (data.fpga_size == BLADERF_FPGA_A9 &&
+                    if (data.fpga_size == BLADERF_FPGA_A4 &&
+                        raw_rate == 61440000) {
+                        expected = 8;
+                    } else if (data.fpga_size == BLADERF_FPGA_A9 &&
                                raw_rate == 61440000) {
                         expected = 11;
                     }
@@ -259,19 +279,63 @@ int main(int argc, char **argv)
                                 correction_registers[0x007], expected);
                         ++failures;
                     }
+                    correction_registers[0x007] = 5;
+                    register_error = BLADERF_ERR_IO;
+                    int expected_status = 0;
+                    if (data.fpga_size == BLADERF_FPGA_A4 || expected != 5) {
+                        expected_status = register_error;
+                    }
+                    ++cases;
+                    if (bladerf2_configure_oversample(&dev) != expected_status ||
+                        correction_registers[0x007] != 5) {
+                        fprintf(stderr, "TX delay write recovery: mode=%u "
+                                "size=%u rate=%u\n", mode, data.fpga_size,
+                                raw_rate);
+                        ++failures;
+                    }
+                    register_error = 0;
                 }
             }
-            rate_error = BLADERF_ERR_NODEV;
-            register_writes = 0;
-            ++cases;
-            if (bladerf2_configure_oversample(&dev) != rate_error ||
-                register_writes != 0) {
-                fprintf(stderr, "Detached clock read did not fail before writes\n");
-                ++failures;
+            for (size_t size = 0; size < ARRAY_SIZE(sizes); ++size) {
+                if (sizes[size] == BLADERF_FPGA_A5) {
+                    continue;
+                }
+                data.fpga_size = sizes[size];
+                rate_error = BLADERF_ERR_NODEV;
+                register_writes = 0;
+                ++cases;
+                if (bladerf2_configure_oversample(&dev) != rate_error ||
+                    register_writes != 0) {
+                    fprintf(stderr, "Detached clock read did not fail before "
+                            "writes: mode=%u size=%u\n", mode, data.fpga_size);
+                    ++failures;
+                }
+                rate_error = 0;
             }
-            rate_error = 0;
+            dev.feature = BLADERF_FEATURE_OVERSAMPLE;
+            const bladerf_sample_rate normal_rates[] = {2000000, 30720000};
+            for (int ch = 0; ch < 4; ++ch) {
+                for (size_t i = 0; i < ARRAY_SIZE(normal_rates); ++i) {
+                    raw_rate = normal_rates[i];
+                    applied_filters = 0xff;
+                    rate_writes = frequency_writes = register_writes = 0;
+                    const int status =
+                        bladerf2_set_frequency(&dev, ch, 915000000);
+                    ++cases;
+                    if (status != 0 || frequency_writes != 1 ||
+                        rate_writes != 0 || register_writes != 0) {
+                        fprintf(stderr, "Retune before oversample apply: "
+                                "mode=%u ch=%d rate=%u status=%d writes=%u\n",
+                                mode, ch, raw_rate, status, rate_writes);
+                        ++failures;
+                    }
+                }
+            }
         }
         printf("Oversample TX timing: %u cases, %u failures\n", cases, failures);
+        for (int dir = 0; dir < 2; ++dir) {
+            MUTEX_DESTROY(&data.sync_admission[dir]);
+        }
         MUTEX_DESTROY(&dev.lock);
         return failures != 0;
     }
