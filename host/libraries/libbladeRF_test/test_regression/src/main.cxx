@@ -274,6 +274,7 @@ protected:
     std::array<correction_state, 2> corrections{}, user_corrections{};
     std::array<bool, 2> correction_control_saved{};
     int correction_control = -1;
+    unsigned correction_control_fields = 0;
 
     struct channel_state {
         bladerf_frequency frequency;
@@ -761,8 +762,9 @@ protected:
                         EXPECT_EQ(state.mode, actual.mode);
                     }
                 }
-                restore_corrections(index);
+                const auto restored_fields = restore_corrections(index);
                 if (correction_control_saved[index]) {
+                    EXPECT_EQ(correction_control_fields, restored_fields);
                     corrections[index] = user_corrections[index];
                     restore_corrections(index);
                 }
@@ -802,7 +804,7 @@ protected:
         }
     }
 
-    void restore_corrections(size_t index) {
+    unsigned restore_corrections(size_t index) {
         auto *device = devices[index];
         const auto &state = corrections[index];
         for (size_t field = 0; field < force_registers.size(); ++field) {
@@ -814,6 +816,7 @@ protected:
                                                        force | (state.forces[field] & 0x33)));
             }
         }
+        unsigned restored_fields = 0;
         std::array<bool, 16> forced{};
         for (size_t field = 0; field < correction_registers.size(); ++field) {
             const size_t direction = field / 8;
@@ -821,6 +824,7 @@ protected:
             const size_t bank = (field % 4) / 2;
             forced[field] = (state.forces[direction] & (1u << (lane + 4 * bank))) != 0;
             if (forced[field]) {
+                restored_fields |= 1u << field;
                 EXPECT_EQ(0, bladerf_set_rfic_register(device, correction_registers[field],
                                                        state.values[field]));
             }
@@ -843,6 +847,7 @@ protected:
                 EXPECT_EQ(state.values[field], actual);
             }
         }
+        return restored_fields;
     }
 
 };
@@ -850,6 +855,7 @@ protected:
 class hil_corrections : public hil, public ::testing::WithParamInterface<std::pair<unsigned, unsigned>> {
     void SetUp() override {
         correction_control = GetParam().first;
+        correction_control_fields = GetParam().second;
         hil::SetUp();
     }
 };
