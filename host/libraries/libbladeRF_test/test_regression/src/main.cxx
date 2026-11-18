@@ -3154,6 +3154,15 @@ TEST(TEST_LIBBLADERF, python_formats) {
 #ifdef BLADERF_TEST_CONFIG_LOCK
 TEST(TEST_LIBBLADERF, configuration_ranges) {
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_CONFIG_LOCK "\""));
+#ifdef BLADERF_TEST_FREQUENCY_RANGE
+#ifdef BLADERF_TEST_VALGRIND
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_VALGRIND "\" --tool=helgrind "
+                            "--error-exitcode=99 \"" BLADERF_TEST_FREQUENCY_RANGE
+                            "\""));
+#else
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_FREQUENCY_RANGE "\""));
+#endif
+#endif
 }
 TEST(TEST_LIBBLADERF, trigger_errors) {
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_CONFIG_LOCK "\" --trigger-errors"));

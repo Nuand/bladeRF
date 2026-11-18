@@ -78,6 +78,20 @@ if(UNIX)
 endif()
 
 if(UNIX AND NOT APPLE)
+    add_executable(libbladeRF_test_frequency_range src/test_frequency_range.c
+        ${libbladeRF_SOURCE_DIR}/src/bladerf.c
+        ${BLADERF_HOST_COMMON_SOURCE_DIR}/log.c)
+    target_include_directories(libbladeRF_test_frequency_range PRIVATE
+        ${libbladeRF_SOURCE_DIR}/src ${libbladeRF_BINARY_DIR}/src
+        ${BLADERF_FW_COMMON_INCLUDE_DIR} ${BLADERF_FPGA_COMMON_INCLUDE_DIR})
+    target_compile_options(libbladeRF_test_frequency_range PRIVATE
+        -ffunction-sections -fdata-sections)
+    target_compile_definitions(libbladeRF_test_frequency_range PRIVATE
+        LOGGING_ENABLED=1)
+    target_link_libraries(libbladeRF_test_frequency_range
+        ${CMAKE_THREAD_LIBS_INIT})
+    set_target_properties(libbladeRF_test_frequency_range PROPERTIES
+        LINK_FLAGS "-Wl,--gc-sections")
     add_executable(libbladeRF_test_lms_dc
         src/test_lms_dc.c ${BLADERF_FPGA_COMMON_SOURCE_DIR}/lms.c
         ${libbladeRF_SOURCE_DIR}/src/board/bladerf1/calibration.c)

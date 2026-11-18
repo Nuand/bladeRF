@@ -79,6 +79,7 @@ int main(int argc, char **argv)
         .get_gain_range = get_range,
         .get_gain_stage_range = get_stage_range,
         .get_sample_rate_range = get_range,
+        .get_frequency_range = get_range,
     };
     static const struct backend_fns backend = { .read_trigger = trigger_read_error };
     struct bladerf dev = { .board = &board };
@@ -136,6 +137,7 @@ int main(int argc, char **argv)
         bladerf_get_gain_range(&dev, BLADERF_CHANNEL_RX(0), &range),
         bladerf_get_gain_stage_range(&dev, BLADERF_CHANNEL_TX(0), "test", &range),
         bladerf_get_sample_rate_range(&dev, BLADERF_CHANNEL_RX(0), &range),
+        bladerf_get_frequency_range(&dev, BLADERF_CHANNEL_RX(0), &range),
     };
     MUTEX_DESTROY(&dev.lock);
     for (size_t i = 0; i < sizeof(statuses) / sizeof(statuses[0]); ++i) {

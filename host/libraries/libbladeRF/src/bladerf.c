@@ -835,7 +835,13 @@ int bladerf_get_frequency_range(struct bladerf *dev,
                                 bladerf_channel ch,
                                 const struct bladerf_range **range)
 {
-    return dev->board->get_frequency_range(dev, ch, range);
+    int status;
+    MUTEX_LOCK(&dev->lock);
+
+    status = dev->board->get_frequency_range(dev, ch, range);
+
+    MUTEX_UNLOCK(&dev->lock);
+    return status;
 }
 
 int bladerf_select_band(struct bladerf *dev,
