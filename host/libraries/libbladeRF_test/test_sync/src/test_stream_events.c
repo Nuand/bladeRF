@@ -229,6 +229,8 @@ static bool submit_retry;
 static bool submit_deadline;
 static bool submit_cancel_race;
 static bool sync_submit_deadline;
+static bool sync_terminal_error, terminal_finish;
+static int terminal_error;
 static unsigned int submit_timeout = 1000;
 static int submit_error;
 static enum libusb_transfer_status retirement = LIBUSB_TRANSFER_CANCELLED;
@@ -445,6 +447,29 @@ static int handle_completed_mock(libusb_context *context, struct timeval *timeou
     (void)context;
     (void)timeout;
     ++waits;
+    if (sync_terminal_error) {
+        pthread_mutex_lock(&submit_gate);
+        while (terminal_error == 0 && !terminal_finish) {
+            pthread_cond_wait(&submit_changed, &submit_gate);
+        }
+        const int error = terminal_error;
+        pthread_mutex_unlock(&submit_gate);
+        if (error != 0) {
+            return error;
+        }
+        struct lusb_stream_data *data = active_stream->backend_data;
+        for (size_t i = 0; i < data->num_transfers; ++i) {
+            MUTEX_LOCK(&active_stream->lock);
+            const transfer_status state = data->transfer_status[i];
+            MUTEX_UNLOCK(&active_stream->lock);
+            if (state == TRANSFER_CANCEL_PENDING) {
+                data->transfers[i]->status = LIBUSB_TRANSFER_CANCELLED;
+                data->transfers[i]->actual_length = 0;
+                data->transfers[i]->callback(data->transfers[i]);
+            }
+        }
+        return 0;
+    }
     if (event_failures) {
         if (waits == 1 && event_error != 0) {
             return event_error;
@@ -598,7 +623,133 @@ int main(int argc, char **argv)
     MUTEX_INIT(&stream.lock);
     COND_INIT(&stream.can_submit_buffer);
     unsigned int failures = 0;
-    if (argc == 2 && strcmp(argv[1], "--event-failures") == 0) {
+    if (argc == 2 && strcmp(argv[1], "--sync-terminal-errors") == 0) {
+        const struct backend_fns functions = {
+            .init_stream = init_backend, .deinit_stream = deinit_backend,
+            .stream = stream_backend, .submit_stream_buffer = submit_backend,
+        };
+        const struct board_fns board = {
+            .get_fw_version = firmware_version, .get_capabilities = capabilities,
+        };
+        const bladerf_format formats[] = {
+            BLADERF_FORMAT_SC16_Q11, BLADERF_FORMAT_SC8_Q7,
+            BLADERF_FORMAT_SC16_Q11_META, BLADERF_FORMAT_SC8_Q7_META,
+        };
+        const int errors[] = {LIBUSB_ERROR_IO, LIBUSB_ERROR_NO_DEVICE};
+        const unsigned int timeouts[] = {30, 0};
+        dev.backend = &functions;
+        dev.board = &board;
+        stream_capabilities = BLADERF_CAP_FPGA_8BIT_SAMPLES;
+        sync_terminal_error = true;
+        for (unsigned int profile = 0; profile < ARRAY_SIZE(formats) * 2;
+             ++profile) {
+            for (unsigned int reason = 0; reason < ARRAY_SIZE(errors); ++reason) {
+                for (unsigned int timed = 0; timed < ARRAY_SIZE(timeouts); ++timed) {
+                    fflush(NULL);
+                    const pid_t child = fork();
+                    assert(child >= 0);
+                    if (child == 0) {
+                        const bool metadata = profile / 2 >= 2;
+                        const unsigned int channels = 1 + profile % 2;
+                        const bladerf_channel_layout layout =
+                            BLADERF_TX_X1 + 2 * (channels - 1);
+                        struct bladerf_sync sync = { .initialized = false };
+                        struct bladerf_metadata meta = {
+                            .flags = BLADERF_META_FLAG_TX_BURST_START |
+                                     BLADERF_META_FLAG_TX_NOW,
+                        };
+                        struct bladerf_metadata *user_meta = NULL;
+                        if (metadata) user_meta = &meta;
+                        alarm(3);
+                        assert(sync_init(&sync, &dev, layout,
+                            formats[profile / 2], 4, 8192, USB_MSG_SIZE_SS,
+                            2, 0) == 0);
+                        active_stream = sync.worker->stream;
+                        unsigned int count = sync.stream_config.samples_per_buffer;
+                        if (metadata) {
+                            count = sync.meta.msg_per_buf * sync.meta.samples_per_msg;
+                        }
+                        const size_t bytes = samples2bytes(&sync, count);
+                        uint8_t *payload = malloc(bytes);
+                        assert(payload != NULL);
+                        memset(payload, 0x35, bytes);
+                        assert(sync_tx(&sync, payload, count - channels,
+                                       user_meta, 1000) == 0);
+                        assert(submissions == 0);
+                        pthread_mutex_lock(&submit_gate);
+                        terminal_error = errors[reason];
+                        pthread_cond_broadcast(&submit_changed);
+                        pthread_mutex_unlock(&submit_gate);
+                        assert(sync_worker_wait_for_state(sync.worker,
+                            SYNC_WORKER_STATE_IDLE, 1000) == 0);
+                        meta.flags = 0;
+                        const int expected = error_conv(errors[reason]);
+                        const int result = sync_tx(&sync, payload, channels,
+                                                   user_meta, timeouts[timed]);
+                        printf("terminal profile=%u reason=%d timeout=%u "
+                               "result=%d expected=%d submissions=%u\n",
+                               profile, errors[reason], timeouts[timed],
+                               result, expected, submissions);
+                        fflush(NULL);
+                        bool passed = result == expected && submissions == 0;
+                        if (passed) {
+                            const size_t retained_bytes =
+                                async_stream_buf_bytes(active_stream);
+                            uint8_t *retained = malloc(retained_bytes);
+                            assert(retained != NULL);
+                            memcpy(retained, sync.buf_mgmt.buffers[0],
+                                   retained_bytes);
+                            const int cached = sync_tx(&sync, payload, channels,
+                                                       user_meta, 1000);
+                            passed = cached == expected && submissions == 0;
+                            pthread_mutex_lock(&submit_gate);
+                            terminal_error = 0;
+                            pthread_mutex_unlock(&submit_gate);
+                            const int retry = sync_tx(&sync, payload, channels,
+                                                      user_meta, 1000);
+                            passed &= retry == 0 && submissions == 1 &&
+                                memcmp(sync.buf_mgmt.buffers[0], retained,
+                                       retained_bytes) == 0;
+                            free(retained);
+                            printf("terminal cached=%d retry=%d submissions=%u "
+                                   "passed=%u\n", cached, retry, submissions,
+                                   passed);
+                            size_t length = 0;
+                            async_submit_stream_buffer(active_stream,
+                                BLADERF_STREAM_SHUTDOWN, &length, 1000,
+                                true, false);
+                            pthread_mutex_lock(&submit_gate);
+                            terminal_finish = true;
+                            pthread_cond_broadcast(&submit_changed);
+                            pthread_mutex_unlock(&submit_gate);
+                            assert(sync_worker_wait_for_state(sync.worker,
+                                SYNC_WORKER_STATE_IDLE, 1000) == 0);
+                            passed &= sync.worker->err_code == 0;
+                        }
+                        free(payload);
+                        sync_deinit(&sync);
+                        COND_DESTROY(&stream.can_submit_buffer);
+                        MUTEX_DESTROY(&stream.lock);
+                        alarm(0);
+                        fflush(NULL);
+                        exit(!passed);
+                    }
+                    int child_status;
+                    assert(waitpid(child, &child_status, 0) == child);
+                    printf("terminal profile=%u reason=%u timed=%u status=%d\n",
+                           profile, reason, timed, child_status);
+                    failures += !WIFEXITED(child_status) ||
+                                WEXITSTATUS(child_status) != 0;
+                }
+            }
+        }
+        COND_DESTROY(&stream.can_submit_buffer);
+        MUTEX_DESTROY(&stream.lock);
+        return failures != 0;
+    }
+    if (argc == 2 && (strcmp(argv[1], "--event-failures") == 0 ||
+                     strcmp(argv[1], "--event-recovery") == 0)) {
+        const bool recovery = strcmp(argv[1], "--event-recovery") == 0;
         const struct backend_fns stream_fns = {
             .stream = stream_backend, .submit_stream_buffer = submit_backend,
         };
@@ -654,10 +805,23 @@ int main(int argc, char **argv)
                            "state=%d available=%zu canceled=%u\n", profile,
                            reason, result, stream.state, data.num_avail,
                            cancellations);
+                    bool passed = result == expected[reason] && canceled &&
+                        stream.state == STREAM_DONE &&
+                        data.num_avail == data.num_transfers;
+                    if (recovery && passed) {
+                        event_error = 0;
+                        waits = 0;
+                        const int retry = bladerf_stream(&stream,
+                            profiles[profile].layout);
+                        printf("event-recovery profile=%u reason=%u retry=%d "
+                               "error=%d\n", profile, reason, retry,
+                               stream.error_code);
+                        passed = retry == 0 && stream.error_code == 0 &&
+                            stream.state == STREAM_DONE &&
+                            data.num_avail == data.num_transfers;
+                    }
                     fflush(NULL);
-                    _exit(result != expected[reason] || !canceled ||
-                          stream.state != STREAM_DONE ||
-                          data.num_avail != data.num_transfers);
+                    _exit(!passed);
                 }
                 int child_status;
                 if (waitpid(child, &child_status, 0) != child) {

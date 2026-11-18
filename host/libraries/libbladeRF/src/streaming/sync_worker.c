@@ -599,6 +599,9 @@ static sync_worker_state exec_idle_state(struct bladerf_sync *s)
 
         MUTEX_UNLOCK(&s->buf_mgmt.lock);
 
+        MUTEX_LOCK(&s->worker->stream->lock);
+        s->worker->stream->error_code = 0;
+        MUTEX_UNLOCK(&s->worker->stream->lock);
         next_state = SYNC_WORKER_STATE_RUNNING;
     } else {
         log_warning("Invalid request value encountered: 0x%08X\n",

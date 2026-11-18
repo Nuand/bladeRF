@@ -210,6 +210,7 @@ int async_run_stream(struct bladerf_stream *stream, bladerf_channel_layout layou
 
     MUTEX_LOCK(&stream->lock);
     stream->layout = layout;
+    stream->error_code = 0;
     stream->state = STREAM_RUNNING;
     COND_BROADCAST(&stream->stream_started);
     MUTEX_UNLOCK(&stream->lock);
@@ -236,6 +237,10 @@ int async_submit_stream_buffer(struct bladerf_stream *stream,
             status = populate_abs_timeout(&deadline, timeout_ms);
         }
         while (status == 0 && stream->state != STREAM_RUNNING) {
+            if (stream->error_code != 0) {
+                status = stream->error_code;
+                goto error;
+            }
             if (!wait_for_start && stream->state != STREAM_IDLE) {
                 status = stream->error_code;
                 if (status == 0) {

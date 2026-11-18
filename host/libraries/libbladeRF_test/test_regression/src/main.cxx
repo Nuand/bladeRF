@@ -3039,6 +3039,10 @@ TEST(TEST_LIBBLADERF, async_submission) {
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_STREAM_EVENTS
                               "\" --sync-submit-deadline"));
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_STREAM_EVENTS
+                              "\" --sync-terminal-errors"));
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_STREAM_EVENTS
+                              "\" --event-recovery"));
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_STREAM_EVENTS
                               "\" --submit-retry"));
 }
 TEST(TEST_LIBBLADERF, stream_events) {

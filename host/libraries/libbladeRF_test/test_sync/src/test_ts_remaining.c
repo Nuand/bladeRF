@@ -221,6 +221,7 @@ int main(int argc, char **argv)
                     SYNC_BUFFER_EMPTY, SYNC_BUFFER_EMPTY,
                 };
                 int16_t samples[2] = { 0 };
+                MUTEX_INIT(&stream.lock);
                 MUTEX_INIT(&sync.lock);
                 MUTEX_INIT(&sync.buf_mgmt.lock);
                 COND_INIT(&sync.buf_mgmt.buf_ready);
@@ -273,6 +274,7 @@ int main(int argc, char **argv)
                 pthread_cond_destroy(&sync.buf_mgmt.buf_ready);
                 MUTEX_DESTROY(&sync.buf_mgmt.lock);
                 MUTEX_DESTROY(&sync.lock);
+                MUTEX_DESTROY(&stream.lock);
             }
         }
         printf("startup-error cases=%zu failures=%u\n",
@@ -654,7 +656,8 @@ int main(int argc, char **argv)
         for (unsigned int direction = 0; direction < 2; ++direction) {
             for (unsigned int running = 0; running < 3; ++running) {
                 struct bladerf_sync sync = { .dev = NULL };
-                struct sync_worker worker = { .stream = NULL };
+                struct bladerf_stream stream = { .state = STREAM_IDLE };
+                struct sync_worker worker = { .stream = &stream };
                 uint8_t storage[2][8192] = { { 0 } };
                 void *buffers[] = { storage[0], storage[1] };
                 size_t lengths[] = { 2048, 2048 };
@@ -663,6 +666,7 @@ int main(int argc, char **argv)
                     SYNC_BUFFER_IN_FLIGHT, SYNC_BUFFER_FULL,
                 };
                 int16_t samples[4098] = { 0 };
+                MUTEX_INIT(&stream.lock);
                 MUTEX_INIT(&sync.lock);
                 MUTEX_INIT(&sync.buf_mgmt.lock);
                 COND_INIT(&sync.buf_mgmt.buf_ready);
@@ -757,6 +761,7 @@ int main(int argc, char **argv)
                 pthread_cond_destroy(&sync.buf_mgmt.buf_ready);
                 MUTEX_DESTROY(&sync.buf_mgmt.lock);
                 MUTEX_DESTROY(&sync.lock);
+                MUTEX_DESTROY(&stream.lock);
             }
         }
         return failures != 0 || unexpected_submissions != 0;
@@ -768,10 +773,12 @@ int main(int argc, char **argv)
         uint32_t sequence[4];
         size_t lengths[4] = { 0 };
         struct bladerf_sync sync = { .dev = NULL };
-        struct sync_worker worker = { .stream = NULL };
+        struct bladerf_stream stream = { .state = STREAM_IDLE };
+        struct sync_worker worker = { .stream = &stream };
         struct bladerf_metadata meta = { .flags = BLADERF_META_FLAG_RX_NOW };
         int16_t output[2];
         alarm(5);
+        MUTEX_INIT(&stream.lock);
         MUTEX_INIT(&sync.lock);
         MUTEX_INIT(&sync.buf_mgmt.lock);
         COND_INIT(&sync.buf_mgmt.buf_ready);
@@ -822,6 +829,7 @@ int main(int argc, char **argv)
         pthread_cond_destroy(&sync.buf_mgmt.buf_ready);
         MUTEX_DESTROY(&sync.buf_mgmt.lock);
         MUTEX_DESTROY(&sync.lock);
+        MUTEX_DESTROY(&stream.lock);
         return !passed;
     }
     if (argc == 2 && (strcmp(argv[1], "--rx-status") == 0 ||
