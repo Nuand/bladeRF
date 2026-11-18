@@ -62,6 +62,7 @@ struct rx_buffer_state {
     enum data_mode mode;
     enum loopback_mode lb_mode;
     size_t max_count;
+    bool aligned;
 };
 
 /******************************************************************************
@@ -71,8 +72,7 @@ struct rx_buffer_state {
 static uint16_t CONSTANT_PATTERN_I = 0x2ee;
 static uint16_t CONSTANT_PATTERN_Q = 0x2cc;
 
-static uint16_t const SAMPLE_MIN = -2047;
-static uint16_t const SAMPLE_MAX = 2047;
+static int16_t const SAMPLE_MAX = 2047;
 
 static size_t const NUM_BUFFERS = 256;
 static size_t const BUFFER_SIZE = 32 * 1024;
@@ -140,6 +140,10 @@ void *tx_callback(struct bladerf *dev,
 
     /* The AD9361 tends to swap channels when loopbacking */
     size_t skip_by = (LOOPBACK_RFIC == state->lb_mode) ? 4 : 2;
+    int16_t sample_max = SAMPLE_MAX;
+    if (stream->format == BLADERF_FORMAT_SC8_Q7) {
+        sample_max = INT8_MAX;
+    }
 
     for (i = 0; i < 2 * num_samples; i += skip_by) {
         switch (state->mode) {
@@ -158,12 +162,12 @@ void *tx_callback(struct bladerf *dev,
                 i_val = state->i_count++;
                 q_val = state->q_count--;
 
-                if (state->i_count > SAMPLE_MAX) {
-                    state->i_count = SAMPLE_MIN;
+                if (state->i_count > sample_max) {
+                    state->i_count = -sample_max;
                 }
 
-                if (state->q_count < SAMPLE_MIN) {
-                    state->q_count = SAMPLE_MAX;
+                if (state->q_count < -sample_max) {
+                    state->q_count = sample_max;
                 }
 
                 break;
@@ -223,6 +227,17 @@ bool check_rx(uint16_t *buf, size_t i, uint16_t expected_i, uint16_t expected_q,
 {
     static size_t error_dump    = 0;
     static bool error_throttled = false;
+    uint16_t actual_i;
+    uint16_t actual_q;
+    if (fmt == BLADERF_FORMAT_SC8_Q7) {
+        actual_i = ((uint8_t *)buf)[i];
+        actual_q = ((uint8_t *)buf)[i + 1];
+        expected_i = (uint8_t)expected_i;
+        expected_q = (uint8_t)expected_q;
+    } else {
+        actual_i = buf[i];
+        actual_q = buf[i + 1];
+    }
 
     // Reset error throttling
     if (0 == i) {
@@ -232,20 +247,16 @@ bool check_rx(uint16_t *buf, size_t i, uint16_t expected_i, uint16_t expected_q,
 
     log_verbose("checking: sample %6d expect %04x,%04x got "
                 "%04x,%04x\n",
-                i / 2, expected_i, expected_q, buf[i], buf[i + 1]);
+                i / 2, expected_i, expected_q, actual_i, actual_q);
 
-    if (fmt == BLADERF_FORMAT_SC8_Q7
-            && ((int8_t *)buf)[i] == (int8_t)expected_i
-            && ((int8_t *)buf)[i + 1] == (int8_t)expected_q) {
-        return true;
-    } else if (buf[i] == expected_i && buf[i + 1] == expected_q) {
+    if (actual_i == expected_i && actual_q == expected_q) {
         return true;
     } else {
         if (!error_throttled) {
             if (error_dump < MAX_ERRORS) {
                 log_debug("MISMATCH: sample %6d expected %04x,%04x got "
                           "%04x,%04x\n",
-                          i / 2, expected_i, expected_q, buf[i], buf[i + 1]);
+                          i / 2, expected_i, expected_q, actual_i, actual_q);
                 ++error_dump;
             } else {
                 log_debug("Throttling future mismatch prints...\n");
@@ -276,6 +287,10 @@ void *rx_callback(struct bladerf *dev,
 
     /* The AD9361 tends to swap channels when loopbacking */
     size_t skip_by = (LOOPBACK_RFIC == state->lb_mode) ? 4 : 2;
+    int16_t sample_max = SAMPLE_MAX;
+    if (stream->format == BLADERF_FORMAT_SC8_Q7) {
+        sample_max = INT8_MAX;
+    }
 
     if (meta->status &
         (BLADERF_META_STATUS_OVERRUN | BLADERF_META_STATUS_UNDERRUN)) {
@@ -285,6 +300,59 @@ void *rx_callback(struct bladerf *dev,
 
     if (do_shutdown) {
         return BLADERF_STREAM_SHUTDOWN;
+    }
+
+    if (num_samples == 0) {
+        return samples;
+    }
+
+    if (!state->aligned) {
+        if (state->mode == DATA_COUNTING) {
+            if (stream->format == BLADERF_FORMAT_SC8_Q7) {
+                state->i_count = ((int8_t *)buf)[0];
+                state->q_count = ((int8_t *)buf)[1];
+            } else {
+                state->i_count = (int16_t)buf[0];
+                state->q_count = (int16_t)buf[1];
+            }
+        } else if (state->mode == DATA_RANDOM) {
+            if (num_samples < skip_by / 2 + 1) {
+                log_error("RX capture is too short for random alignment.\n");
+                ++bad_count;
+                do_shutdown = true;
+                return BLADERF_STREAM_SHUTDOWN;
+            }
+            bool found = false;
+            for (size_t offset = 0; offset < NUM_BUFFERS * BUFFER_SIZE; ++offset) {
+                uint64_t candidate = state->rand_state;
+                const uint64_t first = randval_update(&candidate);
+                const uint64_t next = randval_update(&candidate);
+                const int16_t expected[] = {
+                    (first >> 32) & 0x3ff, first & 0x3ff,
+                    (next >> 32) & 0x3ff, next & 0x3ff,
+                };
+                if (stream->format == BLADERF_FORMAT_SC8_Q7) {
+                    const int8_t packed[] = {
+                        expected[0], expected[1], expected[2], expected[3],
+                    };
+                    found = memcmp(buf, packed, 2) == 0 &&
+                        memcmp((int8_t *)buf + skip_by, packed + 2, 2) == 0;
+                } else {
+                    found = memcmp(buf, expected, 4) == 0 &&
+                        memcmp(buf + skip_by, expected + 2, 4) == 0;
+                }
+                if (found) {
+                    break;
+                }
+                randval_update(&state->rand_state);
+            }
+            if (!found) {
+                ++bad_count;
+                do_shutdown = true;
+                return BLADERF_STREAM_SHUTDOWN;
+            }
+        }
+        state->aligned = true;
     }
 
     for (i = 0; i < 2 * num_samples; i += skip_by) {
@@ -325,15 +393,20 @@ void *rx_callback(struct bladerf *dev,
                     ++bad_count;
 
                     // resync...
-                    state->i_count = buf[i] + 1;
-                    state->q_count = buf[i + 1] - 1;
+                    if (stream->format == BLADERF_FORMAT_SC8_Q7) {
+                        state->i_count = ((int8_t *)buf)[i] + 1;
+                        state->q_count = ((int8_t *)buf)[i + 1] - 1;
+                    } else {
+                        state->i_count = (int16_t)buf[i] + 1;
+                        state->q_count = (int16_t)buf[i + 1] - 1;
+                    }
                 }
 
-                if (state->i_count > SAMPLE_MAX) {
-                    state->i_count = SAMPLE_MIN;
+                if (state->i_count > sample_max) {
+                    state->i_count = -sample_max;
                 }
-                if (state->q_count < SAMPLE_MIN) {
-                    state->q_count = SAMPLE_MAX;
+                if (state->q_count < -sample_max) {
+                    state->q_count = sample_max;
                 }
         }
     }
@@ -595,6 +668,7 @@ int main(int argc, char *argv[])
     rx_state.mode      = test_data_mode;
     rx_state.lb_mode   = test_loopback_mode;
     rx_state.max_count = max_count;
+    rx_state.aligned   = false;
     randval_init(&rx_state.rand_state, 0);
 
     status = bladerf_init_stream(

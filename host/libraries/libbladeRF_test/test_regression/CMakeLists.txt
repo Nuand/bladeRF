@@ -86,7 +86,7 @@ set(LIBBLADERF_REGRESSION_TARGETS
 
 foreach(fixture ctrl sync_init sync_ts_remaining device_cleanup rfic_port lms_dc config_lock
                 rfic_queue tuning_mode stream_events nios_vctcxo quick_readback close
-                gain_mode_failures fpga_load frequency_range)
+                gain_mode_failures fpga_load digital_patterns frequency_range)
     if(TARGET libbladeRF_test_${fixture})
         list(APPEND BLADERF_HIL_HOST_TARGETS libbladeRF_test_${fixture})
         string(TOUPPER "${fixture}" fixture_name)
@@ -180,7 +180,8 @@ add_custom_target(test_all
                   WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
 
 string(CONCAT BLADERF_HIL_FILTER
-    "iq_mode/hil_corrections.*:hil.*:hil_capture.*:hil_power.*:libbladeRF.sync_timestamp_steps:"
+    "iq_mode/hil_corrections.*:hil.*:hil_capture.*:hil_power.*:libbladeRF.digital_patterns:"
+    "libbladeRF.sync_timestamp_steps:"
     "libbladeRF.sync_init:libbladeRF.sync_packed:libbladeRF.device_cleanup:"
     "libbladeRF.close_disconnect:libbladeRF.gain_mode_failures:"
     "libbladeRF.sync_disconnect:"

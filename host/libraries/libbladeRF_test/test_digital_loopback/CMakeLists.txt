@@ -37,6 +37,11 @@ include_directories(${INCLUDES})
 add_executable(libbladeRF_test_digital_loopback ${SRC})
 target_link_libraries(libbladeRF_test_digital_loopback ${LIBS})
 
+set(PATTERN_SRC ${SRC})
+list(REMOVE_ITEM PATTERN_SRC src/main.c)
+add_executable(libbladeRF_test_digital_patterns src/test_patterns.c ${PATTERN_SRC})
+target_link_libraries(libbladeRF_test_digital_patterns ${LIBS})
+
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     set(WORKER_ERROR_SRC ${SRC})
     list(REMOVE_ITEM WORKER_ERROR_SRC src/main.c)

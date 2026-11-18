@@ -2875,6 +2875,18 @@ TEST(TEST_LIBBLADERF, interleaver) {
     ASSERT_EQ(0, status);
 }
 
+#ifdef BLADERF_TEST_DIGITAL_PATTERNS
+TEST(TEST_LIBBLADERF, digital_patterns) {
+    std::string command = "\"" BLADERF_TEST_DIGITAL_PATTERNS "\"";
+#ifdef BLADERF_TEST_VALGRIND
+    command = "\"" BLADERF_TEST_VALGRIND "\" --quiet --leak-check=full "
+              "--errors-for-leak-kinds=definite,indirect,possible "
+              "--error-exitcode=99 " + command;
+#endif
+    ASSERT_EQ(0, std::system(command.c_str()));
+}
+#endif
+
 #ifdef BLADERF_TEST_GAIN_MODE_FAILURES
 TEST(TEST_LIBBLADERF, gain_mode_failures)
 {
