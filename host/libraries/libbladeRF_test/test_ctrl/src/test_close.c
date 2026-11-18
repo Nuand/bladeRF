@@ -162,7 +162,7 @@ static void LIBUSB_CALL close_context(libusb_context *context)
     ++exited;
 }
 
-void sync_deinit(struct bladerf_sync *sync)
+void __wrap_sync_deinit(struct bladerf_sync *sync)
 {
     ++deinitialized;
 }
@@ -241,6 +241,12 @@ static int close_fpga_deinitialize(struct bladerf *dev)
     return 0;
 }
 
+static int close_fpga_load(struct bladerf *dev, const uint8_t *buf, size_t length)
+{
+    ++settings;
+    return fpga_status;
+}
+
 const struct controller_fns rfic_host_control = {
     .get_init_state = _rfic_host_get_init_state,
     .deinitialize   = _rfic_host_deinitialize,
@@ -258,6 +264,48 @@ const struct controller_fns rfic_fpga_control = {
 
 int main(int argc, char **argv)
 {
+    if (argc == 2 && strcmp(argv[1], "--fpga-reload-failure") == 0) {
+        const int errors[] = {BLADERF_ERR_IO, BLADERF_ERR_NODEV,
+                              BLADERF_ERR_TIMEOUT};
+        const struct backend_fns backend = {.load_fpga = close_fpga_load};
+        const struct board_fns board = {
+            .get_fpga_bytes = bladerf2_get_fpga_bytes,
+        };
+        struct bladerf2_board_data data = {
+            .state = STATE_FIRMWARE_LOADED, .fpga_size = BLADERF_FPGA_A4,
+        };
+        struct bladerf dev = {
+            .board = &board, .board_data = &data, .backend = &backend,
+        };
+        size_t length;
+        if (bladerf2_get_fpga_bytes(&dev, &length) != 0) {
+            return 1;
+        }
+        uint8_t *image = calloc(length, 1);
+        if (image == NULL) {
+            return 1;
+        }
+        unsigned int failures = 0;
+        for (size_t i = 0; i < ARRAY_SIZE(errors); ++i) {
+            data.state = STATE_INITIALIZED;
+            data.rfic = &rfic_fpga_control;
+            fpga_initialized = true;
+            fpga_status = errors[i];
+            settings = 0;
+            for (unsigned int attempt = 1; attempt <= 2; ++attempt) {
+                const int result = bladerf2_load_fpga(&dev, image, length);
+                const bool passed = result == errors[i] &&
+                    data.state == STATE_FIRMWARE_LOADED && data.rfic == NULL &&
+                    !fpga_initialized && settings == attempt;
+                printf("fpga-reload-failure case=%zu attempt=%u result=%d "
+                       "state=%d passed=%u\n", i, attempt, result,
+                       data.state, passed);
+                failures += !passed;
+            }
+        }
+        free(image);
+        return failures != 0;
+    }
     if (argc == 2 && strcmp(argv[1], "--control-progress") == 0) {
         const unsigned int lengths[] = {0, 1, 4, 16};
         const int errors[] = {LIBUSB_ERROR_IO, LIBUSB_ERROR_NO_DEVICE,

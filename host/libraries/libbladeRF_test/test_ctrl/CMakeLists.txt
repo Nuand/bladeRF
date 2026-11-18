@@ -140,8 +140,9 @@ if(BUILD_AD936X)
             target_compile_options(libbladeRF_test_close PRIVATE
                 -ffunction-sections -fdata-sections)
             target_link_libraries(libbladeRF_test_close
-                ad936x ${LIBUSB_LIBRARIES} ${CMAKE_THREAD_LIBS_INIT}
-                "-Wl,--wrap=gpio_set_value")
+                bladerf_test_cleanup ad936x ${LIBUSB_LIBRARIES}
+                ${CMAKE_THREAD_LIBS_INIT}
+                "-Wl,--wrap=gpio_set_value,--wrap=sync_deinit")
             set_target_properties(libbladeRF_test_close PROPERTIES
                 LINK_FLAGS "-Wl,--gc-sections")
         endif()
