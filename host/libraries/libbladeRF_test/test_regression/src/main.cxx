@@ -3086,6 +3086,9 @@ TEST(TEST_LIBBLADERF, tx_reconfigure_drain) {
 #endif
 
 #ifdef BLADERF_TEST_COMPONENTS
+TEST(TEST_LIBBLADERF, patch_pipelines) {
+    ASSERT_EQ(0, std::system("sh \"" BLADERF_TEST_COMPONENTS "\" patches"));
+}
 TEST(TEST_LIBBLADERF, windows_usb) {
     ASSERT_EQ(0, std::system("sh \"" BLADERF_TEST_COMPONENTS "\" windows_usb"));
 }

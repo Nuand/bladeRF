@@ -94,6 +94,54 @@ EOF
         done
         exit
         ;;
+    patches)
+        mkdir -p "$COMPONENT_BUILD/source"
+        git -C "$COMPONENT_ROOT" archive HEAD |
+            tar -x -C "$COMPONENT_BUILD/source"
+        cmake -E copy "$COMPONENT_ROOT/host/common/thirdparty/ad936x/CMakeLists.txt" \
+            "$COMPONENT_BUILD/source/host/common/thirdparty/ad936x/CMakeLists.txt"
+        cmake -E copy_directory \
+            "$COMPONENT_ROOT/thirdparty/analogdevicesinc/no-OS/ad9361/sw" \
+            "$COMPONENT_BUILD/source/thirdparty/analogdevicesinc/no-OS/ad9361/sw"
+        COMPONENT_ROOT="$COMPONENT_BUILD/source"
+        export GIT_CONFIG_GLOBAL="$COMPONENT_BUILD/gitconfig"
+        git config --file "$GIT_CONFIG_GLOBAL" apply.whitespace fix
+        git config --file "$GIT_CONFIG_GLOBAL" core.whitespace indent-with-non-tab
+        for COMPONENT_GIT_PATCH in OFF ON; do
+            cmake -S "$COMPONENT_ROOT/host" \
+                -B "$COMPONENT_BUILD/$COMPONENT_GIT_PATCH" \
+                -DENABLE_FULL_HOST_BUILD=OFF -DBUILD_LIBBLADERF=ON \
+                -DBUILD_DOCUMENTATION=OFF \
+                -DCMAKE_DISABLE_FIND_PACKAGE_Patch="$COMPONENT_GIT_PATCH"
+        done
+        for COMPONENT_SOURCE in ad9361.c ad9361.h ad9361_api.c ad9361_api.h \
+                                ad9361_conv.c common.h util.c util.h; do
+            cmp "$COMPONENT_BUILD/OFF/common/thirdparty/ad936x/$COMPONENT_SOURCE" \
+                "$COMPONENT_BUILD/ON/common/thirdparty/ad936x/$COMPONENT_SOURCE"
+        done
+        COMPONENT_HEADER="$COMPONENT_BUILD/OFF/common/thirdparty/ad936x/util.h"
+        COMPONENT_FIRST_LINE=$(sed -n '1p' "$COMPONENT_HEADER")
+        COMPONENT_CONTEXT=$(sed -n '2p' "$COMPONENT_HEADER")
+        printf '%s\n' '' \
+            'diff --git a/ad9361/sw/util.h b/ad9361/sw/util.h' \
+            '--- a/ad9361/sw/util.h' '+++ b/ad9361/sw/util.h' \
+            '@@ -1,2 +1,2 @@' "-$COMPONENT_FIRST_LINE" \
+            "+$COMPONENT_FIRST_LINE BLADERF_PATCH_INPUT_CHANGED" \
+            " $COMPONENT_CONTEXT" \
+            >> "$COMPONENT_ROOT/thirdparty/analogdevicesinc/no-OS_local/patches/0006-0bba46e-compilefix.patch"
+        for COMPONENT_GIT_PATCH in OFF ON; do
+            cmake --build "$COMPONENT_BUILD/$COMPONENT_GIT_PATCH" --target ad936x \
+                --parallel "${COMPONENT_JOBS:-4}"
+            if ! grep -q BLADERF_PATCH_INPUT_CHANGED \
+                "$COMPONENT_BUILD/$COMPONENT_GIT_PATCH/common/thirdparty/ad936x/util.h"; then
+                printf 'FAIL: changed patch did not regenerate driver (git=%s)\n' \
+                    "$COMPONENT_GIT_PATCH" >&2
+                exit 1
+            fi
+        done
+        printf 'PASS: both patch backends regenerate changed driver inputs\n'
+        exit
+        ;;
     timing)
         COMPONENT_TIMING_GATE=$(sed -n '/^    if ! awk /,/^    echo ""/p' \
             "$COMPONENT_ROOT/hdl/quartus/build_bladerf.sh" | sed '$d')
@@ -139,7 +187,7 @@ EOF
         COMPONENT_FORBIDDEN='bladeRF-cli|bladeRF-update|bladeRF-power|bladeRF-fsk'
         ;;
     *)
-        printf 'Usage: %s {all|cli|library|windows_headers|windows_imports|windows_usb}\n' "$0" >&2
+        printf 'Usage: %s {all|cli|library|windows_headers|windows_imports|windows_usb|patches}\n' "$0" >&2
         exit 2
         ;;
 esac

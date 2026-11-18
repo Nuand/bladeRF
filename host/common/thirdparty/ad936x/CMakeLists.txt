@@ -173,6 +173,8 @@ set(LIBAD936X_PATCHES
 find_package(Patcher REQUIRED)
 
 foreach(patchfile IN ITEMS ${LIBAD936X_PATCHES})
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+        "${LIBAD936X_PATCH_DIR}/${patchfile}")
     message(STATUS "libad936x: Applying patch: ${patchfile}")
     execute_process(
         COMMAND ${Patcher_EXECUTABLE} -p3
