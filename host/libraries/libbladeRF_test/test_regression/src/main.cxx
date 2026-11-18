@@ -3098,6 +3098,9 @@ TEST(TEST_LIBBLADERF, tx_reconfigure_drain) {
 #endif
 
 #ifdef BLADERF_TEST_COMPONENTS
+TEST(TEST_LIBBLADERF, timing_reports) {
+    ASSERT_EQ(0, std::system("sh \"" BLADERF_TEST_COMPONENTS "\" timing"));
+}
 TEST(TEST_LIBBLADERF, patch_pipelines) {
     ASSERT_EQ(0, std::system("sh \"" BLADERF_TEST_COMPONENTS "\" patches"));
 }

@@ -586,6 +586,23 @@ EOF
         exit 1
     fi
 
+    if [ ! -s "$BUILD_OUTPUT_DIR/$BUILD_NAME.sta.rpt" ] ||
+       [ ! -r "$BUILD_OUTPUT_DIR/$BUILD_NAME.sta.rpt" ]; then
+        echo "ERROR: FPGA timing report is missing, empty or unreadable" >&2
+        exit 1
+    fi
+
+    if grep -Eq -e 'Warning \((332056|332081|332125)\)' \
+        -e 'PLL cross checking found inconsistent PLL clock settings' \
+        -e 'Design contains combinational loop' \
+        "$BUILD_OUTPUT_DIR/$BUILD_NAME.sta.rpt"; then
+        echo "ERROR: FPGA clock definitions or combinational feedback are invalid" >&2
+        exit 1
+    elif [ "$?" -ne 1 ]; then
+        echo "ERROR: FPGA timing report could not be checked" >&2
+        exit 1
+    fi
+
     echo ""
     echo "##########################################################################"
     echo " Done! Image, reports, and checksums copied to:"

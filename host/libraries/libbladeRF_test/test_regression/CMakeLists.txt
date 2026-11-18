@@ -181,7 +181,7 @@ add_custom_target(test_all
 
 string(CONCAT BLADERF_HIL_FILTER
     "iq_mode/hil_corrections.*:hil.*:hil_capture.*:hil_power.*:libbladeRF.digital_patterns:"
-    "libbladeRF.sync_timestamp_steps:"
+    "libbladeRF.timing_reports:libbladeRF.sync_timestamp_steps:"
     "libbladeRF.sync_init:libbladeRF.sync_packed:libbladeRF.device_cleanup:"
     "libbladeRF.close_disconnect:libbladeRF.gain_mode_failures:"
     "libbladeRF.sync_disconnect:"

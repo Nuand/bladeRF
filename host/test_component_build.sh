@@ -145,14 +145,22 @@ EOF
     timing)
         COMPONENT_TIMING_GATE=$(sed -n '/^    if ! awk /,/^    echo ""/p' \
             "$COMPONENT_ROOT/hdl/quartus/build_bladerf.sh" | sed '$d')
+        test -n "$COMPONENT_TIMING_GATE"
         COMPONENT_FAILURES=0
-        for COMPONENT_CASE in valid negative missing_slack; do
+        for COMPONENT_CASE in valid negative missing_slack pll loop loop_node \
+                              missing_report empty_report; do
             printf 'Slack : 0.100\n' > "$COMPONENT_BUILD/timing.sta.summary"
+            printf 'TimeQuest timing report\n' > "$COMPONENT_BUILD/timing.sta.rpt"
             COMPONENT_EXPECTED=1
             case "$COMPONENT_CASE" in
                 valid) COMPONENT_EXPECTED=0 ;;
                 negative) printf 'Slack : -0.001\n' > "$COMPONENT_BUILD/timing.sta.summary" ;;
                 missing_slack) : > "$COMPONENT_BUILD/timing.sta.summary" ;;
+                pll) printf 'Critical Warning (332056): PLL cross checking found inconsistent PLL clock settings\n' >> "$COMPONENT_BUILD/timing.sta.rpt" ;;
+                loop) printf 'Critical Warning (332081): Design contains combinational loop of 507 nodes.\n' >> "$COMPONENT_BUILD/timing.sta.rpt" ;;
+                loop_node) printf 'Warning (332125): Found combinational loop containing node U_dsss|future.consecutive_ones\n' >> "$COMPONENT_BUILD/timing.sta.rpt" ;;
+                missing_report) cmake -E rm -f "$COMPONENT_BUILD/timing.sta.rpt" ;;
+                empty_report) : > "$COMPONENT_BUILD/timing.sta.rpt" ;;
             esac
             COMPONENT_RESULT=0
             BUILD_OUTPUT_DIR="$COMPONENT_BUILD" BUILD_NAME=timing \
@@ -187,7 +195,7 @@ EOF
         COMPONENT_FORBIDDEN='bladeRF-cli|bladeRF-update|bladeRF-power|bladeRF-fsk'
         ;;
     *)
-        printf 'Usage: %s {all|cli|library|windows_headers|windows_imports|windows_usb|patches}\n' "$0" >&2
+        printf 'Usage: %s {all|cli|library|windows_headers|windows_imports|windows_usb|patches|timing}\n' "$0" >&2
         exit 2
         ;;
 esac
