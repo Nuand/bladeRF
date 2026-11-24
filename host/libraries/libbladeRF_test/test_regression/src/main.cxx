@@ -3633,6 +3633,93 @@ TEST(TEST_LIBBLADERF, calibrated_gain_errors)
     MUTEX_DESTROY(&dev.lock);
 }
 
+TEST(TEST_LIBBLADERF, calibration_toggle_restores_rx_mode)
+{
+    bladerf dev{};
+    board_fns board{};
+    bladerf_gain_mode mode = BLADERF_GAIN_FASTATTACK_AGC;
+    dev.board = &board;
+    dev.board_data = &mode;
+    board.get_gain_mode = [](bladerf *dev, bladerf_channel, bladerf_gain_mode *value) {
+        *value = *static_cast<bladerf_gain_mode *>(dev->board_data);
+        return 0;
+    };
+    board.set_gain_mode = [](bladerf *dev, bladerf_channel, bladerf_gain_mode value) {
+        *static_cast<bladerf_gain_mode *>(dev->board_data) = value;
+        return 0;
+    };
+    board.get_frequency = [](bladerf *, bladerf_channel, bladerf_frequency *) {
+        return BLADERF_ERR_TIMEOUT;
+    };
+    board.set_gain = [](bladerf *, bladerf_channel, int) { return BLADERF_ERR_IO; };
+    auto ch = BLADERF_CHANNEL_RX(0);
+    auto &table = dev.gain_tbls[ch];
+    table.state = bladerf_gain_cal_tbl::BLADERF_GAIN_CAL_LOADED;
+    MUTEX_INIT(&dev.lock);
+    for (bool enabled : {false, true}) {
+        mode = BLADERF_GAIN_FASTATTACK_AGC;
+        table.enabled = enabled;
+        EXPECT_EQ(enabled ? BLADERF_ERR_IO : BLADERF_ERR_TIMEOUT,
+                  bladerf_enable_gain_calibration(&dev, ch, !enabled));
+        EXPECT_EQ(enabled, table.enabled);
+        EXPECT_EQ(BLADERF_GAIN_FASTATTACK_AGC, mode);
+    }
+    MUTEX_DESTROY(&dev.lock);
+}
+
+TEST(TEST_LIBBLADERF, calibration_reload_preserves_table)
+{
+    namespace fs = std::filesystem;
+    const auto dir = fs::temp_directory_path() / ("bladerf-gain-" + std::to_string(
+        std::chrono::steady_clock::now().time_since_epoch().count()));
+    ASSERT_TRUE(fs::create_directory(dir));
+    const auto csv = (dir / "gain.csv").string();
+    auto write_table = [&](int correction) {
+        std::ofstream file(csv);
+        file << "Serial: fixture\n"
+             << "TX Chain,TX Gain,Frequency of Signal (Hz),Frequency of bladeRF+PXI (Hz),VSA Measured Power (dBm)\n"
+             << "0,60,1000000000,1000000000," << correction << "\n";
+        return file.good();
+    };
+
+    bladerf dev{};
+    board_fns board{};
+    bladerf_flash_arch flash{};
+    flash.psize_bytes = 256;
+    flash.tsize_bytes = 1 << 20;
+    dev.flash_arch = &flash;
+    board.name = "bladerf2";
+    dev.board = &board;
+    int write_status = 0;
+    dev.board_data = &write_status;
+    strcpy(dev.ident.serial, "fixture");
+    board.get_frequency = [](bladerf *, bladerf_channel, bladerf_frequency *freq) {
+        *freq = 1000000000;
+        return 0;
+    };
+    board.set_gain = [](bladerf *dev, bladerf_channel, int) {
+        return *static_cast<int *>(dev->board_data);
+    };
+    MUTEX_INIT(&dev.lock);
+    auto ch = BLADERF_CHANNEL_TX(0);
+    auto &table = dev.gain_tbls[ch];
+    ASSERT_TRUE(write_table(3));
+    ASSERT_EQ(0, bladerf_load_gain_calibration(&dev, ch, csv.c_str()));
+    ASSERT_EQ(0, bladerf_set_gain(&dev, ch, 12));
+    ASSERT_TRUE(write_table(5));
+    write_status = BLADERF_ERR_IO;
+    EXPECT_EQ(BLADERF_ERR_IO, bladerf_load_gain_calibration(&dev, ch, csv.c_str()));
+    EXPECT_EQ(12, table.gain_target);
+    EXPECT_EQ(3.0, table.entries[0].gain_corr);
+    write_status = 0;
+    EXPECT_EQ(0, bladerf_load_gain_calibration(&dev, ch, csv.c_str()));
+    EXPECT_EQ(5.0, table.entries[0].gain_corr);
+    free(table.entries);
+    free(table.file_path);
+    MUTEX_DESTROY(&dev.lock);
+    fs::remove_all(dir);
+}
+
 TEST(TEST_LIBBLADERF, gain_calibration) {
     std::string board;
     ASSERT_EQ(0, get_test_board(board));
