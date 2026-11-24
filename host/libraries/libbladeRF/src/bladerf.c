@@ -540,54 +540,52 @@ int bladerf_enable_module(struct bladerf *dev, bladerf_channel ch, bool enable)
 /* Gain */
 /******************************************************************************/
 
-int bladerf_set_gain(struct bladerf *dev, bladerf_channel ch, int gain)
+static int set_gain_locked(struct bladerf *dev, bladerf_channel ch, int gain,
+                           bool preserve_mode, struct bladerf_gain_cal_tbl *table)
 {
     int status;
     bladerf_gain_mode gain_mode;
+    bool changed_mode = false;
     bladerf_frequency freq;
-    MUTEX_LOCK(&dev->lock);
 
     /* Change gain mode to manual if ch = RX */
     if (BLADERF_CHANNEL_IS_TX(ch) == false) {
-        status = dev->board->get_gain_mode(dev, ch, &gain_mode);
-        if (status != 0) {
-            log_error("Failed to get gain mode\n");
-            goto error;
-        }
+        CHECK_STATUS(dev->board->get_gain_mode(dev, ch, &gain_mode));
 
         if (gain_mode != BLADERF_GAIN_MGC) {
+            changed_mode = true;
             log_warning("Setting gain mode to manual\n");
-            status = dev->board->set_gain_mode(dev, ch, BLADERF_GAIN_MGC);
-            if (status != 0) {
-                log_error("Failed to set gain mode\n");
-                goto error;
-            }
+            CHECK_STATUS(dev->board->set_gain_mode(dev, ch, BLADERF_GAIN_MGC));
         }
     }
 
-    if (dev->gain_tbls[ch].enabled) {
-        status = dev->board->get_frequency(dev, ch, &freq);
-        if (status != 0) {
-            log_error("Failed to get frequency\n");
-            goto error;
-        }
+    if (table->enabled) {
+        CHECK_STATUS(dev->board->get_frequency(dev, ch, &freq));
 
-        status = apply_gain_correction(dev, ch, freq, gain);
-        if (status != 0) {
-            log_error("Failed to set gain correction\n");
-            goto error;
-        }
+        CHECK_STATUS(apply_gain_correction(dev, ch, freq, gain, table));
     } else {
-        status = dev->board->set_gain(dev, ch, gain);
-        if (status != 0) {
-            log_error("Failed to set gain\n");
-            goto error;
-        }
+        CHECK_STATUS(dev->board->set_gain(dev, ch, gain));
     }
 
-    dev->gain_tbls[ch].gain_target = gain;
+    table->gain_target = gain;
 
 error:
+    if (changed_mode && (preserve_mode || status != 0)) {
+        int restore = dev->board->set_gain_mode(dev, ch, gain_mode);
+        if (status == 0) {
+            status = restore;
+        } else if (restore != 0) {
+            log_error("Failed to restore RX gain mode: %s\n", bladerf_strerror(restore));
+        }
+    }
+    return status;
+}
+
+int bladerf_set_gain(struct bladerf *dev, bladerf_channel ch, int gain)
+{
+    int status;
+    MUTEX_LOCK(&dev->lock);
+    status = set_gain_locked(dev, ch, gain, false, &dev->gain_tbls[ch]);
     MUTEX_UNLOCK(&dev->lock);
     return status;
 }
@@ -813,15 +811,14 @@ int bladerf_set_frequency(struct bladerf *dev,
     int status;
     MUTEX_LOCK(&dev->lock);
 
-    status = dev->board->set_frequency(dev, ch, frequency);
-
-    if (dev->gain_tbls[ch].enabled && status == 0) {
-        status = apply_gain_correction(dev, ch, frequency, dev->gain_tbls[ch].gain_target);
-        if (status != 0) {
-            log_error("Failed to set gain correction\n");
-        }
+    CHECK_STATUS(dev->board->set_frequency(dev, ch, frequency));
+    if (dev->gain_tbls[ch].enabled) {
+        CHECK_STATUS(apply_gain_correction(dev, ch, frequency,
+                                           dev->gain_tbls[ch].gain_target,
+                                           &dev->gain_tbls[ch]));
     }
 
+error:
     MUTEX_UNLOCK(&dev->lock);
     return status;
 }
@@ -2178,6 +2175,9 @@ int bladerf_get_feature(struct bladerf *dev, bladerf_feature* feature)
 
 int bladerf_load_gain_calibration(struct bladerf *dev, bladerf_channel ch, const char* cal_file_loc)
 {
+    struct bladerf_gain_cal_tbl loaded = {
+        .state = BLADERF_GAIN_CAL_UNINITIALIZED,
+    };
     int status = 0;
     const char *board_name;
     char *full_path = NULL;
@@ -2187,8 +2187,6 @@ int bladerf_load_gain_calibration(struct bladerf *dev, bladerf_channel ch, const
     size_t filename_len = PATH_MAX;
     char *filename = (char *)calloc(1, filename_len + 1);
     CHECK_NULL(filename);
-
-    bladerf_gain_mode gain_mode_before_gain_reset;
 
     log_debug("Loading gain calibration\n");
     MUTEX_LOCK(&dev->lock);
@@ -2247,36 +2245,16 @@ int bladerf_load_gain_calibration(struct bladerf *dev, bladerf_channel ch, const
         }
     }
 
-    status = load_gain_calibration(dev, ch, full_path_bin);
-    if (status != 0) {
-        log_error("Failed to load calibration\n");
-        status = BLADERF_ERR_UNEXPECTED;
-        goto error;
-    }
+    CHECK_STATUS(load_gain_calibration(dev, ch, full_path_bin, &loaded));
+    CHECK_STATUS(set_gain_locked(dev, ch, loaded.gain_target, true, &loaded));
 
-    MUTEX_UNLOCK(&dev->lock);
-
-    /* Save current gain mode before gain reset */
-    if (BLADERF_CHANNEL_IS_TX(ch) == false)
-        dev->board->get_gain_mode(dev, ch, &gain_mode_before_gain_reset);
-
-    /* Reset gain to ensure calibration adjustment is applied after loading */
-    status = bladerf_set_gain(dev, ch, dev->gain_tbls[ch].gain_target);
-    if (status != 0) {
-        log_error("%s: Failed to reset gain.\n", __FUNCTION__);
-        goto error;
-    }
-
-    /** Restore previous gain mode */
-    if (BLADERF_CHANNEL_IS_TX(ch) == false) {
-        status = bladerf_set_gain_mode(dev, ch, gain_mode_before_gain_reset);
-        if (status != 0) {
-            log_error("%s: Failed to reset gain mode.\n", __FUNCTION__);
-            goto error;
-        }
-    }
+    gain_cal_tbl_free(&dev->gain_tbls[ch]);
+    dev->gain_tbls[ch] = loaded;
 
 error:
+    if (status != 0) {
+        gain_cal_tbl_free(&loaded);
+    }
     if (full_path)
         free(full_path);
     if (full_path_bin)
@@ -2293,18 +2271,19 @@ int bladerf_enable_gain_calibration(struct bladerf *dev, bladerf_channel ch, boo
     CHECK_NULL(dev);
     int status = 0;
 
+    MUTEX_LOCK(&dev->lock);
     if (dev->gain_tbls[ch].state == BLADERF_GAIN_CAL_UNINITIALIZED) {
         log_warning("%s: Gain calibration not loaded\n", __FUNCTION__);
-        return 0;
+    } else {
+        bool previous = dev->gain_tbls[ch].enabled;
+        dev->gain_tbls[ch].enabled = en;
+        status = set_gain_locked(dev, ch, dev->gain_tbls[ch].gain_target, false,
+                                 &dev->gain_tbls[ch]);
+        if (status != 0) {
+            dev->gain_tbls[ch].enabled = previous;
+        }
     }
-
-    dev->gain_tbls[ch].enabled = en;
-    status = bladerf_set_gain(dev, ch, dev->gain_tbls[ch].gain_target);
-    if (status != 0) {
-        log_error("%s: Failed to reset gain.\n", __FUNCTION__);
-        return status;
-    }
-
+    MUTEX_UNLOCK(&dev->lock);
     return status;
 }
 

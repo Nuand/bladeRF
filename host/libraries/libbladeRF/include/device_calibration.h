@@ -56,17 +56,19 @@ static inline bladerf_frequency gain_cal_rx_crossover(
 int gain_cal_csv_to_bin(struct bladerf *dev, const char *csv_path, const char *binary_path, bladerf_channel ch);
 
 /**
- * @brief Loads gain calibration data from a binary file into a bladeRF device.
+ * @brief Loads gain calibration data from a binary file into a calibration table.
  *
  * This function reads frequency and gain calibration data from a binary file and
- * loads it into the specified bladeRF device.
+ * loads it into the supplied empty table.
  *
  * @param dev         Pointer to the bladeRF device structure.
  * @param ch          Channel for which the gain calibration data is loaded.
  * @param binary_path Path to the binary file containing frequency-gain data.
+ * @param table       Empty table to fill. The caller owns its allocations.
  * @return 0 on success, BLADERF_ERR_* code on failure.
  */
-int load_gain_calibration(struct bladerf *dev, bladerf_channel ch, const char *binary_path);
+int load_gain_calibration(struct bladerf *dev, bladerf_channel ch, const char *binary_path,
+                          struct bladerf_gain_cal_tbl *table);
 
 /**
  * Retrieves a gain calibration entry for a specified frequency by interpolating
@@ -105,9 +107,11 @@ int get_gain_cal_entry(const struct bladerf_gain_cal_tbl *tbl,
  * @param ch        The bladeRF channel to use.
  * @param frequency The target frequency.
  * @param target    The requested gain in dB.
+ * @param table     The calibration entries for this channel.
  */
 int apply_gain_correction(struct bladerf *dev, bladerf_channel ch,
-                          bladerf_frequency frequency, bladerf_gain target);
+                          bladerf_frequency frequency, bladerf_gain target,
+                          const struct bladerf_gain_cal_tbl *table);
 
 /**
  * @brief Frees the resources of a gain calibration table and resets its fields.

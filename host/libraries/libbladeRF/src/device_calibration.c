@@ -277,14 +277,9 @@ void gain_cal_tbl_free(struct bladerf_gain_cal_tbl *tbl) {
     tbl->state = BLADERF_GAIN_CAL_UNLOADED;
 }
 
-int load_gain_calibration(struct bladerf *dev, bladerf_channel ch, const char *binary_path) {
-    const int num_channels = 4;  // Make this const to fix the array allocation issue
-    struct bladerf_gain_cal_tbl *gain_tbls = malloc(num_channels * sizeof(struct bladerf_gain_cal_tbl));
-    if (!gain_tbls) {
-        log_error("Failed to allocate memory for gain tables\n");
-        return BLADERF_ERR_MEM;
-    }
-
+int load_gain_calibration(struct bladerf *dev, bladerf_channel ch, const char *binary_path,
+                          struct bladerf_gain_cal_tbl *table)
+{
     uint64_t frequency;
     float power;
     size_t entry_counter;
@@ -305,25 +300,14 @@ int load_gain_calibration(struct bladerf *dev, bladerf_channel ch, const char *b
     char device_serial[BLADERF_SERIAL_LENGTH];
     char file_serial[BLADERF_SERIAL_LENGTH];
 
-    FILE *binaryFile = fopen(binary_path, "rb");
-    if (!binaryFile) {
-        log_error("Error opening binary file.\n");
-        status = BLADERF_ERR_NO_FILE;
-        goto error;
-    }
-
-    status = gain_cal_tbl_init(&gain_tbls[ch], (uint32_t) 10e3);
-    if (status != 0) {
-        log_error("Error initializing gain calibration table\n");
-        status = BLADERF_ERR_MEM;
-        goto error;
-    }
-
     entry_size = (BLADERF_CHANNEL_IS_TX(ch))
         ? sizeof(chain) + sizeof(gain) + sizeof(cw_freq) + sizeof(frequency) + sizeof(power)
         : sizeof(chain) + sizeof(gain) + sizeof(vsg_power) + sizeof(signal_freq) + sizeof(frequency) + sizeof(rssi) + sizeof(power);
 
     image = bladerf_alloc_image(dev, BLADERF_IMAGE_TYPE_GAIN_CAL, 0, 0);
+    if (image == NULL) {
+        return BLADERF_ERR_MEM;
+    }
     status = bladerf_image_read(image, binary_path);
     if (status != 0) {
         log_error("Failed to read image: %s\n", bladerf_strerror(status));
@@ -339,6 +323,16 @@ int load_gain_calibration(struct bladerf *dev, bladerf_channel ch, const char *b
         goto error;
     }
 
+    if (image->length < BLADERF_SERIAL_LENGTH + entry_size) {
+        status = BLADERF_ERR_INVAL;
+        goto error;
+    }
+    num_entries = (image->length - BLADERF_SERIAL_LENGTH) / entry_size;
+    status = gain_cal_tbl_init(table, num_entries);
+    if (status != 0) {
+        goto error;
+    }
+
     strncpy(device_serial, dev->ident.serial, BLADERF_SERIAL_LENGTH);
     device_serial[BLADERF_SERIAL_LENGTH - 1] = '\0';
     memcpy(file_serial, image->data, BLADERF_SERIAL_LENGTH);
@@ -350,7 +344,6 @@ int load_gain_calibration(struct bladerf *dev, bladerf_channel ch, const char *b
 
     offset = BLADERF_SERIAL_LENGTH;
     entry_counter = 0;
-    num_entries = (image->length - BLADERF_SERIAL_LENGTH) / entry_size;
     for (uint64_t i = 0; i < num_entries; i++) {
         if (BLADERF_CHANNEL_IS_TX(ch)) {
             memcpy(&chain, &image->data[offset], sizeof(chain));
@@ -381,14 +374,14 @@ int load_gain_calibration(struct bladerf *dev, bladerf_channel ch, const char *b
         }
 
         if (BLADERF_CHANNEL_IS_TX(ch) && chain == channel_index && gain == 60) {
-            gain_tbls[ch].entries[entry_counter].freq = frequency;
-            gain_tbls[ch].entries[entry_counter].gain_corr = power;
+            table->entries[entry_counter].freq = frequency;
+            table->entries[entry_counter].gain_corr = power;
             entry_counter++;
         }
 
         if (!BLADERF_CHANNEL_IS_TX(ch) && chain == channel_index && gain == 0) {
-            gain_tbls[ch].entries[entry_counter].freq = frequency;
-            gain_tbls[ch].entries[entry_counter].gain_corr = power - vsg_power;
+            table->entries[entry_counter].freq = frequency;
+            table->entries[entry_counter].gain_corr = power - vsg_power;
             entry_counter++;
         }
     }
@@ -399,31 +392,21 @@ int load_gain_calibration(struct bladerf *dev, bladerf_channel ch, const char *b
         goto error;
     }
 
-    gain_tbls[ch].version = image->version;
-    gain_tbls[ch].start_freq = gain_tbls[ch].entries[0].freq;
-    gain_tbls[ch].stop_freq = gain_tbls[ch].entries[entry_counter-1].freq;
-    gain_tbls[ch].n_entries = entry_counter;
-    gain_tbls[ch].ch = ch;
-    gain_tbls[ch].state = BLADERF_GAIN_CAL_LOADED;
-    gain_tbls[ch].enabled = true;
-    gain_tbls[ch].gain_target = 0;
-    strncpy(gain_tbls[ch].file_path, binary_path, gain_tbls[ch].file_path_len);
-
-    gain_cal_tbl_free(&dev->gain_tbls[ch]);
-    dev->gain_tbls[ch] = gain_tbls[ch];
+    table->version = image->version;
+    table->start_freq = table->entries[0].freq;
+    table->stop_freq = table->entries[entry_counter-1].freq;
+    table->n_entries = entry_counter;
+    table->ch = ch;
+    table->state = BLADERF_GAIN_CAL_LOADED;
+    table->enabled = true;
+    table->gain_target = 0;
+    strncpy(table->file_path, binary_path, table->file_path_len);
 
 error:
     if (status != 0) {
         log_error("binary_path: %s\n", binary_path);
     }
-
-    if (binaryFile)
-        fclose(binaryFile);
-    if (image)
-        bladerf_free_image(image);
-    if (gain_tbls)
-        free(gain_tbls);
-
+    bladerf_free_image(image);
     return status;
 }
 
@@ -494,12 +477,13 @@ int get_gain_cal_entry(const struct bladerf_gain_cal_tbl *tbl, bladerf_frequency
 }
 
 int apply_gain_correction(struct bladerf *dev, bladerf_channel ch,
-                          bladerf_frequency frequency, bladerf_gain target)
+                          bladerf_frequency frequency, bladerf_gain target,
+                          const struct bladerf_gain_cal_tbl *table)
 {
     struct bladerf_gain_cal_entry entry;
     double compensated_gain;
 
-    CHECK_STATUS(get_gain_cal_entry(&dev->gain_tbls[ch], frequency, &entry));
+    CHECK_STATUS(get_gain_cal_entry(table, frequency, &entry));
     compensated_gain = target - entry.gain_corr;
     if (!isfinite(compensated_gain)) {
         return BLADERF_ERR_INVAL;
