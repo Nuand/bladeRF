@@ -411,6 +411,16 @@ begin
             return rv;
         end function;
 
+        function round_sc8(sample : signed) return unsigned is
+            variable value : unsigned(7 downto 0);
+        begin
+            value := unsigned(sample(11 downto 4));
+            if sample(3) = '1' and value /= x"7F" then
+                value := value + 1;
+            end if;
+            return value;
+        end function;
+
         -- --------------------------------------------------------------------
         -- MIMO PACKER: STEP 1 of 3 (8bit mode)
         -- --------------------------------------------------------------------
@@ -437,8 +447,8 @@ begin
             rv := d;
             for i in sc'range loop
                 if( (sc(i).enable = '1') and (ss(i).data_v = '1') ) then
-                    rv := unsigned(ss(i).data_q(11 downto 4)) &
-                          unsigned(ss(i).data_i(11 downto 4)) &
+                    rv := round_sc8(ss(i).data_q) &
+                          round_sc8(ss(i).data_i) &
                           rv(rv'high downto rv'low+IQ_PAIR_LEN);
                 end if;
             end loop;
