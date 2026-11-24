@@ -3698,6 +3698,7 @@ TEST_HDL_COMPILE(wlan_dsss_preamble)
 TEST_HDL_COMPILE(fx3_gpif_iq_tb)
 TEST_HDL_COMPILE(fx3_gpif_iq_packed_tb)
 TEST_HDL_COMPILE(fx3_gpif_iq_8bit_tb)
+TEST_HDL_COMPILE(fx3_gpif_iq_8bit_round_tb)
 TEST_HDL_COMPILE(fx3_gpif_meta_8bit_tb)
 TEST_HDL_COMPILE(fx3_gpif_meta_tb)
 TEST_HDL_COMPILE(fx3_gpif_packet_tb)
@@ -3705,6 +3706,10 @@ TEST_HDL_COMPILE(fx3_gpif_tb)
 TEST_HDL_COMPILE(loopback)
 TEST_HDL_COMPILE(rx_counter_8bit_tb)
 TEST_HDL_COMPILE(rx_timestamp_tb)
+
+TEST_HDL_VERIFY(fx3_gpif_iq_8bit_round_tb, ch10, -gENABLE_CHANNEL_0=1 -gENABLE_CHANNEL_1=0, 1200);
+TEST_HDL_VERIFY(fx3_gpif_iq_8bit_round_tb, ch01, -gENABLE_CHANNEL_0=0 -gENABLE_CHANNEL_1=1, 1200);
+TEST_HDL_VERIFY(fx3_gpif_iq_8bit_round_tb, ch11, -gENABLE_CHANNEL_0=1 -gENABLE_CHANNEL_1=1, 1200);
 
 TEST_HDL_VERIFY(fx3_gpif_iq_tb, 16b00, -gENABLE_CHANNEL_0='0' -gENABLE_CHANNEL_1='0', 1000);
 TEST_HDL_VERIFY(fx3_gpif_iq_tb, 16b01, -gENABLE_CHANNEL_0='0' -gENABLE_CHANNEL_1='1', 1000);
