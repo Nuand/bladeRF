@@ -16,6 +16,19 @@ sudo make install
 bladeRF-power --help
 ```
 
+## Streaming controls
+
+Press `f` to enter a frequency, then Enter to tune or Esc to cancel.
+Values accept Hz, kHz, MHz, or GHz. The `h` and `l` keys step by
+`--increment` (5 MHz by default). A step beyond the channel range leaves
+the frequency unchanged. Streaming continues during entry and while the
+`i` calibration overlay is open.
+
+RX starts with automatic gain control. Use `--gain <dB>` to select manual
+gain within the channel range. TX accepts `--wave fs4` for a tone one
+quarter sample rate above the LO. Both directions default to SC16 Q11.
+Use `--packed` with FPGA v0.16.0 or newer to reduce USB bandwidth.
+
 ## Loading the Gain Calibration
 
 ### Auto Loading (Recommended)
