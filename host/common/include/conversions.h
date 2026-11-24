@@ -393,7 +393,7 @@ uint64_t str2uint64_suffix(const char *str,
                            bool *ok);
 
 /**
- * Convert a frequency string with an optional k, M, G, kHz, MHz, or GHz
+ * Convert a frequency string with an optional Hz, k, M, G, kHz, MHz, or GHz
  * suffix to Hz and check its bounds.
  *
  * @param[in]   str         String to convert

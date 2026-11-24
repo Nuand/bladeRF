@@ -682,7 +682,7 @@ uint64_t str2uint64_suffix(const char *str,
     errno = 0;
     val   = strtold(str, &optr);
 
-    if (errno == ERANGE && (errno != 0 && val == 0)) {
+    if (errno == ERANGE) {
         *ok = false;
         return 0;
     }
@@ -696,7 +696,13 @@ uint64_t str2uint64_suffix(const char *str,
     if (!*ok)
         return false;
 
-    rv = (uint64_t)(val * mult);
+    val *= mult;
+    if (!(val >= 0 && val < 0x1p64L)) {
+        *ok = false;
+        return 0;
+    }
+
+    rv = (uint64_t)val;
     if (rv >= min && rv <= max) {
         return rv;
     }
@@ -711,6 +717,7 @@ bladerf_frequency str2bladerf_frequency(const char *str,
                                         bool *ok)
 {
     static numeric_suffix const suffixes[] = {
+        { "Hz", 1 },
         { "G", 1000 * 1000 * 1000 },
         { "GHz", 1000 * 1000 * 1000 },
         { "M", 1000 * 1000 },
