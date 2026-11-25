@@ -3613,6 +3613,11 @@ TEST(TEST_LIBBLADERF, timing_reports) {
 TEST(TEST_LIBBLADERF, patch_pipelines) {
     ASSERT_EQ(0, std::system("sh \"" BLADERF_TEST_COMPONENTS "\" patches"));
 }
+TEST(TEST_LIBBLADERF, matlab_quick_tune)
+{
+    ASSERT_EQ(
+        0, std::system("sh \"" BLADERF_TEST_COMPONENTS "\" matlab_quick_tune"));
+}
 TEST(TEST_LIBBLADERF, windows_gain) {
     ASSERT_EQ(0, std::system("sh \"" BLADERF_TEST_COMPONENTS "\" windows_gain"));
 }
