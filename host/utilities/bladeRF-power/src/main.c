@@ -53,7 +53,7 @@ struct option long_options[] = {
     { "frequency",  required_argument,  NULL,   'f' },
     { "sample-rate",required_argument,  NULL,   's' },
     { "increment",  required_argument,  NULL,   'i' },
-    { "verbosity",  optional_argument,  NULL,   'v' },
+    { "verbosity",  required_argument,  NULL,   'v' },
     { "packed",     no_argument,        NULL,   'p' },
     { "wave",       required_argument,  NULL,   'w' },
     { "help",       no_argument,        NULL,   'h' },
