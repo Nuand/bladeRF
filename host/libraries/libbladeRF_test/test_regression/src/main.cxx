@@ -984,7 +984,7 @@ TEST_F(hil, calibrated_rx_switchover)
     fs::remove_all(dir);
 }
 
-TEST_F(hil, DISABLED_calibrated_rx_queued_retune)
+TEST_F(hil, calibrated_rx_queued_retune)
 {
     namespace fs = std::filesystem;
     const auto dir =
