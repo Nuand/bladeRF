@@ -3936,6 +3936,27 @@ TEST(TEST_LIBBLADERF, calibration_reload_preserves_table)
     write_status = 0;
     EXPECT_EQ(0, bladerf_load_gain_calibration(&dev, ch, csv.c_str()));
     EXPECT_EQ(5.0, table.entries[0].gain_corr);
+    const auto binary = (dir / "gain.tbl").string();
+    auto *image = bladerf_alloc_image(&dev, BLADERF_IMAGE_TYPE_GAIN_CAL, 0, 0);
+    ASSERT_NE(nullptr, image);
+    ASSERT_EQ(0, bladerf_image_read(image, binary.c_str()));
+    image->version.minor = 9;
+    ASSERT_EQ(0, bladerf_image_write(&dev, image, binary.c_str()));
+    bladerf_free_image(image);
+#if defined(BLADERF_TEST_LOGGING) && GTEST_HAS_STREAM_REDIRECTION
+    ::testing::internal::CaptureStderr();
+#endif
+    const int load_status =
+        bladerf_load_gain_calibration(&dev, ch, binary.c_str());
+#if defined(BLADERF_TEST_LOGGING) && GTEST_HAS_STREAM_REDIRECTION
+    const auto warning = ::testing::internal::GetCapturedStderr();
+    EXPECT_NE(std::string::npos, warning.find("WARNING"));
+    EXPECT_NE(std::string::npos, warning.find("1.9.0"));
+    EXPECT_NE(std::string::npos, warning.find("1.0.0"));
+#endif
+    EXPECT_EQ(BLADERF_ERR_INVAL, load_status);
+    EXPECT_EQ(0, table.version.minor);
+    EXPECT_EQ(5.0, table.entries[0].gain_corr);
     free(table.entries);
     free(table.file_path);
     MUTEX_DESTROY(&dev.lock);
