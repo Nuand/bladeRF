@@ -23,6 +23,7 @@
 
 #include "board/board.h"
 #include "common.h"
+#include "device_calibration.h"
 #include "conversions.h"
 #include "iterators.h"
 #include "log.h"
@@ -172,6 +173,72 @@ static int _rfic_cmd_write(struct bladerf *dev,
     return _rfic_fpga_spinwait(dev);
 }
 
+
+/* Nios selects the RF path using the crossover compiled into its image.
+ * Reconcile the RX switches and input after commands that select an RF port;
+ * the AD9361 also writes the RX input bits when selecting a TX output. */
+static int _rfic_fpga_select_band(struct bladerf *dev,
+                                  bladerf_channel ch,
+                                  bladerf_frequency frequency)
+{
+    const bladerf_frequency crossover =
+        gain_cal_rx_crossover(dev->gain_tbls, 0);
+    const struct band_port_map *map;
+    uint32_t reg, next;
+    uint64_t data;
+
+    if (!crossover) {
+        return 0;
+    }
+    CHECK_STATUS(dev->backend->rffe_control_read(dev, &reg));
+    if (!does_rffe_dir_have_enabled_ch(reg, BLADERF_RX)) {
+        return 0;
+    }
+    if (BLADERF_CHANNEL_IS_TX(ch)) {
+        /* TX port selection may rewrite the RFIC input, but leaves RX SPDTs
+         * alone. */
+        const unsigned shift = _rffe_ch_enabled(reg, BLADERF_CHANNEL_RX(0))
+                                   ? RFFE_CONTROL_RX_SPDT_1
+                                   : RFFE_CONTROL_RX_SPDT_2;
+        const unsigned spdt  = (reg >> shift) & RFFE_CONTROL_SPDT_MASK;
+        if (spdt == RFFE_CONTROL_SPDT_LOWBAND) {
+            map = &bladerf2_rx_band_port_map[1];
+        } else if (spdt == RFFE_CONTROL_SPDT_HIGHBAND) {
+            map = &bladerf2_rx_band_port_map[2];
+        } else {
+            return 0;
+        }
+    } else {
+        if (!frequency) {
+            CHECK_STATUS(_rfic_cmd_read(dev, ch, BLADERF_RFIC_COMMAND_FREQUENCY,
+                                        &frequency));
+        }
+        map = _get_band_port_map_by_freq(ch, frequency, crossover);
+        if (!map) {
+            return BLADERF_ERR_RANGE;
+        }
+        next = reg;
+        for (int lane = 0; lane < 2; ++lane) {
+            const bladerf_channel rx = BLADERF_CHANNEL_RX(lane);
+            CHECK_STATUS(_modify_spdt_bits_by_freq(
+                &next, rx, _rffe_ch_enabled(reg, rx), frequency, crossover));
+        }
+        if (next != reg) {
+            CHECK_STATUS(dev->backend->rffe_control_write(dev, next));
+        }
+    }
+    CHECK_STATUS(dev->backend->ad9361_spi_read(
+        dev, AD936X_READ | AD936X_CNT(1) | AD936X_REG_INPUT_SELECT, &data));
+    const uint8_t ports = data >> AD936X_SPI_FIRST_BYTE_SHIFT;
+    const uint8_t input = 3u << (2 * map->rfic_port);
+    if ((ports & AD936X_RX_INPUT_MASK) != input) {
+        data = (uint64_t)((ports & ~AD936X_RX_INPUT_MASK) | input)
+               << AD936X_SPI_FIRST_BYTE_SHIFT;
+        CHECK_STATUS(dev->backend->ad9361_spi_write(
+            dev, AD936X_WRITE | AD936X_CNT(1) | AD936X_REG_INPUT_SELECT, data));
+    }
+    return 0;
+}
 
 /******************************************************************************/
 /* Initialization */
@@ -339,6 +406,8 @@ static int _rfic_fpga_enable_module(struct bladerf *dev,
         }
     }
 
+    CHECK_STATUS(_rfic_fpga_select_band(dev, ch, 0));
+
     /* Perform backend teardown */
     if (be_teardown) {
         CHECK_STATUS(dev->backend->enable_module(dev, dir, false));
@@ -437,15 +506,9 @@ static int _rfic_fpga_set_frequency(struct bladerf *dev,
         return BLADERF_ERR_RANGE;
     }
 
-    return _rfic_cmd_write(dev, ch, BLADERF_RFIC_COMMAND_FREQUENCY, frequency);
-}
-
-static int _rfic_fpga_select_band(struct bladerf *dev,
-                                  bladerf_channel ch,
-                                  bladerf_frequency frequency)
-{
-    // This functionality is unnecessary with the headless architecture.
-    return 0;
+    CHECK_STATUS(
+        _rfic_cmd_write(dev, ch, BLADERF_RFIC_COMMAND_FREQUENCY, frequency));
+    return _rfic_fpga_select_band(dev, ch, frequency);
 }
 
 

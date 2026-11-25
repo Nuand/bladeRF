@@ -75,9 +75,6 @@ static int bladerf2_read_flash_vctcxo_trim(struct bladerf *dev, uint16_t *trim);
 /* Constants */
 /******************************************************************************/
 
-/* AD9361 SPI data is left-aligned in the backend's 64-bit transfer word. */
-#define AD936X_SPI_FIRST_BYTE_SHIFT 56
-
 // clang-format off
 
 /* REFIN frequency range */

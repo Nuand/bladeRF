@@ -50,6 +50,8 @@
 
 #define AD936X_REG_TX_ENABLE_FILTER_CTRL 0x002
 #define AD936X_REG_RX_ENABLE_FILTER_CTRL 0x003
+#define AD936X_REG_INPUT_SELECT 0x004
+#define AD936X_RX_INPUT_MASK 0x3f
 #define AD936X_THB2_EN (1 << 3)
 #define AD936X_THB1_EN (1 << 2)
 #define AD936X_RHB2_EN (1 << 3)
@@ -95,6 +97,8 @@
 #define AD936X_REG_TX_FAST_LOCK_SETUP 0x29A
 #define AD936X_FAST_LOCK_MODE_ENABLE (1 << 0)
 
+/* AD9361 SPI data is left-aligned in the backend's 64-bit transfer word. */
+#define AD936X_SPI_FIRST_BYTE_SHIFT 56
 #define AD936X_READ (0 << 15)
 #define AD936X_WRITE (1 << 15)
 #define AD936X_CNT(x) ((((x)-1) & 0x7) << 12)
