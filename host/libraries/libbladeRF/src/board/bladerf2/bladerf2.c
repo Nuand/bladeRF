@@ -34,8 +34,8 @@
 #include "../bladerf1/flash.h"
 #include "board/board.h"
 #include "capabilities.h"
-#include "compatibility.h"
 #include "device_calibration.h"
+#include "compatibility.h"
 
 #include "ad936x.h"
 #include "ad936x_helpers.h"
@@ -1652,6 +1652,42 @@ static int bladerf2_get_rf_ports(struct bladerf *dev,
 /* Scheduled Tuning */
 /******************************************************************************/
 
+static int bladerf2_quick_tune_route(bladerf_channel ch,
+                                     bladerf_frequency freq,
+                                     bladerf_frequency crossover,
+                                     struct bladerf_quick_tune *profile)
+{
+    const struct band_port_map *pm =
+        _get_band_port_map_by_freq(ch, freq, crossover);
+    if (pm == NULL) {
+        log_error("No RF path supports frequency %" PRIu64 ".\n", freq);
+        return BLADERF_ERR_UNEXPECTED;
+    }
+
+    if (BLADERF_CHANNEL_IS_TX(ch)) {
+        /* Set the TX band */
+        profile->port = (pm->rfic_port << 6);
+
+        /* Set the TX SPDTs */
+        profile->spdt = (pm->spdt << 6) | (pm->spdt << 4);
+    } else {
+        /* Set the RX bit */
+        profile->port = NIOS_PKT_RETUNE2_PORT_IS_RX_MASK;
+
+        /* Set the RX band */
+        if (pm->rfic_port < 3) {
+            profile->port |= (3 << (pm->rfic_port << 1));
+        } else {
+            profile->port |= (1 << (pm->rfic_port - 3));
+        }
+
+        /* Set the RX SPDTs */
+        profile->spdt = (pm->spdt << 2) | (pm->spdt);
+    }
+
+    return 0;
+}
+
 static int bladerf2_get_quick_tune(struct bladerf *dev,
                                    bladerf_channel ch,
                                    struct bladerf_quick_tune *quick_tune,
@@ -1662,7 +1698,6 @@ static int bladerf2_get_quick_tune(struct bladerf *dev,
 
     struct bladerf2_board_data *board_data = dev->board_data;
     struct controller_fns const *rfic      = board_data->rfic;
-    struct band_port_map const *pm         = NULL;
     struct bladerf_quick_tune next;
     uint16_t *profile_count;
     bool is_tx;
@@ -1741,14 +1776,12 @@ static int bladerf2_get_quick_tune(struct bladerf *dev,
 
     CHECK_STATUS(dev->board->get_frequency(dev, ch, &freq));
 
-    const bladerf_frequency rx_switchover_hz =
+    const bladerf_frequency fallback =
         board_data->tuning_mode == BLADERF_TUNING_MODE_HOST
-            ? board_data->rx_switchover_hz : 0;
-    pm = _get_band_port_map_by_freq(ch, freq, gain_cal_rx_crossover(dev->gain_tbls, rx_switchover_hz));
-    if (pm == NULL) {
-        log_error("No RF path supports frequency %" PRIu64 ".\n", freq);
-        return BLADERF_ERR_UNEXPECTED;
-    }
+            ? board_data->rx_switchover_hz
+            : 0;
+    CHECK_STATUS(bladerf2_quick_tune_route(
+        ch, freq, gain_cal_rx_crossover(dev->gain_tbls, fallback), &next));
 
     CHECK_STATUS(rfic->store_fastlock_profile(dev, ch, next.rffe_profile));
 
@@ -1759,27 +1792,6 @@ static int bladerf2_get_quick_tune(struct bladerf *dev,
 
     CHECK_STATUS(dev->backend->rffe_fastlock_save(
         dev, is_tx, next.rffe_profile, next.nios_profile));
-
-    if (is_tx) {
-        /* Set the TX band */
-        next.port = (pm->rfic_port << 6);
-
-        /* Set the TX SPDTs */
-        next.spdt = (pm->spdt << 6) | (pm->spdt << 4);
-    } else {
-        /* Set the RX bit */
-        next.port = NIOS_PKT_RETUNE2_PORT_IS_RX_MASK;
-
-        /* Set the RX band */
-        if (pm->rfic_port < 3) {
-            next.port |= (3 << (pm->rfic_port << 1));
-        } else {
-            next.port |= (1 << (pm->rfic_port - 3));
-        }
-
-        /* Set the RX SPDTs */
-        next.spdt = (pm->spdt << 2) | (pm->spdt);
-    }
 
     *quick_tune = next;
     if (!update) {
