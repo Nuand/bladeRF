@@ -3968,6 +3968,30 @@ TEST(TEST_LIBBLADERF, shared_lo_gain_calibration)
     MUTEX_DESTROY(&dev.lock);
 }
 
+TEST(TEST_LIBBLADERF, DISABLED_gain_target_mode_error)
+{
+    bladerf dev{};
+    board_fns board{};
+    int mode_status = BLADERF_ERR_TIMEOUT;
+    dev.board = &board;
+    dev.board_data = &mode_status;
+    board.get_gain_mode = [](bladerf *dev, bladerf_channel, bladerf_gain_mode *mode) {
+        *mode = BLADERF_GAIN_MGC;
+        return *static_cast<int *>(dev->board_data);
+    };
+    const auto ch = BLADERF_CHANNEL_RX(1);
+    dev.gain_tbls[ch].state = bladerf_gain_cal_tbl::BLADERF_GAIN_CAL_LOADED;
+    dev.gain_tbls[ch].gain_target = 17;
+    MUTEX_INIT(&dev.lock);
+    int target = -1;
+    EXPECT_EQ(BLADERF_ERR_TIMEOUT, bladerf_get_gain_target(&dev, ch, &target));
+    EXPECT_EQ(-1, target);
+    mode_status = 0;
+    EXPECT_EQ(0, bladerf_get_gain_target(&dev, ch, &target));
+    EXPECT_EQ(17, target);
+    MUTEX_DESTROY(&dev.lock);
+}
+
 TEST(TEST_LIBBLADERF, calibrated_gain_errors)
 {
     struct GainState {
