@@ -89,7 +89,7 @@ static std::string shell_quote(const std::string &value) {
     }
 
 #ifdef BLADERF_TEST_POWER
-TEST(TEST_CLI, DISABLED_power_frequency_options)
+TEST(TEST_CLI, power_frequency_options)
 {
     const std::string power = shell_quote(BLADERF_TEST_POWER);
     for (const char *args : { "--frequency 915MHz", "--sample-rate 2MHz",
