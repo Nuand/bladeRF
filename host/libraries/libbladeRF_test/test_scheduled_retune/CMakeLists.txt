@@ -36,3 +36,11 @@ endif(MSVC)
 include_directories(${INCLUDES})
 add_executable(libbladeRF_test_scheduled_retune ${SRC})
 target_link_libraries(libbladeRF_test_scheduled_retune ${LIBS})
+
+if(TEST_REGRESSION AND UNIX)
+    list(REMOVE_ITEM SRC src/main.c)
+    add_executable(libbladeRF_test_retune_startup src/test_startup.c ${SRC})
+    target_include_directories(libbladeRF_test_retune_startup PRIVATE
+        ${libbladeRF_SOURCE_DIR}/src)
+    target_link_libraries(libbladeRF_test_retune_startup ${LIBS})
+endif()
