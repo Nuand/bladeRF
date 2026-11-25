@@ -4405,7 +4405,9 @@ int CALL_CONV bladerf_print_gain_calibration(struct bladerf *dev,
 
  *
  * @note Gain calibration mode persists until device reset or power cycle.
- * Ensure a calibration table is loaded before enabling.
+ * Ensure a calibration table is loaded before enabling. The first enabled
+ * v1.0.0 RX table selects low band through 3 GHz. Disabling the last restores
+ * the normal RX crossover.
 
  *
  * @param[in] dev  Non-NULL pointer to the bladeRF device.
