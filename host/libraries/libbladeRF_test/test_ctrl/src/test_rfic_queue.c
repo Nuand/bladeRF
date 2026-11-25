@@ -216,8 +216,67 @@ static size_t channel_count(struct bladerf *dev, bladerf_direction dir)
     return 2;
 }
 
+static uint8_t input_select;
+
+static int read_input_select(struct bladerf *dev, uint16_t cmd, uint64_t *data)
+{
+    if (cmd != 0x004) {
+        return BLADERF_ERR_INVAL;
+    }
+    *data = (uint64_t)input_select << 56;
+    return 0;
+}
+
+static int write_input_select(struct bladerf *dev, uint16_t cmd, uint64_t data)
+{
+    if (cmd != 0x8004) {
+        return BLADERF_ERR_INVAL;
+    }
+    input_select = data >> 56;
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
+    if (argc == 2 && strcmp(argv[1], "--calibrated-rx-route") == 0) {
+        const struct backend_fns backend = {
+            .rffe_control_read  = read_rffe,
+            .rffe_control_write = write_rffe,
+            .ad9361_spi_read    = read_input_select,
+            .ad9361_spi_write   = write_input_select,
+        };
+        struct bladerf dev = { .backend = &backend };
+        struct bladerf_gain_cal_tbl *table =
+            &dev.gain_tbls[BLADERF_CHANNEL_RX(1)];
+        table->version.major     = 1;
+        table->n_entries         = 2;
+        table->state             = BLADERF_GAIN_CAL_LOADED;
+        table->enabled           = true;
+        const uint32_t enabled   = 1u << RFFE_CONTROL_MIMO_RX_EN_1;
+        const uint32_t tx_switch = RFFE_CONTROL_SPDT_HIGHBAND
+                                   << RFFE_CONTROL_TX_SPDT_1;
+        rffe_control = enabled | tx_switch |
+                       (RFFE_CONTROL_SPDT_HIGHBAND << RFFE_CONTROL_RX_SPDT_2);
+        input_select = 0x43;
+        if (_rfic_fpga_select_band(&dev, BLADERF_CHANNEL_RX(0),
+                                   2700000000ULL) ||
+            input_select != 0x4c ||
+            rffe_control !=
+                (enabled | tx_switch |
+                 (RFFE_CONTROL_SPDT_LOWBAND << RFFE_CONTROL_RX_SPDT_2))) {
+            fprintf(stderr, "FPGA high-band route was not corrected for RX2\n");
+            return 1;
+        }
+        input_select = 0x03;
+        if (_rfic_fpga_select_band(&dev, BLADERF_CHANNEL_TX(0),
+                                   3100000000ULL) ||
+            input_select != 0x0c) {
+            fprintf(stderr, "TX selection lost the calibrated RX input\n");
+            return 1;
+        }
+        return 0;
+    }
+
     if (argc == 2 && (strcmp(argv[1], "--rx-enable-retry") == 0 ||
                       strcmp(argv[1], "--rx-enable-frontend-retry") == 0)) {
         frontend_retry = strcmp(argv[1], "--rx-enable-frontend-retry") == 0;
