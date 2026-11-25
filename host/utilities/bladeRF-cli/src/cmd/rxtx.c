@@ -790,13 +790,15 @@ int rxtx_cmd_stop(struct cli_state *s, struct rxtx_data *rxtx)
 
 void rxtx_task_exec_idle(struct rxtx_data *rxtx, unsigned char *requests)
 {
-    /* Wait until we're asked to start or shutdown */
-    while (!(*requests & (RXTX_TASK_REQ_START | RXTX_TASK_REQ_SHUTDOWN))) {
-        MUTEX_LOCK(&rxtx->task_mgmt.lock);
+    const unsigned char mask = RXTX_TASK_REQ_START | RXTX_TASK_REQ_SHUTDOWN;
+
+    MUTEX_LOCK(&rxtx->task_mgmt.lock);
+    while (!((*requests | rxtx->task_mgmt.req) & mask)) {
         COND_WAIT(&rxtx->task_mgmt.signal_req, &rxtx->task_mgmt.lock);
-        *requests = rxtx->task_mgmt.req;
-        MUTEX_UNLOCK(&rxtx->task_mgmt.lock);
     }
+    *requests |= rxtx->task_mgmt.req;
+    rxtx->task_mgmt.req &= ~mask;
+    MUTEX_UNLOCK(&rxtx->task_mgmt.lock);
 
     if (*requests & RXTX_TASK_REQ_SHUTDOWN) {
         rxtx_set_state(rxtx, RXTX_STATE_SHUTDOWN);

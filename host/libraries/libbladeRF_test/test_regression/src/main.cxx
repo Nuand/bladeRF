@@ -124,6 +124,12 @@ TEST(TEST_CLI, tx_lock_order) {
 #endif
 }
 
+#ifndef _WIN32
+TEST(TEST_CLI, idle_requests) {
+    ASSERT_EQ(0, std::system("\"" BLADERF_CLI_TEST_WAIT "\" --idle-requests"));
+}
+#endif
+
 TEST(TEST_CLI, flash_image_serial) {
     status = std::system("bash \"" BLADERF_CLI_TEST_FLASH_SERIAL "\" \""
                          BLADERF_CLI_TEST_INPUT "\"");

@@ -19,12 +19,16 @@
  */
 
 #include <stdio.h>
+#include <string.h>
+#ifndef _WIN32
+#include <unistd.h>
+#endif
 
 #include "input.h"
 #include "rxtx.h"
 #include "rxtx_impl.h"
 
-int main(void)
+int main(int argc, char **args)
 {
     struct cli_state state = { 0 };
     struct cli_state *input_state;
@@ -37,6 +41,25 @@ int main(void)
     if (rxtx == NULL) {
         return 1;
     }
+
+#ifndef _WIN32
+    if (argc == 2 && strcmp(args[1], "--idle-requests") == 0) {
+        unsigned char requests = 0;
+        status = 1;
+        alarm(3);
+        rxtx_submit_request(rxtx, RXTX_TASK_REQ_START);
+        rxtx_task_exec_idle(rxtx, &requests);
+        if (rxtx_get_state(rxtx) != RXTX_STATE_START ||
+            (rxtx_get_requests(rxtx, 0) & RXTX_TASK_REQ_START)) {
+            goto out;
+        }
+        rxtx_submit_request(rxtx, RXTX_TASK_REQ_START | RXTX_TASK_REQ_SHUTDOWN);
+        rxtx_task_exec_idle(rxtx, &requests);
+        alarm(0);
+        status = rxtx_get_state(rxtx) != RXTX_STATE_SHUTDOWN;
+        goto out;
+    }
+#endif
 
     set_last_error(&rxtx->last_error, ETYPE_BLADERF,
                    BLADERF_ERR_TIMEOUT);
