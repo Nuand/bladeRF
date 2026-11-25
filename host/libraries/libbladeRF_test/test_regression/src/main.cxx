@@ -3804,7 +3804,7 @@ TEST(TEST_LIBBLADERF, calibrated_gain_errors)
     MUTEX_DESTROY(&dev.lock);
 }
 
-TEST(TEST_LIBBLADERF, DISABLED_calibrated_rx_route_rollback)
+TEST(TEST_LIBBLADERF, calibrated_rx_route_rollback)
 {
     struct State {
         bool measured;
