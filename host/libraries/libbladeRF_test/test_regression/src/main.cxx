@@ -89,7 +89,7 @@ static std::string shell_quote(const std::string &value) {
     }
 
 #ifdef BLADERF_TEST_POWER
-TEST(TEST_CLI, DISABLED_power_verbosity_option)
+TEST(TEST_CLI, power_verbosity_option)
 {
     const std::string power = shell_quote(BLADERF_TEST_POWER);
     for (const char *args : { "-v debug", "--verbosity debug", "--verbosity=debug" }) {
