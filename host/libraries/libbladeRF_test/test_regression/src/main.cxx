@@ -3804,6 +3804,57 @@ TEST(TEST_LIBBLADERF, calibrated_gain_errors)
     MUTEX_DESTROY(&dev.lock);
 }
 
+TEST(TEST_LIBBLADERF, DISABLED_calibrated_rx_route_rollback)
+{
+    struct State {
+        bool measured;
+        int gain_status;
+    } state{};
+    board_fns board{};
+    board.get_frequency = [](bladerf *, bladerf_channel,
+                             bladerf_frequency *freq) {
+        *freq = 2700000000ULL;
+        return 0;
+    };
+    board.set_frequency = [](bladerf *dev, bladerf_channel ch,
+                             bladerf_frequency) {
+        static_cast<State *>(dev->board_data)->measured =
+            dev->gain_tbls[ch].enabled;
+        return 0;
+    };
+    board.get_gain_mode = [](bladerf *, bladerf_channel,
+                             bladerf_gain_mode *mode) {
+        *mode = BLADERF_GAIN_MGC;
+        return 0;
+    };
+    board.set_gain = [](bladerf *dev, bladerf_channel, int) {
+        return static_cast<State *>(dev->board_data)->gain_status;
+    };
+    bladerf dev{};
+    dev.board      = &board;
+    dev.board_data = &state;
+    MUTEX_INIT(&dev.lock);
+    const auto ch = BLADERF_CHANNEL_RX(1);
+    auto &table   = dev.gain_tbls[ch];
+    bladerf_gain_cal_entry entry{ 2700000000ULL, 3.0 };
+    table.entries       = &entry;
+    table.n_entries     = 1;
+    table.version.major = 1;
+    table.state         = bladerf_gain_cal_tbl::BLADERF_GAIN_CAL_LOADED;
+    for (bool requested : { true, false }) {
+        state.gain_status = BLADERF_ERR_IO;
+        EXPECT_EQ(BLADERF_ERR_IO,
+                  bladerf_enable_gain_calibration(&dev, ch, requested));
+        EXPECT_EQ(!requested, state.measured);
+        EXPECT_EQ(!requested, table.enabled);
+        state.gain_status = 0;
+        EXPECT_EQ(0, bladerf_enable_gain_calibration(&dev, ch, requested));
+        EXPECT_EQ(requested, state.measured);
+        EXPECT_EQ(requested, table.enabled);
+    }
+    MUTEX_DESTROY(&dev.lock);
+}
+
 TEST(TEST_LIBBLADERF, calibration_toggle_restores_rx_mode)
 {
     bladerf dev{};
