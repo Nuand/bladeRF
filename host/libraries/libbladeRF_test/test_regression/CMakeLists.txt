@@ -150,11 +150,11 @@ add_custom_target(test_libbladeRF
                   WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
 
 if(NOT CMAKE_CROSSCOMPILING)
-    set(gain_tests "libbladeRF.shared_lo_gain_calibration:libbladeRF.rx_switchover")
+    set(gain_tests "libbladeRF.shared_lo_gain_calibration:libbladeRF.rx_switchover:libbladeRF.fpga_calibrated_rx_route")
     add_custom_target(test_shared_lo_gain_calibration
         COMMAND ${PROJECT_NAME} --gtest_filter=${gain_tests}
                 --gtest_output=json:shared-lo-gain.json
-        DEPENDS ${PROJECT_NAME}
+        DEPENDS ${PROJECT_NAME} $<TARGET_NAME_IF_EXISTS:libbladeRF_test_rfic_queue>
         WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
         VERBATIM)
 endif()

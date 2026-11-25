@@ -3238,6 +3238,11 @@ TEST(TEST_LIBBLADERF, dc_calibration) {
 TEST(TEST_LIBBLADERF, rfic_queue) {
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_RFIC_QUEUE "\""));
 }
+TEST(TEST_LIBBLADERF, fpga_calibrated_rx_route)
+{
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_RFIC_QUEUE
+                             "\" --calibrated-rx-route"));
+}
 TEST(TEST_LIBBLADERF, rfic_responses) {
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_RFIC_QUEUE "\" --responses"));
 }
