@@ -812,10 +812,20 @@ int bladerf_set_frequency(struct bladerf *dev,
     MUTEX_LOCK(&dev->lock);
 
     CHECK_STATUS(dev->board->set_frequency(dev, ch, frequency));
-    if (dev->gain_tbls[ch].enabled) {
-        CHECK_STATUS(apply_gain_correction(dev, ch, frequency,
-                                           dev->gain_tbls[ch].gain_target,
-                                           &dev->gain_tbls[ch]));
+    /* The bladeRF2 gain tables are per channel, but the LO is per direction. */
+    for (bladerf_channel channel = 0; channel < NUM_GAIN_CAL_TBLS; ++channel) {
+        const struct bladerf_gain_cal_tbl *table = &dev->gain_tbls[channel];
+        if (!table->enabled ||
+            BLADERF_CHANNEL_IS_TX(channel) != BLADERF_CHANNEL_IS_TX(ch)) {
+            continue;
+        }
+        int gain_status = apply_gain_correction(dev, channel, frequency,
+                                                table->gain_target, table);
+        if (gain_status != 0 && status == 0) {
+            log_error("Failed to correct gain on %s: %s\n",
+                      channel2str(channel), bladerf_strerror(gain_status));
+            status = gain_status;
+        }
     }
 
 error:

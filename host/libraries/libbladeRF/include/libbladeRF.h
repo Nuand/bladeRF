@@ -1279,7 +1279,11 @@ int CALL_CONV bladerf_select_band(struct bladerf *dev,
  *
  * @note On the bladeRF2, there is one oscillator for all RX channels and one
  *       oscillator for all TX channels. Therefore, changing one channel will
- *       change the frequency of all channels in that direction.
+ *       change the frequency of all channels in that direction. Each channel
+ *       with gain calibration enabled reapplies its own correction for the
+ *       new frequency. If a gain update fails after tuning, the LO has
+ *       already moved. The function attempts the other enabled corrections
+ *       and returns the first error.
  *
  * This function calls bladerf_select_band() internally, and performs all
  * other tasks required to prepare the channel for the given frequency.
