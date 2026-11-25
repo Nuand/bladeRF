@@ -38,4 +38,10 @@ target_link_libraries(${PROJECT_NAME}
     ${BLADERF_HOST_COMMON_LIBRARIES}
     ${CURSES_LIBRARIES})
 
+if(UNIX AND TARGET libbladeRF_test_regression)
+    add_dependencies(libbladeRF_test_regression bladeRF-power)
+    target_compile_definitions(libbladeRF_test_regression PRIVATE
+        BLADERF_TEST_POWER="$<TARGET_FILE:bladeRF-power>")
+endif()
+
 install(TARGETS ${PROJECT_NAME} DESTINATION ${BIN_INSTALL_DIR})

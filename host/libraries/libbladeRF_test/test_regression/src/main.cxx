@@ -88,6 +88,25 @@ static std::string shell_quote(const std::string &value) {
         EXPECT_EQ(status, 0); \
     }
 
+#ifdef BLADERF_TEST_POWER
+TEST(TEST_CLI, DISABLED_power_frequency_options)
+{
+    const std::string power = shell_quote(BLADERF_TEST_POWER);
+    for (const char *args : { "--frequency 915MHz", "--sample-rate 2MHz",
+                              "--increment 1Hz" }) {
+        EXPECT_EQ(0, std::system((power + " " + args + " --help >/dev/null").c_str()))
+            << args;
+    }
+    for (const char *args : { "--frequency bad", "--frequency 0",
+                              "--sample-rate 5GHz", "--sample-rate 0",
+                              "--increment 0" }) {
+        EXPECT_EQ(0, std::system((power + " " + args +
+                                  " --help >/dev/null; test $? -eq 255").c_str()))
+            << args;
+    }
+}
+#endif
+
 #ifdef BLADERF_CLI_TEST_INPUT
 TEST(TEST_CLI, echo) {
     FILE *output = popen("\"" BLADERF_CLI_TEST_INPUT
