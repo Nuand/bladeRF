@@ -3968,7 +3968,7 @@ TEST(TEST_LIBBLADERF, shared_lo_gain_calibration)
     MUTEX_DESTROY(&dev.lock);
 }
 
-TEST(TEST_LIBBLADERF, DISABLED_gain_target_mode_error)
+TEST(TEST_LIBBLADERF, gain_target_mode_error)
 {
     bladerf dev{};
     board_fns board{};
