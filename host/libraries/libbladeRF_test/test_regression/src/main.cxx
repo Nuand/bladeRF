@@ -854,7 +854,7 @@ protected:
 
 };
 
-TEST_F(hil, DISABLED_calibrated_rx_switchover)
+TEST_F(hil, calibrated_rx_switchover)
 {
     namespace fs = std::filesystem;
     const auto dir =
