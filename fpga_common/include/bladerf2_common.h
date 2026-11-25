@@ -671,18 +671,18 @@ static struct band_port_map const bladerf2_tx_band_port_map[] = {
  */
 int errno_ad9361_to_bladerf(int err);
 
-extern bladerf_frequency bladerf2_rx_switchover_hz;
-
 /**
  * @brief      Gets the band port map by frequency.
  *
  * @param[in]  ch    Channel
  * @param[in]  freq  Frequency. Use 0 for the "disabled" state.
+ * @param[in]  rx_switchover_hz  RX crossover override, or zero for the default.
  *
  * @return     pointer to band_port_map
  */
 struct band_port_map const *_get_band_port_map_by_freq(bladerf_channel ch,
-                                                       bladerf_frequency freq);
+                                                       bladerf_frequency freq,
+                                                       bladerf_frequency rx_switchover_hz);
 
 /**
  * @brief      Modifies reg to configure the RF switch SPDT bits
@@ -691,13 +691,15 @@ struct band_port_map const *_get_band_port_map_by_freq(bladerf_channel ch,
  * @param[in]  ch       Channel
  * @param[in]  enabled  True if the channel is enabled, False otherwise
  * @param[in]  freq     Frequency
+ * @param[in]  rx_switchover_hz  RX crossover override, or zero for the default.
  *
  * @return     0 on success, value from \ref RETCODES list on failure
  */
 int _modify_spdt_bits_by_freq(uint32_t *reg,
                               bladerf_channel ch,
                               bool enabled,
-                              bladerf_frequency freq);
+                              bladerf_frequency freq,
+                              bladerf_frequency rx_switchover_hz);
 
 /**
  * @brief      Look up the RFFE control register bit for a bladerf_direction

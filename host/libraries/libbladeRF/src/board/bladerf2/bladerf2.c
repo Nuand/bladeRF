@@ -35,6 +35,7 @@
 #include "board/board.h"
 #include "capabilities.h"
 #include "compatibility.h"
+#include "device_calibration.h"
 
 #include "ad936x.h"
 #include "ad936x_helpers.h"
@@ -1436,7 +1437,10 @@ static int bladerf2_get_quick_tune(struct bladerf *dev,
 
     CHECK_STATUS(dev->board->get_frequency(dev, ch, &freq));
 
-    pm = _get_band_port_map_by_freq(ch, freq);
+    const bladerf_frequency rx_switchover_hz =
+        board_data->tuning_mode == BLADERF_TUNING_MODE_HOST
+            ? board_data->rx_switchover_hz : 0;
+    pm = _get_band_port_map_by_freq(ch, freq, gain_cal_rx_crossover(dev->gain_tbls, rx_switchover_hz));
 
     if (BLADERF_CHANNEL_IS_TX(ch)) {
         if (board_data->quick_tune_tx_profile < NUM_BBP_FASTLOCK_PROFILES) {

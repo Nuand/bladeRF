@@ -25,6 +25,23 @@
 #include <stdint.h>
 #include "libbladeRF.h"
 
+/* v1.0.0 RX measurements used the low-band path through 3 GHz. */
+#define GAIN_CAL_V1_RX_CROSSOVER_HZ UINT64_C(3000000000)
+
+static inline bladerf_frequency gain_cal_rx_crossover(
+    const struct bladerf_gain_cal_tbl *tables, bladerf_frequency fallback)
+{
+    for (int lane = 0; lane < 2; ++lane) {
+        const struct bladerf_gain_cal_tbl *table =
+            &tables[BLADERF_CHANNEL_RX(lane)];
+        if (table->enabled && table->version.major == 1 &&
+            table->version.minor == 0 && table->version.patch == 0) {
+            return GAIN_CAL_V1_RX_CROSSOVER_HZ;
+        }
+    }
+    return fallback;
+}
+
 /**
  * @brief Converts gain calibration CSV data to a binary format.
  *

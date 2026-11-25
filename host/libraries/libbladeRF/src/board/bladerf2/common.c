@@ -241,17 +241,18 @@ bladerf_tuning_mode default_tuning_mode(struct bladerf *dev)
 
     mode = BLADERF_TUNING_MODE_HOST;
 
-    bladerf2_rx_switchover_hz = 0;
+    board_data->rx_switchover_hz = 0;
     if (env_var != NULL) {
         bool valid;
-        bladerf2_rx_switchover_hz =
+        board_data->rx_switchover_hz =
             str2bladerf_frequency(env_var, bladerf2_rx_frequency_range.min,
                                   bladerf2_rx_frequency_range.max, &valid);
         if (!valid) {
+            board_data->rx_switchover_hz = 0;
             log_error("Invalid BLADERF_MICRO2_RX_SWITCHOVER_FREQ: %s\n", env_var);
         } else {
             log_info("BLADERF_MICRO2_RX_SWITCHOVER_FREQ frequency override: %"
-                PRIu64 " Hz\n", bladerf2_rx_switchover_hz);
+                PRIu64 " Hz\n", board_data->rx_switchover_hz);
         }
     }
 

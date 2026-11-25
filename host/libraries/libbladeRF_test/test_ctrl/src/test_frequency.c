@@ -31,13 +31,8 @@ static failure_count check_rx_band_boundary(struct bladerf *dev,
                                             bladerf_channel ch,
                                             bool quiet)
 {
-    static struct {
-        bladerf_frequency frequency;
-        uint32_t spdt_port;
-    } const cases[] = {
-        { 2538000000ULL, 2 },
-        { 2538000001ULL, 1 },
-    };
+    bladerf_frequency crossover = 2538000000ULL;
+    const struct bladerf_gain_cal_tbl *table;
     bladerf_rf_switch_config config;
     failure_count failures = 0;
     size_t i;
@@ -46,6 +41,19 @@ static failure_count check_rx_band_boundary(struct bladerf *dev,
     if (strcmp(bladerf_get_board_name(dev), "bladerf2") != 0) {
         return 0;
     }
+
+    for (unsigned lane = 0; lane < 2; ++lane) {
+        if (bladerf_get_gain_calibration(dev, BLADERF_CHANNEL_RX(lane),
+                                         &table) == 0 &&
+            table->enabled && table->version.major == 1 &&
+            table->version.minor == 0 && table->version.patch == 0) {
+            crossover = 3000000000ULL;
+        }
+    }
+    const struct {
+        bladerf_frequency frequency;
+        uint32_t spdt_port;
+    } cases[] = { { crossover, 2 }, { crossover + 1, 1 } };
 
     status = bladerf_enable_module(dev, ch, true);
     if (status != 0) {

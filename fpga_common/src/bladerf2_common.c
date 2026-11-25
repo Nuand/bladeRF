@@ -35,7 +35,6 @@
  * Value of the current sense resistor (R132)
  */
 float const ina219_r_shunt = 0.001F;
-bladerf_frequency bladerf2_rx_switchover_hz;
 
 int errno_ad9361_to_bladerf(int err)
 {
@@ -64,7 +63,8 @@ int errno_ad9361_to_bladerf(int err)
 }
 
 struct band_port_map const *_get_band_port_map_by_freq(bladerf_channel ch,
-                                                       bladerf_frequency freq)
+                                                       bladerf_frequency freq,
+                                                       bladerf_frequency rx_switchover_hz)
 {
     struct band_port_map const *port_map;
     size_t port_map_len;
@@ -84,9 +84,9 @@ struct band_port_map const *_get_band_port_map_by_freq(bladerf_channel ch,
         return NULL;
     }
 
-    if (!BLADERF_CHANNEL_IS_TX(ch) && bladerf2_rx_switchover_hz != 0 &&
+    if (!BLADERF_CHANNEL_IS_TX(ch) && rx_switchover_hz != 0 &&
         is_within_range(&bladerf2_rx_frequency_range, freqi)) {
-        i = freq > bladerf2_rx_switchover_hz ? 2 : 1;
+        i = freq > rx_switchover_hz ? 2 : 1;
         return &port_map[i];
     }
 
@@ -104,7 +104,8 @@ struct band_port_map const *_get_band_port_map_by_freq(bladerf_channel ch,
 int _modify_spdt_bits_by_freq(uint32_t *reg,
                               bladerf_channel ch,
                               bool enabled,
-                              bladerf_frequency freq)
+                              bladerf_frequency freq,
+                              bladerf_frequency rx_switchover_hz)
 {
     struct band_port_map const *port_map;
     uint32_t shift;
@@ -114,7 +115,7 @@ int _modify_spdt_bits_by_freq(uint32_t *reg,
     }
 
     /* Look up the port configuration for this frequency */
-    port_map = _get_band_port_map_by_freq(ch, enabled ? freq : 0);
+    port_map = _get_band_port_map_by_freq(ch, enabled ? freq : 0, rx_switchover_hz);
 
     if (NULL == port_map) {
         return BLADERF_ERR_INVAL;

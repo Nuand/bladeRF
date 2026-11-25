@@ -86,13 +86,15 @@ int txmute_set(struct ad9361_rf_phy *phy,
  * @param[in]   ch      Channel
  * @param[in]   enabled True if the channel is enabled, false otherwise
  * @param[in]   freq    Frequency
+ * @param[in]  rx_switchover_hz  RX crossover override, or zero for the default.
  *
  * @return      0 on success, value from \ref RETCODES list on failure
  */
 int set_ad9361_port_by_freq(struct ad9361_rf_phy *phy,
                             bladerf_channel ch,
                             bool enabled,
-                            bladerf_frequency freq);
+                            bladerf_frequency freq,
+                            bladerf_frequency rx_switchover_hz);
 
 /**
  * @brief       Translate bladerf_gain_mode to rf_gain_ctrl_mode

@@ -401,7 +401,7 @@ bool _rfic_cmd_wr_enable(struct rfic_state *state,
     /* Channel Setup/Teardown */
     if (ch_pending) {
         /* Modify SPDT bits */
-        CHECK_BOOL(_modify_spdt_bits_by_freq(&reg, channel, ch_enable, freq));
+        CHECK_BOOL(_modify_spdt_bits_by_freq(&reg, channel, ch_enable, freq, 0));
 
         /* Modify MIMO channel enable bits */
         if (ch_enable) {
@@ -419,7 +419,7 @@ bool _rfic_cmd_wr_enable(struct rfic_state *state,
         } else {
             FOR_EACH_CHANNEL(direction, 2, i, subch)
             {
-                CHECK_BOOL(_modify_spdt_bits_by_freq(&reg, subch, false, 0));
+                CHECK_BOOL(_modify_spdt_bits_by_freq(&reg, subch, false, 0, 0));
             }
 
             reg &= ~(1 << _get_rffe_control_bit_for_dir(direction));
@@ -427,7 +427,7 @@ bool _rfic_cmd_wr_enable(struct rfic_state *state,
 
         /* Select RFIC port */
         /* Look up the port configuration for this frequency */
-        port_map = _get_band_port_map_by_freq(channel, ch_enable ? freq : 0);
+        port_map = _get_band_port_map_by_freq(channel, ch_enable ? freq : 0, 0);
         if (NULL == port_map) {
             return false;
         }
@@ -543,7 +543,7 @@ bool _rfic_cmd_wr_frequency(struct rfic_state *state,
 
         /* Update SPDT bits accordingly */
         CHECK_BOOL(
-            _modify_spdt_bits_by_freq(&reg, other_ch, enable, frequency));
+            _modify_spdt_bits_by_freq(&reg, other_ch, enable, frequency, 0));
         if (enable) {
             port_ch = other_ch;
         }
@@ -552,7 +552,7 @@ bool _rfic_cmd_wr_frequency(struct rfic_state *state,
     rffe_csr_write(reg);
 
     CHECK_BOOL(set_ad9361_port_by_freq(
-        state->phy, port_ch, _rffe_ch_enabled(reg, port_ch), frequency));
+        state->phy, port_ch, _rffe_ch_enabled(reg, port_ch), frequency, 0));
 
     if (BLADERF_CHANNEL_IS_TX(channel)) {
         CHECK_BOOL(ad9361_set_tx_lo_freq(state->phy, frequency));

@@ -1245,6 +1245,8 @@ typedef uint64_t bladerf_frequency;
  *
  * The high band is used for `frequency` above 1.5 GHz on bladeRF1. On
  * bladeRF2, the high band is used above 2.538 GHz for RX and 3.0 GHz for TX.
+ * Enabling v1.0.0 gain correction on either RX channel selects the measured
+ * RX crossover of 3.0 GHz for both channels.
  * Otherwise, the low band is used.
  *
  * @see bladerf_get_frequency_range() to determine the range of supported

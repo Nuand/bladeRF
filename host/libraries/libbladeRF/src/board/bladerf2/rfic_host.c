@@ -27,6 +27,7 @@
 #include "bladerf2_common.h"
 #include "board/board.h"
 #include "common.h"
+#include "device_calibration.h"
 #include "helpers/wallclock.h"
 #include "iterators.h"
 #include "log.h"
@@ -192,6 +193,8 @@ static int _rfic_host_enable_module(struct bladerf *dev,
                                     bool enable)
 {
     struct bladerf2_board_data *board_data = dev->board_data;
+    const bladerf_frequency rx_crossover =
+        gain_cal_rx_crossover(dev->gain_tbls, board_data->rx_switchover_hz);
     struct ad9361_rf_phy *phy              = board_data->phy;
     struct controller_fns const *rfic      = board_data->rfic;
     bladerf_direction dir = BLADERF_CHANNEL_IS_TX(ch) ? BLADERF_TX : BLADERF_RX;
@@ -274,7 +277,8 @@ static int _rfic_host_enable_module(struct bladerf *dev,
     /* Channel Setup/Teardown */
     if (ch_pending) {
         /* Modify SPDT bits */
-        CHECK_STATUS(_modify_spdt_bits_by_freq(&reg, ch, enable, freq));
+        CHECK_STATUS(
+            _modify_spdt_bits_by_freq(&reg, ch, enable, freq, rx_crossover));
 
         /* Modify MIMO channel enable bits */
         if (enable) {
@@ -302,7 +306,8 @@ static int _rfic_host_enable_module(struct bladerf *dev,
         }
 
         /* Select RFIC port */
-        CHECK_STATUS(set_ad9361_port_by_freq(phy, ch, dir_enable, freq));
+        CHECK_STATUS(
+            set_ad9361_port_by_freq(phy, ch, dir_enable, freq, rx_crossover));
 
         /* Tear down sync interface if required */
         if (!dir_enable) {
@@ -462,6 +467,8 @@ static int _rfic_host_select_band(struct bladerf *dev,
                                   bladerf_frequency frequency)
 {
     struct bladerf2_board_data *board_data = dev->board_data;
+    const bladerf_frequency rx_crossover =
+        gain_cal_rx_crossover(dev->gain_tbls, board_data->rx_switchover_hz);
     struct ad9361_rf_phy *phy              = board_data->phy;
     bladerf_channel port_ch                = ch;
     uint32_t reg;
@@ -477,7 +484,8 @@ static int _rfic_host_select_band(struct bladerf *dev,
                                                         : BLADERF_CHANNEL_RX(i);
         bool enabled = _rffe_ch_enabled(reg, bch);
 
-        CHECK_STATUS(_modify_spdt_bits_by_freq(&reg, bch, enabled, frequency));
+        CHECK_STATUS(_modify_spdt_bits_by_freq(&reg, bch, enabled, frequency,
+                                               rx_crossover));
         if (enabled) {
             port_ch = bch;
         }
@@ -487,8 +495,8 @@ static int _rfic_host_select_band(struct bladerf *dev,
     CHECK_STATUS(dev->backend->rffe_control_write(dev, reg));
 
     /* Set AD9361 port */
-    CHECK_STATUS(
-        set_ad9361_port_by_freq(phy, port_ch, _rffe_ch_enabled(reg, port_ch), frequency));
+    CHECK_STATUS(set_ad9361_port_by_freq(
+        phy, port_ch, _rffe_ch_enabled(reg, port_ch), frequency, rx_crossover));
 
     return 0;
 }

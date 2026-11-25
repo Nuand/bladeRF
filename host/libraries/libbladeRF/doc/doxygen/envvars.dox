@@ -79,6 +79,8 @@ behavior.
 <br>
 <h3>BLADERF_MICRO2_RX_SWITCHOVER_FREQ</h3>
 This overrides the bladeRF 2.0 Micro host-controlled RX band switchover frequency.
+Each device reads this override during initialization. Active v1.0.0 RX gain
+correction takes precedence and selects low band through 3 GHz.
 Values may be specified in Hz, kHz, MHz, or GHz suffix. Invalid or out-of-range values are ignored.
 
 <br>

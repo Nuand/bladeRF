@@ -111,13 +111,14 @@ int txmute_set(struct ad9361_rf_phy *phy,
 int set_ad9361_port_by_freq(struct ad9361_rf_phy *phy,
                             bladerf_channel ch,
                             bool enabled,
-                            bladerf_frequency freq)
+                            bladerf_frequency freq,
+                            bladerf_frequency rx_switchover_hz)
 {
     struct band_port_map const *port_map = NULL;
     int status;
 
     /* Look up the port configuration for this frequency */
-    port_map = _get_band_port_map_by_freq(ch, enabled ? freq : 0);
+    port_map = _get_band_port_map_by_freq(ch, enabled ? freq : 0, rx_switchover_hz);
 
     if (NULL == port_map) {
         return BLADERF_ERR_INVAL;
