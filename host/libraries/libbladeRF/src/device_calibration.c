@@ -315,10 +315,11 @@ int load_gain_calibration(struct bladerf *dev, bladerf_channel ch, const char *b
     }
 
     if (version_equal(&image->version, &GAIN_CAL_VERSION) == false) {
-        log_error("Expected gain calibration table: v%i.%i.%i\n",
-            GAIN_CAL_VERSION.major, GAIN_CAL_VERSION.minor, GAIN_CAL_VERSION.patch);
-        log_error("Imported gain calibration table: v%i.%i.%i\n",
-            image->version.major, image->version.minor, image->version.patch);
+        log_warning("Unknown gain calibration table version %u.%u.%u; "
+                    "this libbladeRF supports %u.%u.%u.\n",
+                    image->version.major, image->version.minor,
+                    image->version.patch, GAIN_CAL_VERSION.major,
+                    GAIN_CAL_VERSION.minor, GAIN_CAL_VERSION.patch);
         status = BLADERF_ERR_INVAL;
         goto error;
     }

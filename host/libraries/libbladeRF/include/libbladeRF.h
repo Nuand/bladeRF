@@ -4362,6 +4362,9 @@ struct bladerf_gain_cal_tbl {
  *
  * @param[in] dev          Pointer to the initialized bladeRF device.
  * @param[in] ch           The target channel (RX or TX) for gain calibration.
+ * @note An unknown table version produces a warning and returns
+ * BLADERF_ERR_INVAL. A failed load preserves the active table.
+ *
  * @param[in] cal_file_loc Path to the calibration file, either in CSV or binary
  * format. CSV files are converted to binary format during the process.
  *
