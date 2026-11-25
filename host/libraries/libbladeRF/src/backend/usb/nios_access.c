@@ -53,73 +53,90 @@ static void print_buf(const char *msg, const uint8_t *buf, size_t len)
 #define print_buf(msg, data, len) do {} while(0)
 #endif
 
-/* Buf is assumed to be NIOS_PKT_LEN bytes */
-static int nios_access(struct bladerf *dev, uint8_t *buf)
+static bool nios_response_matches(const uint8_t *req, const uint8_t *resp)
 {
-    struct bladerf_usb *usb = dev->backend_data;
-    int status;
+    size_t address_bytes;
 
-    print_buf("NIOS II REQ:", buf, NIOS_PKT_LEN);
-
-    /* Send the command */
-    status = usb->fn->bulk_transfer(usb->driver, PERIPHERAL_EP_OUT, buf,
-                                    NIOS_PKT_LEN, PERIPHERAL_TIMEOUT_MS);
-    if (status != 0) {
-        log_error("Failed to send NIOS II request: %s\n",
-                  bladerf_strerror(status));
-        return status;
+    if (req[0] != resp[0]) {
+        return false;
     }
-
-    /* Retrieve the request */
-    status = usb->fn->bulk_transfer(usb->driver, PERIPHERAL_EP_IN, buf,
-                                    NIOS_PKT_LEN, PERIPHERAL_TIMEOUT_MS);
-    if (status != 0) {
-        log_error("Failed to receive NIOS II response: %s\n",
-                  bladerf_strerror(status));
+    switch (req[0]) {
+        case NIOS_PKT_RETUNE_MAGIC:
+        case NIOS_PKT_RETUNE2_MAGIC:
+            return true; /* Retune replies only echo the format. */
+        case NIOS_PKT_32x32_MAGIC:
+            address_bytes = 4;
+            break;
+        case NIOS_PKT_16x64_MAGIC:
+            address_bytes = 2;
+            break;
+        default:
+            address_bytes = 1;
     }
-
-    print_buf("NIOS II res:", buf, NIOS_PKT_LEN);
-
-    return status;
+    return req[NIOS_PKT_8x32_IDX_TARGET_ID] == resp[NIOS_PKT_8x32_IDX_TARGET_ID] &&
+           ((req[NIOS_PKT_8x32_IDX_FLAGS] ^ resp[NIOS_PKT_8x32_IDX_FLAGS]) &
+            NIOS_PKT_8x32_FLAG_WRITE) == 0 &&
+           memcmp(req + NIOS_PKT_8x32_IDX_ADDR, resp + NIOS_PKT_8x32_IDX_ADDR,
+                  address_bytes) == 0;
 }
 
-/* Variant that doesn't output to log_error on error. */
-static int nios_access_quiet(struct bladerf *dev, uint8_t *buf)
+static int nios_exchange(struct bladerf_usb *usb, uint8_t *buf)
 {
-    struct bladerf_usb *usb = dev->backend_data;
-    int status;
-    uint8_t target;
-    uint16_t address;
-    bool write;
-    nios_pkt_16x64_unpack(buf, &target, &write, &address, NULL);
-
-    print_buf("NIOS II REQ:", buf, NIOS_PKT_LEN);
-
-    /* Send the command */
-    status = usb->fn->bulk_transfer(usb->driver, PERIPHERAL_EP_OUT, buf,
-                                    NIOS_PKT_LEN, PERIPHERAL_TIMEOUT_MS);
+    uint8_t request[NIOS_PKT_LEN];
+    memcpy(request, buf, sizeof(request));
+    print_buf("NIOS II REQ:", request, sizeof(request));
+    int status = usb->fn->bulk_transfer(usb->driver, PERIPHERAL_EP_OUT, request,
+                                        NIOS_PKT_LEN, PERIPHERAL_TIMEOUT_MS);
     if (status != 0) {
         return status;
     }
-
     for (unsigned int attempt = 0; attempt < 2; ++attempt) {
-        uint8_t response_target;
-        uint16_t response_address;
-        bool response_write;
         status = usb->fn->bulk_transfer(usb->driver, PERIPHERAL_EP_IN, buf,
                                         NIOS_PKT_LEN, PERIPHERAL_TIMEOUT_MS);
         if (status != 0) {
             return status;
         }
-        nios_pkt_16x64_unpack(buf, &response_target, &response_write,
-                              &response_address, NULL);
-        if (buf[NIOS_PKT_16x64_IDX_MAGIC] == NIOS_PKT_16x64_MAGIC &&
-            response_target == target && response_write == write &&
-            response_address == address) {
+        print_buf("NIOS II res:", buf, NIOS_PKT_LEN);
+        if (nios_response_matches(request, buf)) {
             return 0;
         }
     }
     return BLADERF_ERR_UNEXPECTED;
+}
+
+static int nios_access_quiet(struct bladerf *dev, uint8_t *buf)
+{
+    struct bladerf_usb *usb = dev->backend_data;
+    int status;
+
+    if (usb->nios_needs_sync) {
+        /* FPGA version reads ignore the address and echo it. A nonzero
+         * address separates even identical application requests in the FIFO. */
+        uint8_t marker[NIOS_PKT_LEN];
+        nios_pkt_8x32_pack(marker, NIOS_PKT_8x32_TARGET_VERSION, false,
+                           usb->nios_sync_address, 0);
+        status = nios_exchange(usb, marker);
+        if (status != 0) {
+            return status;
+        }
+        usb->nios_needs_sync = false;
+    }
+
+    status = nios_exchange(usb, buf);
+    if (status != 0) {
+        usb->nios_needs_sync = true;
+        usb->nios_sync_address = usb->nios_sync_address == 1 ? 2 : 1;
+    }
+    return status;
+}
+
+static int nios_access(struct bladerf *dev, uint8_t *buf)
+{
+    int status = nios_access_quiet(dev, buf);
+    if (status != 0) {
+        log_error("NIOS II request failed: %s\n", bladerf_strerror(status));
+    }
+    return status;
 }
 
 static int nios_8x8_read(struct bladerf *dev, uint8_t id,

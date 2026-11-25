@@ -324,7 +324,7 @@ static int usb_open(struct bladerf *dev, struct bladerf_devinfo *info)
     size_t i;
     struct bladerf_usb *usb;
 
-    usb = malloc(sizeof(*usb));
+    usb = calloc(1, sizeof(*usb));
     if (usb == NULL) {
         return BLADERF_ERR_MEM;
     }
