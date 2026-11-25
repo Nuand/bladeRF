@@ -131,6 +131,45 @@ static int bulk_transfer(void *driver, uint8_t endpoint, void *buffer,
     return state->read_error;
 }
 
+struct delayed_replies {
+    uint8_t queue[8][NIOS_PKT_LEN];
+    unsigned int sent, received, register_reads;
+    bool timeout, drop;
+};
+
+static int delayed_transfer(void *driver, uint8_t endpoint, void *buffer,
+                            uint32_t length, uint32_t timeout_ms)
+{
+    struct delayed_replies *state = driver;
+    if (length != NIOS_PKT_LEN || timeout_ms == 0) {
+        return BLADERF_ERR_INVAL;
+    }
+    if (endpoint == PERIPHERAL_EP_OUT && state->sent < ARRAY_SIZE(state->queue)) {
+        uint8_t target, address;
+        bool write;
+        nios_pkt_8x32_unpack(buffer, &target, &write, &address, NULL);
+        uint32_t data = 0;
+        if (target != NIOS_PKT_8x32_TARGET_VERSION) {
+            data = ++state->register_reads;
+        }
+        nios_pkt_8x32_resp_pack(state->queue[state->sent++], target, write,
+                                address, data, true);
+        return 0;
+    }
+    if (endpoint != PERIPHERAL_EP_IN || state->received == state->sent) {
+        return BLADERF_ERR_IO;
+    }
+    if (state->timeout) {
+        state->timeout = false;
+        if (state->drop) {
+            ++state->received;
+        }
+        return BLADERF_ERR_TIMEOUT;
+    }
+    memcpy(buffer, state->queue[state->received++], length);
+    return 0;
+}
+
 static unsigned int backend_changes, primes, unexpected_callbacks;
 static unsigned int backend_fail_at;
 static bool backend_error_applied;
@@ -478,6 +517,34 @@ int main(int argc, char **argv)
             }
         }
         return failures != 0;
+    }
+    if (argc == 2 && strcmp(argv[1], "--late-reply") == 0) {
+        const struct usb_fns ops = { .bulk_transfer = delayed_transfer };
+        for (int same = 0; same <= 1; ++same) {
+            for (int drop = 0; drop <= 1; ++drop) {
+                struct delayed_replies state = { .timeout = true, .drop = drop };
+                struct bladerf_usb usb = { .fn = &ops, .driver = &state };
+                struct bladerf dev = { .backend_data = &usb };
+                uint32_t value = 0;
+                if (nios_config_read(&dev, &value) != BLADERF_ERR_TIMEOUT) {
+                    return EXIT_FAILURE;
+                }
+                int status;
+                if (same) {
+                    status = nios_config_read(&dev, &value);
+                } else {
+                    status = nios_rffe_control_read(&dev, &value);
+                }
+                if (status != 0 || value != state.register_reads ||
+                    state.sent != state.received) {
+                    fprintf(stderr, "same=%d dropped=%d: status=%d value=%u "
+                            "reads=%u pending=%u\n", same, drop, status, value,
+                            state.register_reads, state.sent - state.received);
+                    return EXIT_FAILURE;
+                }
+            }
+        }
+        return EXIT_SUCCESS;
     }
     if (argc == 2 && strcmp(argv[1], "--responses") == 0) {
         const struct {
