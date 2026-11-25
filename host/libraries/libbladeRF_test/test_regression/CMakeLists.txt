@@ -37,6 +37,12 @@ target_compile_definitions(${PROJECT_NAME} PRIVATE
     BLADERF_TEST_GTEST_SOURCE="${googletest_SOURCE_DIR}"
 )
 
+if(TARGET libbladeRF_test_rx_switchover)
+    add_dependencies(${PROJECT_NAME} libbladeRF_test_rx_switchover)
+    target_compile_definitions(${PROJECT_NAME} PRIVATE
+        BLADERF_TEST_RX_SWITCHOVER="$<TARGET_FILE:libbladeRF_test_rx_switchover>")
+endif()
+
 set(LIBBLADERF_REGRESSION_TARGETS
     ${PROJECT_NAME}
     libbladeRF_test_version libbladeRF_test_c libbladeRF_test_cpp
