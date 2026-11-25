@@ -18,6 +18,28 @@ if(NOT MSVC)
     set(LIBS ${LIBS} ${CMAKE_THREAD_LIBS_INIT})
 endif(NOT MSVC)
 
+if(BUILD_AD936X AND UNIX AND NOT APPLE)
+    add_executable(libbladeRF_test_rx_switchover src/test_rx_switchover.c
+        ${libbladeRF_SOURCE_DIR}/src/helpers/version.c
+        ${libbladeRF_SOURCE_DIR}/src/board/bladerf2/common.c
+        ${BLADERF_FPGA_COMMON_SOURCE_DIR}/bladerf2_common.c
+        ${BLADERF_FPGA_COMMON_SOURCE_DIR}/ad936x_helpers.c
+        ${BLADERF_HOST_COMMON_SOURCE_DIR}/conversions.c
+        ${BLADERF_HOST_COMMON_SOURCE_DIR}/range.c
+        ${BLADERF_HOST_COMMON_SOURCE_DIR}/log.c)
+    target_include_directories(libbladeRF_test_rx_switchover PRIVATE
+        $<TARGET_PROPERTY:ad936x,INCLUDE_DIRECTORIES>
+        ${libbladeRF_SOURCE_DIR}/src ${libbladeRF_BINARY_DIR}/src
+        ${BLADERF_FW_COMMON_INCLUDE_DIR} ${BLADERF_FPGA_COMMON_INCLUDE_DIR})
+    target_compile_definitions(libbladeRF_test_rx_switchover PRIVATE LOGGING_ENABLED=1)
+    target_link_libraries(libbladeRF_test_rx_switchover libbladerf_shared)
+    add_dependencies(libbladeRF_test_rx_switchover ad936x)
+    target_compile_options(libbladeRF_test_rx_switchover PRIVATE
+        -ffunction-sections -fdata-sections)
+    set_target_properties(libbladeRF_test_rx_switchover PROPERTIES
+        LINK_FLAGS "-Wl,--gc-sections")
+endif()
+
 set(SRC
         src/main.c
         src/test_bandwidth.c
