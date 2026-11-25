@@ -1339,7 +1339,7 @@ TEST_F(hil, gain_isolation) {
     }
 }
 
-TEST_F(hil, DISABLED_shared_lo_gain_calibration)
+TEST_F(hil, shared_lo_gain_calibration)
 {
     namespace fs = std::filesystem;
     const auto dir =
@@ -3667,7 +3667,7 @@ TEST(TEST_LIBBLADERF, scheduled_retune) {
     }
 }
 
-TEST(TEST_LIBBLADERF, DISABLED_shared_lo_gain_calibration)
+TEST(TEST_LIBBLADERF, shared_lo_gain_calibration)
 {
     struct GainState {
         int tune_status;

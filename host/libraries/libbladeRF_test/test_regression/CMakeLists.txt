@@ -149,6 +149,16 @@ add_custom_target(test_libbladeRF
                   DEPENDS ${LIBBLADERF_REGRESSION_TARGETS}
                   WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
 
+if(NOT CMAKE_CROSSCOMPILING)
+    set(gain_tests "libbladeRF.shared_lo_gain_calibration:libbladeRF.rx_switchover")
+    add_custom_target(test_shared_lo_gain_calibration
+        COMMAND ${PROJECT_NAME} --gtest_filter=${gain_tests}
+                --gtest_output=json:shared-lo-gain.json
+        DEPENDS ${PROJECT_NAME}
+        WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
+        VERBATIM)
+endif()
+
 add_custom_target(test_cli
                   COMMAND ${PROJECT_NAME} --gtest_filter="cli*" --gtest_output="json"
                   DEPENDS ${PROJECT_NAME}
