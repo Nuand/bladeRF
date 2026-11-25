@@ -25,6 +25,7 @@
 
 #include "board/board.h"
 #include "conversions.h"
+#include "iterators.h"
 #include "log.h"
 #include <cstdlib>
 #include <getopt.h>
@@ -1336,6 +1337,104 @@ TEST_F(hil, gain_isolation) {
             stop_tx();
         }
     }
+}
+
+TEST_F(hil, DISABLED_shared_lo_gain_calibration)
+{
+    namespace fs = std::filesystem;
+    const auto dir =
+        fs::temp_directory_path() /
+        ("bladerf-shared-lo-" +
+         std::to_string(
+             std::chrono::steady_clock::now().time_since_epoch().count()));
+    ASSERT_TRUE(fs::create_directory(dir));
+
+    auto sweep = [&](bladerf *device, bladerf_tuning_mode mode,
+                     bladerf_direction direction, const std::string &run) {
+        ASSERT_EQ(0, bladerf_set_tuning_mode(device, mode));
+        bladerf_tuning_mode actual;
+        ASSERT_EQ(0, bladerf_get_tuning_mode(device, &actual));
+        ASSERT_EQ(mode, actual);
+        const bool tx                    = direction == BLADERF_TX;
+        const bladerf_channel channels[] = { CHANNEL_IDX(direction, 0),
+                                             CHANNEL_IDX(direction, 1) };
+        const auto csv = dir / (tx ? "tx_sweep.csv" : "rx_sweep.csv");
+        if (!fs::exists(csv)) {
+            ASSERT_TRUE(
+                fs::copy_file(fs::path("output") / csv.filename(), csv));
+        }
+        for (auto ch : channels) {
+            ASSERT_EQ(0, bladerf_load_gain_calibration(device, ch,
+                                                       csv.string().c_str()));
+            ASSERT_EQ(0, bladerf_enable_module(device, ch, true));
+        }
+
+        const int target[] = { 24, 30 };
+        // Rounded corrections from the two measured CSV knots for each chain.
+        const int first  = tx ? -2 : 2;
+        const int last[] = { tx ? -6 : -3, tx ? -5 : -4 };
+        for (unsigned mask = 0; mask < 4; ++mask) {
+            SCOPED_TRACE("enabled_mask=" + std::to_string(mask));
+            for (int lane : { 0, 1 }) {
+                ASSERT_EQ(0, bladerf_enable_gain_calibration(
+                                 device, channels[lane], mask & (1u << lane)));
+            }
+            for (auto source : channels) {
+                SCOPED_TRACE("retuned_channel=" + std::to_string(source));
+                ASSERT_EQ(0, bladerf_set_frequency(device, source, 1500000000));
+                for (int lane : { 0, 1 }) {
+                    const auto ch = channels[lane];
+                    int expected  = target[lane];
+                    if (mask & (1u << lane)) {
+                        expected -= first;
+                    }
+                    ASSERT_EQ(0, bladerf_set_gain(device, ch, target[lane]));
+                    int gain;
+                    ASSERT_EQ(0, bladerf_get_gain(device, ch, &gain));
+                    EXPECT_EQ(expected, gain) << "initial channel " << ch;
+                }
+                ASSERT_EQ(0,
+                          bladerf_set_frequency(device, source, 2450000000ULL));
+                for (int lane : { 0, 1 }) {
+                    const auto ch = channels[lane];
+                    int expected  = target[lane];
+                    if (mask & (1u << lane)) {
+                        expected -= last[lane];
+                    }
+                    bladerf_frequency frequency;
+                    int gain;
+                    ASSERT_EQ(0, bladerf_get_frequency(device, ch, &frequency));
+                    EXPECT_NEAR(2450000000.0, double(frequency), 100) << ch;
+                    ASSERT_EQ(0, bladerf_get_gain(device, ch, &gain));
+                    EXPECT_EQ(expected, gain)
+                        << "retuned LO, observed channel " << ch;
+                }
+            }
+        }
+        RecordProperty(run, "both retune orders, calibration masks 0..3");
+    };
+
+    for (size_t i = 0; i < devices.size(); ++i) {
+        auto *device = devices[i];
+        for (auto mode :
+             { BLADERF_TUNING_MODE_HOST, BLADERF_TUNING_MODE_FPGA }) {
+            const std::string tuning =
+                mode == BLADERF_TUNING_MODE_HOST ? "host" : "fpga";
+            for (auto direction : { BLADERF_RX, BLADERF_TX }) {
+                const auto run = "radio_" + std::to_string(i) + "_" + tuning +
+                                 (direction == BLADERF_RX ? "_rx" : "_tx");
+                SCOPED_TRACE(run);
+                sweep(device, mode, direction, run);
+                for (int lane : { 0, 1 }) {
+                    const auto ch = CHANNEL_IDX(direction, lane);
+                    EXPECT_EQ(
+                        0, bladerf_enable_gain_calibration(device, ch, false));
+                    EXPECT_EQ(0, bladerf_enable_module(device, ch, false));
+                }
+            }
+        }
+    }
+    fs::remove_all(dir);
 }
 
 TEST_F(hil, quick_tune_refresh) {
@@ -3566,6 +3665,73 @@ TEST(TEST_LIBBLADERF, scheduled_retune) {
             ASSERT_EQ(0, status);
         }
     }
+}
+
+TEST(TEST_LIBBLADERF, DISABLED_shared_lo_gain_calibration)
+{
+    struct GainState {
+        int tune_status;
+        std::array<int, 4> gain, write_status;
+    } state{};
+    board_fns board{};
+    board.set_frequency = [](bladerf *dev, bladerf_channel, bladerf_frequency) {
+        return static_cast<GainState *>(dev->board_data)->tune_status;
+    };
+    board.set_gain = [](bladerf *dev, bladerf_channel ch, int gain) {
+        auto &state    = *static_cast<GainState *>(dev->board_data);
+        state.gain[ch] = gain;
+        return state.write_status[ch];
+    };
+    bladerf dev{};
+    dev.board      = &board;
+    dev.board_data = &state;
+    MUTEX_INIT(&dev.lock);
+    bladerf_gain_cal_entry entries[4][2];
+    for (int ch = 0; ch < 4; ++ch) {
+        entries[ch][0]    = { 2400000000ULL, double(ch) };
+        entries[ch][1]    = { 2450000000ULL, double(4 + ch) };
+        auto &table       = dev.gain_tbls[ch];
+        table.entries     = entries[ch];
+        table.n_entries   = 2;
+        table.gain_target = 20 + 3 * ch;
+        table.enabled     = true;
+    }
+
+    for (int source = 0; source < 4; ++source) {
+        for (bool addressed_enabled : { false, true }) {
+            dev.gain_tbls[source].enabled = addressed_enabled;
+            state.gain.fill(-1);
+            EXPECT_EQ(0, bladerf_set_frequency(&dev, source, 2450000000ULL));
+            for (int ch = 0; ch < 4; ++ch) {
+                const bool shares_lo =
+                    BLADERF_CHANNEL_IS_TX(ch) == BLADERF_CHANNEL_IS_TX(source);
+                int expected = -1;
+                if (shares_lo && dev.gain_tbls[ch].enabled) {
+                    expected = dev.gain_tbls[ch].gain_target - (4 + ch);
+                }
+                EXPECT_EQ(expected, state.gain[ch])
+                    << "retuned " << source << ", channel " << ch;
+            }
+        }
+    }
+
+    state.gain.fill(-1);
+    state.tune_status = BLADERF_ERR_TIMEOUT;
+    EXPECT_EQ(
+        BLADERF_ERR_TIMEOUT,
+        bladerf_set_frequency(&dev, BLADERF_CHANNEL_RX(0), 2400000000ULL));
+    EXPECT_EQ((std::array<int, 4>{ -1, -1, -1, -1 }), state.gain);
+
+    state.tune_status                         = 0;
+    state.write_status[BLADERF_CHANNEL_RX(0)] = BLADERF_ERR_IO;
+    EXPECT_EQ(BLADERF_ERR_IO, bladerf_set_frequency(&dev, BLADERF_CHANNEL_RX(1),
+                                                    2400000000ULL));
+    EXPECT_EQ(24, state.gain[BLADERF_CHANNEL_RX(1)]);
+    state.write_status[BLADERF_CHANNEL_RX(0)] = 0;
+    EXPECT_EQ(
+        0, bladerf_set_frequency(&dev, BLADERF_CHANNEL_RX(1), 2400000000ULL));
+    EXPECT_EQ(20, state.gain[BLADERF_CHANNEL_RX(0)]);
+    MUTEX_DESTROY(&dev.lock);
 }
 
 TEST(TEST_LIBBLADERF, calibrated_gain_errors)
