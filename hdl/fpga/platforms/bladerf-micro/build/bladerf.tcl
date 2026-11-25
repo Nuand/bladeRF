@@ -29,6 +29,15 @@ proc make_revision { rev } {
         create_revision -based_on ${BASE_REV} -set_current ${rev}
     }
     set_global_assignment -name QIP_FILE [file normalize $opts(platdir)/${PROJECT_NAME}-$rev.qip]
+    if {$rev eq "hosted" && [string match 5CEBA5* $opts(part)]} {
+        global lvds_rx
+        foreach {first_bit lab_x} {8 36  12 40  20 45  24 48} {
+            for {set bit $first_bit} {$bit < $first_bit + 4} {incr bit} {
+                set_location_assignment LAB_X${lab_x}_Y1 \
+                    -to "${lvds_rx}|auto_generated|rxreg\[$bit\]"
+            }
+        }
+    }
     export_assignments
 }
 
