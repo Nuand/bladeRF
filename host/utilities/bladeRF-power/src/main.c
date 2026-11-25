@@ -102,7 +102,11 @@ int main(int argc, char *argv[])
 
             case 'f':
                 test.frequency =
-                    str2bladerf_frequency(optarg, 0, UINT64_MAX, &ok);
+                    str2bladerf_frequency(optarg, 1, UINT64_MAX, &ok);
+                if (!ok) {
+                    fprintf(stderr, "Invalid frequency: %s\n", optarg);
+                    return -1;
+                }
                 printf("Frequency: %" PRIu64 "\n", test.frequency);
                 break;
 
@@ -122,7 +126,11 @@ int main(int argc, char *argv[])
 
             case 's':
                 test.samp_rate =
-                    str2bladerf_frequency(optarg, 0, UINT32_MAX, &ok);
+                    str2bladerf_frequency(optarg, 1, UINT32_MAX, &ok);
+                if (!ok) {
+                    fprintf(stderr, "Invalid sample rate: %s\n", optarg);
+                    return -1;
+                }
                 printf("Sample rate: %i\nHz", test.samp_rate);
                 break;
 
