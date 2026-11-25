@@ -213,6 +213,8 @@ static int _bladerf2_initialize(struct bladerf *dev)
     CHECK_STATUS(bladerf_set_pll_refclk(dev, BLADERF_REFIN_DEFAULT));
 
     /* Reset current quick tune profile number */
+    dev->latest_rx_retune             = 0;
+    dev->pending_rx_route             = 0;
     board_data->quick_tune_rx_profile = 0;
     board_data->quick_tune_tx_profile = 0;
 
@@ -1827,6 +1829,7 @@ static int bladerf2_schedule_retune(struct bladerf *dev,
     }
 
     struct bladerf_quick_tune profile = *quick_tune;
+    bool incompatible                 = false;
     if (!BLADERF_CHANNEL_IS_TX(ch)) {
         const bool calibrated = gain_cal_rx_crossover(dev->gain_tbls, 0) != 0;
         if (profile.nios_profile < board_data->quick_tune_rx_profile) {
@@ -1836,16 +1839,32 @@ static int bladerf2_schedule_retune(struct bladerf *dev,
                 board_data->tuning_mode == BLADERF_TUNING_MODE_HOST
                     ? board_data->rx_switchover_hz
                     : 0;
+            const struct band_port_map *ordinary =
+                _get_band_port_map_by_freq(ch, freq, normal);
+            const struct band_port_map *measured = _get_band_port_map_by_freq(
+                ch, freq, GAIN_CAL_V1_RX_CROSSOVER_HZ);
+            incompatible = ordinary != measured;
             CHECK_STATUS(bladerf2_quick_tune_route(
                 ch, freq, calibrated ? GAIN_CAL_V1_RX_CROSSOVER_HZ : normal,
                 &profile));
         } else if (calibrated) {
             return BLADERF_ERR_INVAL;
+        } else {
+            incompatible = true;
         }
     }
-    return dev->backend->retune2(dev, ch, timestamp, profile.nios_profile,
-                                 profile.rffe_profile, profile.port,
-                                 profile.spdt);
+    CHECK_STATUS(dev->backend->retune2(dev, ch, timestamp, profile.nios_profile,
+                                       profile.rffe_profile, profile.port,
+                                       profile.spdt));
+    if (!BLADERF_CHANNEL_IS_TX(ch) && timestamp != BLADERF_RETUNE_NOW) {
+        if (timestamp > dev->latest_rx_retune) {
+            dev->latest_rx_retune = timestamp;
+        }
+        if (incompatible) {
+            dev->pending_rx_route = dev->latest_rx_retune;
+        }
+    }
+    return 0;
 }
 
 static int bladerf2_cancel_scheduled_retunes(struct bladerf *dev,
@@ -1865,8 +1884,13 @@ static int bladerf2_cancel_scheduled_retunes(struct bladerf *dev,
         return BLADERF_ERR_UNSUPPORTED;
     }
 
-    return dev->backend->retune2(dev, ch, NIOS_PKT_RETUNE2_CLEAR_QUEUE, 0, 0, 0,
-                                 0);
+    CHECK_STATUS(dev->backend->retune2(dev, ch, NIOS_PKT_RETUNE2_CLEAR_QUEUE, 0,
+                                       0, 0, 0));
+    if (!BLADERF_CHANNEL_IS_TX(ch)) {
+        dev->latest_rx_retune = 0;
+        dev->pending_rx_route = 0;
+    }
+    return 0;
 }
 
 

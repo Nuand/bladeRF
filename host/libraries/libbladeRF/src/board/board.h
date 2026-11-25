@@ -206,6 +206,8 @@ struct bladerf {
     bladerf_feature feature;
 
     /* Calibration */
+    bladerf_timestamp latest_rx_retune;
+    bladerf_timestamp pending_rx_route;
     struct bladerf_gain_cal_tbl gain_tbls[NUM_GAIN_CAL_TBLS];
 };
 

@@ -2197,6 +2197,15 @@ static int set_gain_calibration_locked(struct bladerf *dev,
 
     dev->gain_tbls[ch] = next;
     if (gain_cal_rx_crossover(dev->gain_tbls, 0) != crossover) {
+        if (dev->pending_rx_route) {
+            bladerf_timestamp now;
+            CHECK_STATUS(dev->board->get_timestamp(dev, BLADERF_RX, &now));
+            if (now < dev->pending_rx_route) {
+                status = BLADERF_ERR_WOULD_BLOCK;
+                goto error;
+            }
+            dev->pending_rx_route = 0;
+        }
         CHECK_STATUS(dev->board->get_frequency(dev, ch, &frequency));
         restore_route = true;
         CHECK_STATUS(dev->board->set_frequency(dev, ch, frequency));

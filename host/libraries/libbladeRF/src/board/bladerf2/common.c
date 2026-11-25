@@ -112,6 +112,16 @@ int perform_format_config(struct bladerf *dev,
     if (use_timestamps) {
         gpio_val |= BLADERF_GPIO_TIMESTAMP;
     } else {
+        if ((gpio_val & BLADERF_GPIO_TIMESTAMP) && dev->latest_rx_retune) {
+            bladerf_timestamp now;
+            CHECK_STATUS(dev->board->get_timestamp(dev, BLADERF_RX, &now));
+            if (now >= dev->pending_rx_route) {
+                dev->pending_rx_route = 0;
+            }
+            if (now >= dev->latest_rx_retune) {
+                dev->latest_rx_retune = 0;
+            }
+        }
         gpio_val &= ~BLADERF_GPIO_TIMESTAMP;
     }
 
