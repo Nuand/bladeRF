@@ -41,6 +41,7 @@ if(TARGET libbladeRF_test_loopback_errors)
 endif()
 target_compile_definitions(${PROJECT_NAME} PRIVATE
     BLADERF_TEST_STREAM_COUNTERS
+    $<$<BOOL:${ENABLE_LIBBLADERF_LOGGING}>:BLADERF_TEST_LOGGING>
     BLADERF_HIL_CAPTURE_DIR="${CMAKE_BINARY_DIR}/hil-captures"
     BLADERF_TEST_GTEST_SOURCE="${googletest_SOURCE_DIR}"
     BLADERF_TEST_CMAKE="${CMAKE_COMMAND}"
@@ -150,7 +151,9 @@ add_custom_target(test_libbladeRF
                   WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
 
 if(NOT CMAKE_CROSSCOMPILING)
-    set(gain_tests "libbladeRF.shared_lo_gain_calibration:libbladeRF.rx_switchover:libbladeRF.fpga_calibrated_rx_route:libbladeRF.calibrated_rx_route_rollback")
+    string(CONCAT gain_tests "libbladeRF.shared_lo_gain_calibration:"
+        "libbladeRF.rx_switchover:libbladeRF.fpga_calibrated_rx_route:"
+        "libbladeRF.calibrated_rx_route_rollback:libbladeRF.calibration_reload_preserves_table")
     add_custom_target(test_shared_lo_gain_calibration
         COMMAND ${PROJECT_NAME} --gtest_filter=${gain_tests}
                 --gtest_output=json:shared-lo-gain.json
