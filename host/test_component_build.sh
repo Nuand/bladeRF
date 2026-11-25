@@ -33,6 +33,22 @@ COMPONENT_REGRESSION=OFF
 trap 'pwd >/dev/null; cmake -E remove_directory "$COMPONENT_BUILD"' EXIT HUP INT TERM
 
 case "$COMPONENT_MODE" in
+    matlab_quick_tune)
+        awk '
+            /^fcns\./ && /bladerf_get_quick_tune/ { getters++; getter = $0 }
+            /^fcns\./ && /bladerf_update_quick_tune/ {
+                updates++
+                sub(/bladerf_update_quick_tune/, "bladerf_get_quick_tune")
+                update = $0
+            }
+            END {
+                if (getters != 1 || updates != 1 || getter != update) {
+                    print "MATLAB quick-tune getter and updater need matching signatures"
+                    exit 1
+                }
+            }' "$COMPONENT_ROOT/host/libraries/libbladeRF_bindings/matlab/libbladeRF_proto.m"
+        exit
+        ;;
     windows_gain)
         cmake -S "$COMPONENT_ROOT/host/libraries/libbladeRF_test/test_dual_channel_gain" \
             -B "$COMPONENT_BUILD" -DMSVC=ON \
