@@ -3503,6 +3503,9 @@ TEST(TEST_LIBBLADERF, fpga_calibrated_rx_route)
 TEST(TEST_LIBBLADERF, rfic_responses) {
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_RFIC_QUEUE "\" --responses"));
 }
+TEST(TEST_LIBBLADERF, late_nios_reply) {
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_RFIC_QUEUE "\" --late-reply"));
+}
 TEST(TEST_LIBBLADERF, rx_enable_idempotent) {
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_RFIC_QUEUE "\" --rx-enable"));
 }

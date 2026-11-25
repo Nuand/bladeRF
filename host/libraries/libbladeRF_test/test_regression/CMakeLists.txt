@@ -207,7 +207,7 @@ string(CONCAT BLADERF_HIL_FILTER
     "libbladeRF.stream_admission:libbladeRF.rate_idempotence:"
     "libbladeRF.rational_ranges:libbladeRF.rx_dc_fields:"
     "libbladeRF.loopback_modes:libbladeRF.rx_loss_status:libbladeRF.rx_hardware_status:"
-    "libbladeRF.rfic_responses:libbladeRF.rx_enable_idempotent:"
+    "libbladeRF.rfic_responses:libbladeRF.late_nios_reply:libbladeRF.rx_enable_idempotent:"
     "libbladeRF.rx_enable_latency:libbladeRF.rx_enable_retry:"
     "libbladeRF.stream_events:libbladeRF.stream_disconnect:"
     "libbladeRF.async_submission:libbladeRF.quick_readback:"
