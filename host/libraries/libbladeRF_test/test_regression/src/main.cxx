@@ -3916,6 +3916,13 @@ TEST(TEST_LIBBLADERF, rx_meta) {
     }
 }
 
+#ifdef BLADERF_TEST_RETUNE_STARTUP
+TEST(TEST_LIBBLADERF, scheduled_retune_startup)
+{
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_RETUNE_STARTUP "\""));
+}
+#endif
+
 TEST(TEST_LIBBLADERF, scheduled_retune) {
     std::string command;
     std::string direction[] = {"tx", "rx"};

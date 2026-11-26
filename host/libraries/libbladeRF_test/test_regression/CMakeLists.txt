@@ -47,6 +47,12 @@ target_compile_definitions(${PROJECT_NAME} PRIVATE
     BLADERF_TEST_CMAKE="${CMAKE_COMMAND}"
 )
 
+if(TARGET libbladeRF_test_retune_startup)
+    add_dependencies(${PROJECT_NAME} libbladeRF_test_retune_startup)
+    target_compile_definitions(${PROJECT_NAME} PRIVATE
+        BLADERF_TEST_RETUNE_STARTUP="$<TARGET_FILE:libbladeRF_test_retune_startup>")
+endif()
+
 if(TARGET libbladeRF_test_rx_switchover)
     add_dependencies(${PROJECT_NAME} libbladeRF_test_rx_switchover)
     target_compile_definitions(${PROJECT_NAME} PRIVATE
