@@ -115,6 +115,24 @@ int run_test(struct bladerf *dev, bladerf_module module,
         }
     }
 
+    /* Set initial frequency */
+    status = bladerf_set_frequency(dev, module, hop_set_next(hops, NULL));
+    if (status != 0) {
+        fprintf(stderr, "Failed to set initial frequency: %s\n",
+                bladerf_strerror(status));
+        goto out;
+    }
+
+    if (module == BLADERF_MODULE_RX) {
+        meta.flags = BLADERF_META_FLAG_RX_NOW;
+        status = bladerf_sync_rx(dev, samples, NUM_SAMPLES, &meta, TIMEOUT_MS);
+        if (status != 0) {
+            fprintf(stderr, "Failed to start RX: %s\n",
+                    bladerf_strerror(status));
+            goto out;
+        }
+    }
+
     status = bladerf_get_timestamp(dev, module, &meta.timestamp);
     if (status != 0) {
         fprintf(stderr, "Failed to get initial timestamp: %s\n",
@@ -133,14 +151,6 @@ int run_test(struct bladerf *dev, bladerf_module module,
     }
 
     retune_ts = meta.timestamp + RETUNE_INC;
-
-    /* Set initial frequency */
-    status = bladerf_set_frequency(dev, module, hop_set_next(hops, NULL));
-    if (status != 0) {
-        fprintf(stderr, "Failed to set initial frequency: %s\n",
-                bladerf_strerror(status));
-        goto out;
-    }
 
     /* Schedule first N hops */
     for (i = 0; i < SCHEDULE_AHEAD; i++) {
