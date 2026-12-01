@@ -26,6 +26,18 @@ static uint32_t correction_port;
 static unsigned int register_writes;
 static int rate_error;
 static int register_error;
+static int bandwidth_error;
+static bladerf_bandwidth rx_bandwidth;
+
+static int set_bandwidth(struct bladerf *dev, bladerf_channel ch,
+                         bladerf_bandwidth bandwidth, bladerf_bandwidth *actual)
+{
+    if (ch != BLADERF_CHANNEL_RX(0)) {
+        return BLADERF_ERR_INVAL;
+    }
+    rx_bandwidth = bandwidth;
+    return bandwidth_error;
+}
 
 static int write_register(struct bladerf *dev, uint16_t address, uint64_t value)
 {
@@ -156,6 +168,7 @@ const struct controller_fns rfic_host_control = {
     .deinitialize = deinitialize,
     .get_sample_rate = get_rate,
     .set_sample_rate = set_rate,
+    .set_bandwidth = set_bandwidth,
     .set_frequency = set_frequency,
     .get_filter = get_filters,
     .set_filter = set_filters,
@@ -166,6 +179,7 @@ const struct controller_fns rfic_fpga_control = {
     .deinitialize = deinitialize,
     .get_sample_rate = get_rate,
     .set_sample_rate = set_rate,
+    .set_bandwidth = set_bandwidth,
     .set_frequency = set_frequency,
     .get_filter = get_filters,
     .set_filter = set_filters,
@@ -243,6 +257,24 @@ int main(int argc, char **argv)
     };
     unsigned int failures = 0;
     MUTEX_INIT(&dev.lock);
+    if (argc == 2 && strcmp(argv[1], "--oversample-bandwidth") == 0) {
+        data.rfic = &rfic_host_control;
+        rx_bandwidth = 18000000;
+        if (bladerf2_configure_oversample(&dev) != 0 ||
+            rx_bandwidth != 56000000 || correction_registers[0x003] != 0xd4) {
+            fprintf(stderr, "Oversample RX bandwidth %u, filter 0x%02x\n",
+                    rx_bandwidth, correction_registers[0x003]);
+            return EXIT_FAILURE;
+        }
+        register_writes = 0;
+        bandwidth_error = BLADERF_ERR_IO;
+        if (bladerf2_configure_oversample(&dev) != bandwidth_error ||
+            register_writes != 0) {
+            fprintf(stderr, "Calibration failure did not stop profile writes\n");
+            return EXIT_FAILURE;
+        }
+        return EXIT_SUCCESS;
+    }
     if (argc == 2 && strcmp(argv[1], "--oversample-timing") == 0) {
         const bladerf_fpga_size sizes[] = {
             BLADERF_FPGA_A4, BLADERF_FPGA_A5, BLADERF_FPGA_A9,
