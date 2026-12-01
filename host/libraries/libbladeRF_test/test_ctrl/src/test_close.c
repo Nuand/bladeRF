@@ -279,8 +279,97 @@ static int get_stream_rate(struct bladerf *dev,
     return 0;
 }
 
+struct flash_test {
+    uint32_t page;
+    int read_error;
+    int restore_error;
+};
+
+static int flash_test_speed(void *driver, bladerf_dev_speed *speed)
+{
+    *speed = BLADERF_DEVICE_SPEED_SUPER;
+    return 0;
+}
+
+static int flash_test_control(void *driver, usb_target target, usb_request type,
+                             usb_direction direction, uint8_t request,
+                             uint16_t value, uint16_t index, void *buffer,
+                             uint32_t length, uint32_t timeout)
+{
+    struct flash_test *test = driver;
+
+    switch (request) {
+        case BLADE_USB_CMD_QUERY_FPGA_STATUS:
+            *(int32_t *)buffer = 1;
+            return test->restore_error;
+        case BLADE_USB_CMD_FLASH_READ:
+        case BLADE_USB_CMD_FLASH_WRITE:
+            if (index != test->page) {
+                return BLADERF_ERR_INVAL;
+            }
+            ++test->page;
+            *(int32_t *)buffer = 0;
+            if (request == BLADE_USB_CMD_FLASH_READ && index == 1) {
+                return test->read_error;
+            }
+            return 0;
+        case BLADE_USB_CMD_READ_PAGE_BUFFER:
+        case BLADE_USB_CMD_WRITE_PAGE_BUFFER:
+            return 0;
+        default:
+            return BLADERF_ERR_UNSUPPORTED;
+    }
+}
+
 int main(int argc, char **argv)
 {
+    if (argc == 2 && (strcmp(argv[1], "--flash-errors") == 0 ||
+                      strcmp(argv[1], "--flash-read-range") == 0 ||
+                      strcmp(argv[1], "--flash-write-range") == 0)) {
+        struct flash_test test = { .page = 0 };
+        const struct usb_fns fns = { .get_speed = flash_test_speed,
+                                     .change_setting = close_setting,
+                                     .control_transfer = flash_test_control };
+        struct bladerf_usb usb = { .fn = &fns, .driver = &test };
+        struct bladerf_flash_arch flash = { .psize_bytes = 256 };
+        struct bladerf dev = { .backend_data = &usb, .flash_arch = &flash };
+        if (strcmp(argv[1], "--flash-errors") == 0) {
+            const int results[][3] = {
+                { 0, 0, 0 },
+                { BLADERF_ERR_IO, 0, BLADERF_ERR_IO },
+                { 0, BLADERF_ERR_TIMEOUT, BLADERF_ERR_TIMEOUT },
+                { BLADERF_ERR_IO, BLADERF_ERR_TIMEOUT, BLADERF_ERR_IO },
+            };
+            uint8_t buffer[3 * 256];
+            unsigned int failures = 0;
+            for (size_t i = 0; i < ARRAY_SIZE(results); ++i) {
+                test.page = 0;
+                test.read_error = results[i][0];
+                test.restore_error = results[i][1];
+                int status = usb_read_flash_pages(&dev, buffer, 0, 3);
+                printf("read=%d restore=%d returned=%d pages=%u\n",
+                       test.read_error, test.restore_error, status, test.page);
+                failures += status != results[i][2] ||
+                            test.page != (test.read_error ? 2u : 3u);
+            }
+            return failures != 0;
+        }
+
+        const uint32_t count = UINT16_MAX + 1u;
+        uint8_t *buffer = calloc(count, flash.psize_bytes);
+        if (buffer == NULL) {
+            return 1;
+        }
+        int status;
+        if (strcmp(argv[1], "--flash-read-range") == 0) {
+            status = usb_read_flash_pages(&dev, buffer, 0, count);
+        } else {
+            status = usb_write_flash_pages(&dev, buffer, 0, count);
+        }
+        printf("status=%d pages=%u expected=%u\n", status, test.page, count);
+        free(buffer);
+        return status != 0 || test.page != count;
+    }
     if (argc == 2 && strcmp(argv[1], "--throughput") == 0) {
         const struct backend_fns backend = {
             .rffe_control_read = read_active_channels,
