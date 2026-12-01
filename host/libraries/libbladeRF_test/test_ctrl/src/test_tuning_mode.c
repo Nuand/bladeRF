@@ -454,6 +454,35 @@ int main(int argc, char **argv)
         printf("RX DC fields: 132 updates, %u failures\n", failures);
         return failures != 0;
     }
+    if (argc == 2 && strcmp(argv[1], "--sample-rate-limits") == 0) {
+        const unsigned int limits[] = {61440000, 122880000};
+        data.rfic = &rfic_host_control;
+        applied_filters = 0xff;
+        for (int dir = 0; dir < 2; ++dir) {
+            MUTEX_INIT(&data.sync_admission[dir]);
+        }
+        for (size_t i = 0; i < ARRAY_SIZE(limits); ++i) {
+            unsigned int max = limits[i];
+            dev.feature = i == 0 ? BLADERF_FEATURE_DEFAULT : BLADERF_FEATURE_OVERSAMPLE;
+            for (int ch = 0; ch < 4; ++ch) {
+                struct bladerf_rational_rate rate = {max - 1, 3, 2};
+                rate_writes = 0;
+                int integer = bladerf_set_sample_rate(&dev, ch, max + 1, NULL);
+                int rational = bladerf_set_rational_sample_rate(&dev, ch, &rate, NULL);
+                if (integer != BLADERF_ERR_RANGE || rational != BLADERF_ERR_RANGE ||
+                    rate_writes != 0) {
+                    fprintf(stderr, "max=%u ch=%d integer=%d rational=%d writes=%u\n",
+                            max, ch, integer, rational, rate_writes);
+                    ++failures;
+                }
+            }
+        }
+        for (int dir = 0; dir < 2; ++dir) {
+            MUTEX_DESTROY(&data.sync_admission[dir]);
+        }
+        MUTEX_DESTROY(&dev.lock);
+        return failures != 0;
+    }
     if (argc == 2 && strcmp(argv[1], "--rational-ranges") == 0) {
         const struct {
             struct bladerf_rational_rate rate;
