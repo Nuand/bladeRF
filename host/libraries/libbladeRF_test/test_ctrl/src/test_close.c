@@ -262,8 +262,79 @@ const struct controller_fns rfic_fpga_control = {
     .standby        = close_fpga_deinitialize,
 };
 
+static uint32_t active_channels;
+static bladerf_sample_rate stream_rate;
+
+static int read_active_channels(struct bladerf *dev, uint32_t *value)
+{
+    *value = active_channels;
+    return 0;
+}
+
+static int get_stream_rate(struct bladerf *dev,
+                           bladerf_channel ch,
+                           bladerf_sample_rate *rate)
+{
+    *rate = stream_rate;
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
+    if (argc == 2 && strcmp(argv[1], "--throughput") == 0) {
+        const struct backend_fns backend = {
+            .rffe_control_read = read_active_channels,
+        };
+        const struct board_fns board = {
+            .get_sample_rate   = get_stream_rate,
+            .get_channel_count = bladerf2_get_channel_count,
+        };
+        struct bladerf2_board_data data = { .state = STATE_UNINITIALIZED };
+        struct bladerf dev              = {
+            .board      = &board,
+            .board_data = &data,
+            .backend    = &backend,
+            .feature    = BLADERF_FEATURE_OVERSAMPLE,
+        };
+        const unsigned rx1 =
+            (1u << _get_rffe_control_bit_for_dir(BLADERF_RX)) |
+            (1u << _get_rffe_control_bit_for_ch(BLADERF_CHANNEL_RX(0)));
+        const unsigned rx2 =
+            1u << _get_rffe_control_bit_for_ch(BLADERF_CHANNEL_RX(1));
+        const unsigned tx1 =
+            (1u << _get_rffe_control_bit_for_dir(BLADERF_TX)) |
+            (1u << _get_rffe_control_bit_for_ch(BLADERF_CHANNEL_TX(0)));
+        const struct {
+            bladerf_format format;
+            bladerf_sample_rate rate;
+            unsigned channels;
+            bool within_budget;
+        } cases[] = {
+            { (bladerf_format)-1, 122880000, rx1, true },
+            { BLADERF_FORMAT_SC16_Q11, 122880000, 0, true },
+            { BLADERF_FORMAT_SC16_Q11, 80000000, rx1, true },
+            { BLADERF_FORMAT_SC16_Q11_META, 80000001, rx1, false },
+            { BLADERF_FORMAT_SC8_Q7, 122880000, rx1, true },
+            { BLADERF_FORMAT_SC16_Q11_PACKED, 100000000, rx1, true },
+            { BLADERF_FORMAT_SC16_Q11_PACKED, 122880000, rx1, false },
+            { BLADERF_FORMAT_SC16_Q11, 61440000, rx1 | rx2, false },
+            { BLADERF_FORMAT_SC16_Q11, 61440000, rx1 | tx1, false },
+            { BLADERF_FORMAT_SC16_Q11, 61440000, tx1, true },
+        };
+        unsigned failures = 0;
+        for (size_t i = 0; i < ARRAY_SIZE(cases); ++i) {
+            data.module_format[BLADERF_RX] = cases[i].format;
+            data.module_format[BLADERF_TX] = cases[i].format;
+            stream_rate                    = cases[i].rate;
+            active_channels                = cases[i].channels;
+            if (check_total_sample_rate(&dev) != cases[i].within_budget) {
+                fprintf(stderr, "Unexpected throughput result for case %zu\n",
+                        i);
+                ++failures;
+            }
+        }
+        return failures != 0;
+    }
     if (argc == 2 && strcmp(argv[1], "--format-conflicts") == 0) {
         log_set_verbosity(BLADERF_LOG_LEVEL_DEBUG);
         const bladerf_format formats[] = {
@@ -274,6 +345,7 @@ int main(int argc, char **argv)
         const struct backend_fns backend = {
             .config_gpio_read = close_rffe_read,
             .config_gpio_write = close_rffe_write,
+            .rffe_control_read = read_active_channels,
         };
         struct board_fns board;
         memset(&board, 0, sizeof(board));
