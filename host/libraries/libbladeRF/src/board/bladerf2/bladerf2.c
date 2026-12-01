@@ -1085,6 +1085,14 @@ static int bladerf2_set_rational_sample_rate(
 
     integer_rate = (bladerf_sample_rate)(rate->integer + rate->num / rate->den);
 
+    if (rate->num % rate->den != 0) {
+        const struct bladerf_range *range;
+        CHECK_STATUS(dev->board->get_sample_rate_range(dev, ch, &range));
+        if (integer_rate == range->max) {
+            return BLADERF_ERR_RANGE;
+        }
+    }
+
     CHECK_STATUS(dev->board->set_sample_rate(dev, ch, integer_rate,
                                              &actual_integer_rate));
 
@@ -1248,7 +1256,7 @@ static int bladerf2_set_sample_rate(struct bladerf *dev,
     /* Range checking */
     CHECK_STATUS(dev->board->get_sample_rate_range(dev, ch, &range));
 
-    if (!is_within_range(range, rate)) {
+    if (rate < range->min || rate > range->max) {
         log_error("Sample rate %.3f MHz is out of range\n"
                   "Available ranges:\n"
                   "  Normal operating range: %.3f MHz to %.3f MHz%s\n"
