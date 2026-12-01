@@ -27,6 +27,7 @@
 #include "capabilities.h"
 #include "common.h"
 #include "conversions.h"
+#include "streaming/format.h"
 
 
 /******************************************************************************/
@@ -145,7 +146,10 @@ int perform_format_config(struct bladerf *dev,
 
     CHECK_STATUS(dev->backend->config_gpio_write(dev, gpio_val));
 
-    board_data->module_format[dir] = format;
+    if (board_data->module_format[dir] != format) {
+        board_data->module_format[dir] = format;
+        check_total_sample_rate(dev);
+    }
 
     return 0;
 }
@@ -337,11 +341,11 @@ bool check_total_sample_rate(struct bladerf *dev)
     uint32_t reg;
     size_t i;
 
-    bladerf_sample_rate rate_accum = 0;
+    const struct bladerf2_board_data *board_data = dev->board_data;
+    uint64_t bytes_per_second      = 0;
     size_t active_channels         = 0;
 
-    const bladerf_sample_rate MAX_SAMPLE_THROUGHPUT =
-        (dev->feature == BLADERF_FEATURE_OVERSAMPLE) ? 160000000 : 80000000;
+    const uint64_t recommended_bytes_per_second = 320000000;
 
     /* Read RFFE control register */
     status = dev->backend->rffe_control_read(dev, &reg);
@@ -349,8 +353,9 @@ bool check_total_sample_rate(struct bladerf *dev)
         return false;
     }
 
-    /* Accumulate sample rates for all channels */
-    if (_rffe_dir_enabled(reg, BLADERF_RX)) {
+    /* Accumulate sample payload for all active channels */
+    if (_rffe_dir_enabled(reg, BLADERF_RX) &&
+        board_data->module_format[BLADERF_RX] != (bladerf_format)-1) {
         bladerf_sample_rate rx_rate;
 
         status =
@@ -361,13 +366,15 @@ bool check_total_sample_rate(struct bladerf *dev)
 
         for (i = 0; i < dev->board->get_channel_count(dev, BLADERF_RX); ++i) {
             if (_rffe_ch_enabled(reg, BLADERF_CHANNEL_RX(i))) {
-                rate_accum += rx_rate;
+                bytes_per_second += (uint64_t)rx_rate *
+                    samples_to_bytes(board_data->module_format[BLADERF_RX], 1);
                 ++active_channels;
             }
         }
     }
 
-    if (_rffe_dir_enabled(reg, BLADERF_TX)) {
+    if (_rffe_dir_enabled(reg, BLADERF_TX) &&
+        board_data->module_format[BLADERF_TX] != (bladerf_format)-1) {
         bladerf_sample_rate tx_rate;
 
         status =
@@ -378,24 +385,24 @@ bool check_total_sample_rate(struct bladerf *dev)
 
         for (i = 0; i < dev->board->get_channel_count(dev, BLADERF_TX); ++i) {
             if (_rffe_ch_enabled(reg, BLADERF_CHANNEL_TX(i))) {
-                rate_accum += tx_rate;
+                bytes_per_second += (uint64_t)tx_rate *
+                    samples_to_bytes(board_data->module_format[BLADERF_TX], 1);
                 ++active_channels;
             }
         }
     }
 
-    log_verbose("%s: active_channels=%d, rate_accum=%d, maximum=%d\n",
-                __FUNCTION__, active_channels, rate_accum,
-                MAX_SAMPLE_THROUGHPUT);
+    log_verbose("%s: %zu active channels, %g MB/s sample payload\n",
+                __FUNCTION__, active_channels, bytes_per_second / 1e6);
 
-    if (rate_accum > MAX_SAMPLE_THROUGHPUT) {
-        log_warning("The total sample throughput for the %d active channel%s, "
-                    "%g Msps, is greater than the recommended maximum sample "
-                    "throughput, %g Msps. You may experience dropped samples "
+    if (bytes_per_second > recommended_bytes_per_second) {
+        log_warning("The total sample throughput for the %zu active channel%s, "
+                    "%g MB/s, is greater than the recommended maximum sample "
+                    "throughput, %g MB/s. You may experience dropped samples "
                     "unless the sample rate is reduced, or some channels are "
                     "deactivated.\n",
                     active_channels, (active_channels == 1 ? "" : "s"),
-                    rate_accum / 1e6, MAX_SAMPLE_THROUGHPUT / 1e6);
+                    bytes_per_second / 1e6, recommended_bytes_per_second / 1e6);
         return false;
     }
 

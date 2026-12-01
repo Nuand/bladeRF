@@ -4277,7 +4277,7 @@ int CALL_CONV bladerf_get_rf_ports(struct bladerf *dev,
  */
 typedef enum {
     BLADERF_FEATURE_DEFAULT = 0,   /**< No feature enabled */
-    BLADERF_FEATURE_OVERSAMPLE     /**< Enforces AD9361 OC and 8bit mode */
+    BLADERF_FEATURE_OVERSAMPLE     /**< Enables AD9361 oversampling */
 } bladerf_feature;
 
 /**
