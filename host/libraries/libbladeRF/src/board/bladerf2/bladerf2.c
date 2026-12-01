@@ -1155,6 +1155,10 @@ static int bladerf2_configure_oversample(struct bladerf *dev)
             dev, BLADERF_CHANNEL_TX(0), &rate));
     }
 
+    CHECK_STATUS(board_data->rfic->set_bandwidth(
+        dev, BLADERF_CHANNEL_RX(0),
+        (bladerf_bandwidth)bladerf2_bandwidth_range.max, NULL));
+
     for (i = 0; i < ARRAY_SIZE(registers); ++i) {
         CHECK_STATUS(bladerf2_set_rfic_register_locked(
             dev, registers[i].address, registers[i].value));
