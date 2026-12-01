@@ -208,6 +208,7 @@ string(CONCAT BLADERF_HIL_FILTER
     "libbladeRF.nios_vctcxo:"
     "libbladeRF.oversample_timing:libbladeRF.oversample_rx_bandwidth:"
     "libbladeRF.configuration_ranges:libbladeRF.feature_assignments:"
+    "libbladeRF.usb_flash_pages:"
     "libbladeRF.stream_throughput:"
     "libbladeRF.sample_format_conflicts:"
     "libbladeRF.dc_calibration:libbladeRF.patch_pipelines:libbladeRF.rfic_queue:libbladeRF.tuning_mode:"

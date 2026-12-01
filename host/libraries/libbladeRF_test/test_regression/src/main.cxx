@@ -3432,6 +3432,12 @@ TEST(TEST_LIBBLADERF, gain_mode_failures)
 #endif
 
 #ifdef BLADERF_TEST_CLOSE
+TEST(TEST_LIBBLADERF, usb_flash_pages) {
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_CLOSE "\" --flash-errors"));
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_CLOSE "\" --flash-read-range"));
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_CLOSE "\" --flash-write-range"));
+}
+
 TEST(TEST_LIBBLADERF, stream_throughput) {
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_CLOSE "\" --throughput"));
 }
