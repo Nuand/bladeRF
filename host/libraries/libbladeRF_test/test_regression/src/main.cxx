@@ -2459,8 +2459,18 @@ TEST_F(hil, oversample_bandwidth) {
         auto *device = devices[index];
         configure(device, 30720000);
         ASSERT_FALSE(HasFatalFailure());
+        const bladerf_channel rx = BLADERF_CHANNEL_RX(0);
+        const bladerf_bandwidth initial_bw = index == 0 ? 18000000 : 46080000;
+        ASSERT_EQ(0, bladerf_set_bandwidth(device, rx, initial_bw, nullptr));
         ASSERT_EQ(0, bladerf_enable_feature(device,
                      BLADERF_FEATURE_OVERSAMPLE, true));
+        ASSERT_EQ(0, bladerf_set_sample_rate(device, rx, 61440000, nullptr));
+        bladerf_bandwidth bandwidth;
+        ASSERT_EQ(0, bladerf_get_bandwidth(device, rx, &bandwidth));
+        EXPECT_EQ(56000000u, bandwidth);
+        ASSERT_EQ(0, bladerf_set_frequency(device, rx, 916000000));
+        ASSERT_EQ(0, bladerf_get_bandwidth(device, rx, &bandwidth));
+        EXPECT_EQ(56000000u, bandwidth);
         ASSERT_EQ(0, bladerf_set_sample_rate(device, BLADERF_CHANNEL_RX(0),
                                              122880000, nullptr));
         for (const auto ch : {BLADERF_CHANNEL_RX(0), BLADERF_CHANNEL_TX(0)}) {
@@ -3682,6 +3692,11 @@ TEST(TEST_LIBBLADERF, tuning_mode) {
 TEST(TEST_LIBBLADERF, oversample_timing) {
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_TUNING_MODE
                             "\" --oversample-timing"));
+}
+
+TEST(TEST_LIBBLADERF, oversample_rx_bandwidth) {
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_TUNING_MODE
+                            "\" --oversample-bandwidth"));
 }
 
 TEST(TEST_LIBBLADERF, stream_admission) {
