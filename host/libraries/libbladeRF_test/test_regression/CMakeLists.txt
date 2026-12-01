@@ -208,6 +208,7 @@ string(CONCAT BLADERF_HIL_FILTER
     "libbladeRF.nios_vctcxo:"
     "libbladeRF.oversample_timing:"
     "libbladeRF.configuration_ranges:libbladeRF.feature_assignments:"
+    "libbladeRF.stream_throughput:"
     "libbladeRF.sample_format_conflicts:"
     "libbladeRF.dc_calibration:libbladeRF.patch_pipelines:libbladeRF.rfic_queue:libbladeRF.tuning_mode:"
     "libbladeRF.stream_admission:libbladeRF.rate_idempotence:"

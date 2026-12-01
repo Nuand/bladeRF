@@ -2423,6 +2423,37 @@ TEST_F(hil, rate_transition_minimum) {
     }
 }
 
+TEST_F(hil, oversample_sc16_rx) {
+    for (auto *device : devices) {
+        configure(device, 30720000);
+        ASSERT_FALSE(HasFatalFailure());
+        ASSERT_EQ(0, bladerf_enable_feature(device, BLADERF_FEATURE_OVERSAMPLE,
+                                            true));
+        ASSERT_EQ(0, bladerf_set_sample_rate(device, BLADERF_CHANNEL_RX(0),
+                                             76800000, nullptr));
+        std::vector<int16_t> samples(8192 * 2);
+        for (auto format : {BLADERF_FORMAT_SC16_Q11, BLADERF_FORMAT_SC16_Q11_META}) {
+            EXPECT_EQ(BLADERF_ERR_UNSUPPORTED,
+                      bladerf_sync_config(device, BLADERF_TX_X1, format, 32,
+                                          8192, 8, 3000));
+            ASSERT_EQ(0, bladerf_sync_config(device, BLADERF_RX_X1, format, 32,
+                                             8192, 8, 3000));
+            ASSERT_EQ(
+                0, bladerf_enable_module(device, BLADERF_CHANNEL_RX(0), true));
+            bladerf_metadata meta{};
+            meta.flags = BLADERF_META_FLAG_RX_NOW;
+            auto *metadata = format == BLADERF_FORMAT_SC16_Q11_META ? &meta : nullptr;
+            ASSERT_EQ(0, bladerf_sync_rx(device, samples.data(), 8192, metadata,
+                                         3000));
+            if (metadata) {
+                EXPECT_EQ(8192u, meta.actual_count);
+            }
+            ASSERT_EQ(
+                0, bladerf_enable_module(device, BLADERF_CHANNEL_RX(0), false));
+        }
+    }
+}
+
 TEST_F(hil, oversample_bandwidth) {
     for (size_t index = 0; index < devices.size(); ++index) {
         auto *device = devices[index];
@@ -3391,6 +3422,10 @@ TEST(TEST_LIBBLADERF, gain_mode_failures)
 #endif
 
 #ifdef BLADERF_TEST_CLOSE
+TEST(TEST_LIBBLADERF, stream_throughput) {
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_CLOSE "\" --throughput"));
+}
+
 TEST(TEST_LIBBLADERF, sample_format_conflicts) {
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_CLOSE "\" --format-conflicts"));
 }
