@@ -231,6 +231,13 @@ static void *change_tuning_mode(void *argument)
     return NULL;
 }
 
+static int unavailable_frequency(struct bladerf *dev,
+                                 bladerf_channel ch,
+                                 bladerf_frequency *frequency)
+{
+    return BLADERF_ERR_FPGA_OP;
+}
+
 int main(int argc, char **argv)
 {
     const struct board_fns board = {
@@ -257,6 +264,37 @@ int main(int argc, char **argv)
     };
     unsigned int failures = 0;
     MUTEX_INIT(&dev.lock);
+    if (argc == 2 && strcmp(argv[1], "--tx-gain-without-frequency") == 0) {
+        struct board_fns fastlock     = board;
+        fastlock.get_frequency        = unavailable_frequency;
+        fastlock.get_gain_range       = bladerf2_get_gain_range;
+        fastlock.get_gain_stage_range = bladerf2_get_gain_stage_range;
+        dev.board                     = &fastlock;
+
+        for (unsigned int lane = 0; lane < 2; ++lane) {
+            bladerf_channel tx                = BLADERF_CHANNEL_TX(lane);
+            bladerf_channel rx                = BLADERF_CHANNEL_RX(lane);
+            const struct bladerf_range *range = NULL;
+            float offset                      = 0;
+            failures += bladerf_get_gain_range(&dev, tx, &range) != 0 ||
+                        range != &bladerf2_tx_gain_ranges[0].gain;
+            failures +=
+                bladerf_get_gain_stage_range(&dev, tx, "dsa", &range) != 0 ||
+                range != &bladerf2_tx_gain_ranges[1].gain;
+            failures += bladerf_get_gain_stage_range(
+                            &dev, tx, "unknown", &range) != BLADERF_ERR_INVAL;
+            failures += get_gain_offset(&dev, tx, &offset) != 0 ||
+                        offset != bladerf2_tx_gain_ranges[0].offset;
+            failures +=
+                bladerf_get_gain_range(&dev, rx, &range) != BLADERF_ERR_FPGA_OP;
+            failures +=
+                get_gain_offset(&dev, rx, &offset) != BLADERF_ERR_FPGA_OP;
+        }
+        MUTEX_DESTROY(&dev.lock);
+        printf("Gain lookup failures with unavailable frequency: %u\n",
+               failures);
+        return failures != 0;
+    }
     if (argc == 2 && strcmp(argv[1], "--oversample-bandwidth") == 0) {
         data.rfic = &rfic_host_control;
         rx_bandwidth = 18000000;
