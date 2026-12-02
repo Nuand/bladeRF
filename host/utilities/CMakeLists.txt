@@ -55,6 +55,11 @@ if(NOT MSVC)
     endif()
     if(BUILD_BLADERF_FSK)
         add_subdirectory(bladeRF-fsk/c)
+        if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND TARGET libbladeRF_test_regression)
+            add_dependencies(libbladeRF_test_regression bladeRF-fsk_test_suite)
+            target_compile_definitions(libbladeRF_test_regression PRIVATE
+                BLADERF_TEST_FSK="$<TARGET_FILE:bladeRF-fsk_test_suite>")
+        endif()
     endif()
 endif()
 
