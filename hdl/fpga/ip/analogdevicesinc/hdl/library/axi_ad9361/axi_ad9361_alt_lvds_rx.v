@@ -84,6 +84,11 @@ module axi_ad9361_alt_lvds_rx (
   localparam INPUT_DATA_RATE = 160;
   localparam DATA_RATE = "160.0 Mbps";
   localparam REFCLK_FREQUENCY = "80.000000 MHz";
+`elsif BLADERF_ADSB
+  localparam INCLOCK_PERIOD = 15625;
+  localparam INPUT_DATA_RATE = 128;
+  localparam DATA_RATE = "128.0 Mbps";
+  localparam REFCLK_FREQUENCY = "64.000000 MHz";
 `else
   localparam INCLOCK_PERIOD = 4000;
   localparam INPUT_DATA_RATE = 500;

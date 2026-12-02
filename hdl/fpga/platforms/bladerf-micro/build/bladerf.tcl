@@ -137,6 +137,8 @@ make_revision hosted
 
 # Create the adsb
 make_revision adsb
+set_global_assignment -name VERILOG_MACRO BLADERF_ADSB
+export_assignments
 
 # Create the foxhunt
 make_revision foxhunt
