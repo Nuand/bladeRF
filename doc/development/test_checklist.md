@@ -589,6 +589,29 @@ designed to support high sample rates.
 
 - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 
+### Paired modem tests ###
+
+Use a Linux host build with `TEST_REGRESSION=ON` and two cross-cabled
+bladeRF micro radios with suitable attenuation. From the host build directory,
+select the transmitting and receiving radios by full serial.
+
+```sh
+export BLADERF_HIL_DEVICES="$TX_SERIAL $RX_SERIAL"
+```
+
+* [ ] With `BUILD_BLADERF_FSK=ON`, run
+  `./output/libbladeRF_test_regression --gtest_filter=hil.fsk_link`.
+  At 3 MS/s it checks a short message from the first radio to the second,
+  then 100 acknowledged 1,000-byte frames in the reverse direction. Swap the
+  serials and repeat to check the long transfer in both directions. The case
+  also runs in `make test_hil`.
+* [ ] For WiPHY, use two xA9s. Set `BLADERF_WIPHY_FPGA_IMAGE` to the WLAN
+  image and `BLADERF_HIL_RESTORE_FPGA_IMAGE` to the hosted xA9 image. Run
+  `make test_wiphy_hil` with CFFI, GNU Radio and gr-ieee802-11 installed for
+  the configured Python interpreter. The hosted receiver records SC16 and
+  decodes eight frames at 20 MS/s. The test checks their MAC bytes and order.
+  It prints the capture directory and reloads the hosted image on both radios.
+
 ### libbladeRF sample programs ###
 
 As these are intended to exemplify API usage, these programs must be correct.
