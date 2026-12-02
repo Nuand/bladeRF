@@ -4010,6 +4010,58 @@ TEST(TEST_LIBBLADERF, scheduled_retune) {
     }
 }
 
+TEST(TEST_LIBBLADERF, DISABLED_gain_calibration_endpoints)
+{
+    struct GainState {
+        bladerf_frequency frequency;
+        int gain;
+    } state{};
+    board_fns board{};
+    board.set_frequency = [](bladerf *dev, bladerf_channel,
+                             bladerf_frequency f) {
+        static_cast<GainState *>(dev->board_data)->frequency = f;
+        return 0;
+    };
+    board.get_frequency = [](bladerf *dev, bladerf_channel,
+                             bladerf_frequency *f) {
+        *f = static_cast<GainState *>(dev->board_data)->frequency;
+        return 0;
+    };
+    board.set_gain = [](bladerf *dev, bladerf_channel, int gain) {
+        static_cast<GainState *>(dev->board_data)->gain = gain;
+        return 0;
+    };
+    bladerf dev{};
+    dev.board      = &board;
+    dev.board_data = &state;
+    MUTEX_INIT(&dev.lock);
+    const auto ch                    = BLADERF_CHANNEL_TX(0);
+    bladerf_gain_cal_entry entries[] = { { 100, 2 }, { 200, 8 } };
+    auto &table                      = dev.gain_tbls[ch];
+    table.entries                    = entries;
+    table.enabled                    = true;
+    table.n_entries                  = 2;
+    table.gain_target                = 30;
+
+    const struct {
+        bladerf_frequency frequency;
+        int correction;
+    } cases[] = { { 99, 2 }, { 100, 2 }, { 150, 5 }, { 200, 8 }, { 201, 8 } };
+    for (const auto &test : cases) {
+        SCOPED_TRACE(test.frequency);
+        EXPECT_EQ(0, bladerf_set_frequency(&dev, ch, test.frequency));
+        EXPECT_EQ(table.gain_target - test.correction, state.gain);
+        EXPECT_EQ(0, bladerf_set_gain(&dev, ch, table.gain_target + 1));
+        EXPECT_EQ(table.gain_target - test.correction, state.gain);
+    }
+    table.n_entries = 1;
+    EXPECT_EQ(0, bladerf_set_gain(&dev, ch, 30));
+    EXPECT_EQ(28, state.gain);
+    table.n_entries = 0;
+    EXPECT_EQ(BLADERF_ERR_UNEXPECTED, bladerf_set_gain(&dev, ch, 30));
+    MUTEX_DESTROY(&dev.lock);
+}
+
 TEST(TEST_LIBBLADERF, shared_lo_gain_calibration)
 {
     struct GainState {
