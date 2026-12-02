@@ -10,3 +10,4 @@ compile_nuand ../../../ip/nuand bladerf-micro
 
 vcom -work nuand -2008 ../vhdl/tb/fx3_model.vhd
 vcom -work nuand -2008 ../vhdl/tb/fx3_gpif_packet_tb.vhd
+vcom -work nuand -2008 ../../../ip/nuand/simulation/packet_reader_tb.vhd
