@@ -65,6 +65,7 @@ add_custom_target(test
                   COMMAND ${CMAKE_COMMAND} -E echo "  make test_all        - Run all tests"
                   COMMAND ${CMAKE_COMMAND} -E echo "  make test_cli        - Run tests with filter 'cli*'"
                   COMMAND ${CMAKE_COMMAND} -E echo "  make test_hil        - Run selected two-device hardware tests"
+                  COMMAND ${CMAKE_COMMAND} -E echo "  make test_wiphy_hil  - Verify WLAN frames on a Linux xA9 pair"
                   COMMAND ${CMAKE_COMMAND} -E echo "  make test_python     - Run Python bindings unit tests"
                   COMMAND ${CMAKE_COMMAND} -E echo "  make test_hdl        - Run tests with filter 'hdl*'"
                   COMMAND ${CMAKE_COMMAND} -E echo "  make test_libbladeRF - Run tests with filter 'libbladeRF*'"
@@ -140,6 +141,8 @@ if(BLADERF_TEST_PYTHON AND UNIX)
                 ${BLADERF_TEST_PYTHON} -B -m unittest discover
                 -s "${CMAKE_CURRENT_SOURCE_DIR}/../../libbladeRF_bindings/python/tests"
                 -p "test_[!h]*.py" -v
+            COMMAND ${BLADERF_TEST_PYTHON} -B -m unittest discover
+                -s "${CMAKE_CURRENT_SOURCE_DIR}/../test_packet/tests" -v
             DEPENDS libbladerf_shared
             WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
             VERBATIM)
@@ -187,6 +190,18 @@ if(BLADERF_HIL_FPGA_IMAGE OR BLADERF_HIL_RESTORE_FPGA_IMAGE)
     list(APPEND BLADERF_HIL_ENV
          "BLADERF_HIL_FPGA_IMAGE=${BLADERF_HIL_FPGA_IMAGE}"
          "BLADERF_HIL_RESTORE_FPGA_IMAGE=${BLADERF_HIL_RESTORE_FPGA_IMAGE}")
+endif()
+
+if(TARGET test_python AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_custom_target(test_wiphy_hil
+        COMMAND ${CMAKE_COMMAND} -E env ${BLADERF_HIL_ENV}
+            "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/../../libbladeRF_bindings/python"
+            "BLADERF_LIBRARY=$<TARGET_FILE:libbladerf_shared>"
+            ${BLADERF_TEST_PYTHON} -B
+            "${CMAKE_CURRENT_SOURCE_DIR}/../test_packet/tests/wiphy_frames.py"
+        DEPENDS libbladerf_shared
+        WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
+        USES_TERMINAL VERBATIM)
 endif()
 
 add_custom_target(test_all
