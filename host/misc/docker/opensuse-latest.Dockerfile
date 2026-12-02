@@ -31,7 +31,7 @@ LABEL com.nuand.ci.distribution.version="latest"
 
 # Install things
 RUN zypper --non-interactive install \
-    --allow-downgrade \
+    --allow-downgrade -- \
     clang \
     cmake \
     doxygen \
@@ -39,6 +39,7 @@ RUN zypper --non-interactive install \
     gcc-c++ \
     git \
     help2man \
+    -libcurl-mini4 \
     libcurl-devel \
     libedit \
     libedit-devel \
