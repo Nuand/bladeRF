@@ -612,7 +612,6 @@ begin
             usb_speed              => usb_speed_rx,
             rx_mux_sel             => rx_mux_sel,
             rx_overflow_led        => rx_overflow_led,
-            rx_overflow_count      => open,
             rx_timestamp           => rx_timestamp,
 
             -- Triggering

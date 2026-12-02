@@ -227,7 +227,7 @@ begin
         generic map (
             NUM_STREAMS           => NUM_STREAMS,
             FIFO_USEDW_WIDTH      => sample_fifo.wused'length,
-            FIFO_DATA_WIDTH       => sample_fifo.wdata'length,
+            FIFO_DATA_WIDTH       => RX_FIFO_WWIDTH,
             META_FIFO_USEDW_WIDTH => meta_fifo.wused'length,
             META_FIFO_DATA_WIDTH  => meta_fifo.wdata'length
         )
@@ -239,6 +239,7 @@ begin
             usb_speed           =>  usb_speed,
             meta_en             =>  meta_en,
             packet_en           =>  packet_en,
+            highly_packed_mode_en => '0',
             timestamp           =>  rx_timestamp,
             mini_exp            =>  mini_exp,
 
