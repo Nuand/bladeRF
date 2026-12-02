@@ -1420,31 +1420,11 @@ int sync_tx(struct bladerf_sync *s,
 
                             s->meta.curr_msg_off += to_zero;
 
-                            /* If we're going to supply the FPGA with a
-                             * discontinuity, it is required that the last three
-                             * samples provided be zero in order to hold the
-                             * DAC @ (0 + 0j).
-                             *
-                             * See "Figure 9: TX data interface" in the LMS6002D
-                             * data sheet for the register stages that create
-                             * this requirement.
-                             *
-                             * If we're ending a burst with < 3 zeros samples at
-                             * the end of the message, we'll need to continue
-                             * onto the next message. At this next message,
-                             * we'll either encounter the requested timestamp or
-                             * zero-fill the message to fulfil this "three zero
-                             * sample" requirement, and set the timestamp
-                             * appropriately at the following message.
-                             */
-                            if (to_zero < 3 && left_in_msg(s) == 0) {
-                                s->meta.curr_timestamp +=
-                                    to_zero / s->meta.samples_per_ts;
-                                log_verbose("Ended msg with < 3 zero samples. "
-                                            "Padding into next message.\n");
-                            } else {
-                                s->meta.curr_timestamp = user_meta->timestamp;
-                                op.zero_pad            = false;
+                            s->meta.curr_timestamp +=
+                                to_zero / s->meta.samples_per_ts;
+                            if (s->meta.curr_timestamp ==
+                                user_meta->timestamp) {
+                                op.zero_pad = false;
                             }
                         }
 
