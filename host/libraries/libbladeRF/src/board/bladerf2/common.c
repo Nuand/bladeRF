@@ -463,9 +463,8 @@ int get_gain_offset(struct bladerf *dev, bladerf_channel ch, float *offset)
     } else {
         ranges     = bladerf2_rx_gain_ranges;
         ranges_len = ARRAY_SIZE(bladerf2_rx_gain_ranges);
+        CHECK_STATUS(dev->board->get_frequency(dev, ch, &frequency));
     }
-
-    CHECK_STATUS(dev->board->get_frequency(dev, ch, &frequency));
 
     for (i = 0; i < ranges_len; ++i) {
         struct bladerf_gain_range const *r = &(ranges[i]);
@@ -473,7 +472,8 @@ int get_gain_offset(struct bladerf *dev, bladerf_channel ch, float *offset)
 
         // if the frequency range matches, and the range name is null,
         // then we found our match
-        if (is_within_range(rfreq, frequency) && (NULL == r->name)) {
+        if ((BLADERF_CHANNEL_IS_TX(ch) || is_within_range(rfreq, frequency)) &&
+            (NULL == r->name)) {
             *offset = r->offset;
             return 0;
         }

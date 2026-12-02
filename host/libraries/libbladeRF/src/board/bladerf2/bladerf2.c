@@ -831,9 +831,8 @@ static int bladerf2_get_gain_stage_range(struct bladerf *dev,
     } else {
         ranges     = bladerf2_rx_gain_ranges;
         ranges_len = ARRAY_SIZE(bladerf2_rx_gain_ranges);
+        CHECK_STATUS(dev->board->get_frequency(dev, ch, &frequency));
     }
-
-    CHECK_STATUS(dev->board->get_frequency(dev, ch, &frequency));
 
     for (i = 0; i < ranges_len; ++i) {
         struct bladerf_gain_range const *r = &(ranges[i]);
@@ -843,7 +842,7 @@ static int bladerf2_get_gain_stage_range(struct bladerf *dev,
         //  both the range name and the stage name are null, or
         //  neither name is null and the strings match
         // then we found our match
-        if (is_within_range(rfreq, frequency) &&
+        if ((BLADERF_CHANNEL_IS_TX(ch) || is_within_range(rfreq, frequency)) &&
             ((NULL == r->name && NULL == stage) ||
              (r->name != NULL && stage != NULL &&
               (strcmp(r->name, stage) == 0)))) {
