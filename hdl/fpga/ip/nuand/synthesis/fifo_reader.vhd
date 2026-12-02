@@ -214,7 +214,6 @@ begin
     meta_fsm_comb : process( all )
         constant  META_NOW      : unsigned(63 downto 0) := (others => '1');
         variable  meta_time     : unsigned(63 downto 0);
-        variable  packet_len    : integer;
     begin
 
         meta_future <= meta_current;
@@ -260,8 +259,7 @@ begin
             when META_WAIT =>
 
                 if( packet_en = '1' ) then
-                   packet_len := to_integer(unsigned(meta_current.meta_cache(15 downto 0)));
-                   meta_future.dma_downcount <= packet_len - 1;
+                   meta_future.dma_downcount <= to_integer(unsigned(meta_current.meta_cache(15 downto 0)));
                 elsif NUM_STREAMS = 2 and fifo_current.fifo_read = '1' then
                    meta_future.dma_downcount <=
                        meta_current.dma_downcount - NUM_STREAMS;
@@ -294,12 +292,15 @@ begin
                       end if;
                    end if;
                 else
-                   if( fifo_current.packet_control.data_valid = '1') then
-                      meta_future.dma_downcount <= meta_current.dma_downcount - 1;
-                   end if;
-                   if( meta_current.dma_downcount <= 1 and packet_ready = '1' ) then
-                       meta_future.state <= META_LOAD;
+                   if packet_ready = '0' then
+                       meta_future.meta_pkt_sop <= meta_current.meta_pkt_sop;
+                   elsif meta_current.dma_downcount <= 1 then
+                       meta_future.dma_downcount <= 0;
+                       meta_future.meta_time_go <= '0';
                        meta_future.meta_pkt_eop <= '1';
+                       meta_future.state <= META_LOAD;
+                   else
+                       meta_future.dma_downcount <= meta_current.dma_downcount - 1;
                    end if;
                 end if;
 
@@ -596,6 +597,7 @@ begin
                 end if;
 
             when READ_PACKET =>
+                fifo_future.packet_control.pkt_sop <= meta_current.meta_pkt_sop and packet_ready;
                 if( meta_current.meta_pkt_eop = '1' and meta_current.skip_padding = '1') then
                     fifo_future.samples_left <= NUM_STREAMS - 1;
                 end if;
