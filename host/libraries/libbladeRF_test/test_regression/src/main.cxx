@@ -3492,6 +3492,11 @@ TEST(TEST_LIBBLADERF, sync_init) {
 #endif
 
 #ifdef BLADERF_TEST_SYNC_TS_REMAINING
+TEST(TEST_LIBBLADERF, tx_timestamp_padding)
+{
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_SYNC_TS_REMAINING
+                             "\" --tx-timestamp-padding"));
+}
 TEST(TEST_LIBBLADERF, sync_timestamp_steps) {
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_SYNC_TS_REMAINING "\""));
 }
