@@ -3697,6 +3697,11 @@ TEST(TEST_LIBBLADERF, windows_headers) {
 #endif
 
 #ifdef BLADERF_TEST_TUNING_MODE
+TEST(TEST_LIBBLADERF, tx_gain_without_frequency)
+{
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_TUNING_MODE
+                             "\" --tx-gain-without-frequency"));
+}
 TEST(TEST_LIBBLADERF, tuning_mode) {
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_TUNING_MODE "\""));
 }
