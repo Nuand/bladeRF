@@ -442,6 +442,8 @@ static void find_floor_ceil_entries_by_frequency(const struct bladerf_gain_cal_t
        and 'high' points to the last entry less than 'freq'. */
     if ((uint32_t)low < tbl->n_entries) {
         *ceil = &tbl->entries[low];
+    } else {
+        *ceil = &tbl->entries[tbl->n_entries - 1];
     }
 
     /* If 'high' is negative, then there are no entries less than 'freq' */
