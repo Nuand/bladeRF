@@ -204,6 +204,84 @@ int async_run_stream(struct bladerf_stream *stream, bladerf_channel_layout layou
 
 int main(int argc, char **argv)
 {
+    if (argc == 2 && strcmp(argv[1], "--tx-timestamp-padding") == 0) {
+        unsigned int failures = 0;
+        for (unsigned int channels = 1; channels <= 2; ++channels) {
+            for (unsigned int bytes = 2; bytes <= 4; bytes += 2) {
+                const unsigned int slots =
+                    samples_per_msg(USB_MSG_SIZE_SS, bytes);
+                const unsigned int ticks  = slots / channels;
+                const unsigned int gaps[] = { ticks - 1,     ticks,
+                                              ticks + 1,     2 * ticks - 1,
+                                              2 * ticks,     2 * ticks + 1,
+                                              3 * ticks + 17 };
+                for (size_t i = 0; i < ARRAY_SIZE(gaps); ++i) {
+                    uint8_t storage[2][2 * USB_MSG_SIZE_SS];
+                    void *buffers[]              = { storage[0], storage[1] };
+                    sync_buffer_status states[]  = { SYNC_BUFFER_EMPTY,
+                                                     SYNC_BUFFER_EMPTY };
+                    struct bladerf_sync sync     = { .initialized = true };
+                    struct bladerf_metadata meta = {
+                        .flags     = BLADERF_META_FLAG_TX_BURST_START,
+                        .timestamp = 1000,
+                    };
+                    const uint8_t pulse[8] = { 1, 1, 1, 1, 2, 2, 2, 2 };
+                    const uint8_t zero[8]  = { 0 };
+
+                    memset(storage, 0x55, sizeof(storage));
+                    sync.state = SYNC_STATE_BUFFER_READY;
+                    sync.stream_config.layout =
+                        channels == 1 ? BLADERF_TX_X1 : BLADERF_TX_X2;
+                    sync.stream_config.format =
+                        bytes == 2 ? BLADERF_FORMAT_SC8_Q7_META
+                                   : BLADERF_FORMAT_SC16_Q11_META;
+                    sync.stream_config.bytes_per_sample = bytes;
+                    sync.stream_config.samples_per_buffer =
+                        sizeof(storage[0]) / bytes;
+                    sync.buf_mgmt.buffers     = buffers;
+                    sync.buf_mgmt.status      = states;
+                    sync.buf_mgmt.num_buffers = ARRAY_SIZE(buffers);
+                    sync.buf_mgmt.submitter   = SYNC_TX_SUBMITTER_CALLBACK;
+                    sync.meta.msg_size        = USB_MSG_SIZE_SS;
+                    sync.meta.msg_per_buf     = 2;
+                    sync.meta.samples_per_msg = slots;
+                    sync.meta.samples_per_ts  = channels;
+                    MUTEX_INIT(&sync.lock);
+                    MUTEX_INIT(&sync.buf_mgmt.lock);
+                    int status = sync_tx(&sync, pulse, channels, &meta, 100);
+                    meta.flags = BLADERF_META_FLAG_TX_UPDATE_TIMESTAMP;
+                    meta.timestamp += gaps[i];
+                    if (status == 0) {
+                        status = sync_tx(&sync, pulse, channels, &meta, 100);
+                    }
+                    MUTEX_DESTROY(&sync.buf_mgmt.lock);
+                    MUTEX_DESTROY(&sync.lock);
+
+                    bool passed = status == 0;
+                    for (unsigned int t = 0; passed && t <= gaps[i]; ++t) {
+                        unsigned int msg = t / ticks;
+                        uint8_t *header =
+                            storage[msg / 2] + (msg % 2) * USB_MSG_SIZE_SS;
+                        uint8_t *frame = header + METADATA_HEADER_SIZE +
+                                         (t % ticks) * channels * bytes;
+                        const uint8_t *expected =
+                            (t == 0 || t == gaps[i]) ? pulse : zero;
+                        passed = metadata_get_timestamp(header) ==
+                                     1000 + msg * ticks &&
+                                 memcmp(frame, expected, channels * bytes) == 0;
+                    }
+                    if (!passed) {
+                        fprintf(stderr,
+                                "TX X%u %u-byte samples, gap %u: incorrect "
+                                "frame or timestamp (status %d)\n",
+                                channels, bytes, gaps[i], status);
+                        ++failures;
+                    }
+                }
+            }
+        }
+        return failures != 0;
+    }
     if (argc == 2 && strcmp(argv[1], "--startup-error") == 0) {
         const int errors[] = {BLADERF_ERR_NODEV, BLADERF_ERR_IO,
                                BLADERF_ERR_MEM, BLADERF_ERR_UNEXPECTED};
