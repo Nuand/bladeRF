@@ -4010,7 +4010,7 @@ TEST(TEST_LIBBLADERF, scheduled_retune) {
     }
 }
 
-TEST(TEST_LIBBLADERF, DISABLED_gain_calibration_endpoints)
+TEST(TEST_LIBBLADERF, gain_calibration_endpoints)
 {
     struct GainState {
         bladerf_frequency frequency;
