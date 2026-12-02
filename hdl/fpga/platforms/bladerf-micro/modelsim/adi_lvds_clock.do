@@ -26,7 +26,11 @@
 onerror {quit -code 1}
 set source [file normalize ../../../ip/analogdevicesinc/hdl/library/axi_ad9361]
 if {[catch {
-    foreach {profile definitions period rate} {hosted {} 4000 500 wlan {+define+BLADERF_WLAN} 12500 160} {
+    foreach {profile definitions period rate} {
+        hosted {}                    4000  500
+        wlan   {+define+BLADERF_WLAN} 12500 160
+        adsb   {+define+BLADERF_ADSB} 15625 128
+    } {
         set library adi_lvds_$profile
         vlib $library
         vlog -work $library {*}$definitions $source/axi_ad9361_alt_lvds_rx.v $source/axi_ad9361_alt_lvds_tx.v
