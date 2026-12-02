@@ -1262,6 +1262,25 @@ TEST_F(hil, fpga_reload) {
     }
 }
 
+#ifdef BLADERF_TEST_FSK
+TEST_F(hil, fsk_link) {
+    for (auto &device : devices) {
+        bladerf_close(device);
+        device = nullptr;
+    }
+    const std::string command = "timeout --kill-after=5 180 " +
+        shell_quote(BLADERF_TEST_FSK) + " --link-only -s 3000000 -d " +
+        shell_quote("*:serial=" + serials[0]) + " -D " +
+        shell_quote("*:serial=" + serials[1]) + " -g " +
+        std::to_string(tx_gain) + " -G " + std::to_string(rx_gain);
+    const int result = std::system(command.c_str());
+    for (size_t i = 0; i < devices.size(); ++i) {
+        EXPECT_EQ(0, bladerf_open(&devices[i], ("*:serial=" + serials[i]).c_str()));
+    }
+    EXPECT_EQ(0, result);
+}
+#endif
+
 #ifdef BLADERF_TEST_PYTHON
 TEST_F(hil, python_bindings) {
     for (auto &device : devices) {
