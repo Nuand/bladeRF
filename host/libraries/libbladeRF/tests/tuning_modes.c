@@ -1,0 +1,492 @@
+/*
+ * This file is part of the bladeRF project:
+ *   http://www.github.com/nuand/bladeRF
+ *
+ * Copyright (C) 2026 Nuand LLC
+ *
+ * This library is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU Lesser General Public
+ * License as published by the Free Software Foundation; either
+ * version 2.1 of the License, or (at your option) any later version.
+ *
+ * This library is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+ * Lesser General Public License for more details.
+ *
+ * You should have received a copy of the GNU Lesser General Public
+ * License along with this library; if not, write to the Free Software
+ * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA
+ */
+
+/* Hardware-free tests of the production NIOS query and board selection paths.
+ * Only the libusb bulk transaction and RFIC controllers are replaced. No discovery,
+ * device open, or physical RF operation is performed. */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define libusb_bulk_transfer mock_bulk_transfer
+#include "../src/backend/usb/libusb.c"
+#undef libusb_bulk_transfer
+#include "board/bladerf2/common.h"
+#include "nios_pkt_16x64.h"
+#include "nios_pkt_8x32.h"
+
+extern const struct backend_fns backend_fns_usb;
+extern const struct backend_fns backend_fns_usb_legacy;
+extern const struct board_fns bladerf2_board_fns;
+
+#define REQUIRE(expr) do { if (!(expr)) { \
+    fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #expr); exit(1); \
+} } while (0)
+
+static int transfer_result;
+static int transfer_length = 16;
+static uint8_t error_endpoint = PERIPHERAL_EP_IN;
+static bool reply_success = true;
+static int corrupt_byte = -1;
+static uint64_t reply_mask;
+static unsigned int transfers;
+static unsigned int host_calls, fpga_calls;
+static bool fpga_present = true;
+static int fpga_init_error;
+static bladerf_rfic_init_state host_state, fpga_state;
+static unsigned int load_phase;
+static int load_error;
+static int deinit_error;
+static bool reload_cleanup_expected;
+
+static void check_reload_cleanup(struct bladerf *dev)
+{
+    struct bladerf2_board_data *bd = dev->board_data;
+    if (reload_cleanup_expected) {
+        REQUIRE(load_phase == 0);
+        REQUIRE(bd->state >= STATE_FPGA_LOADED);
+        REQUIRE(bd->tuning_modes_state == TUNING_MODES_VALID);
+    }
+}
+
+int LIBUSB_CALL mock_bulk_transfer(libusb_device_handle *handle,
+    unsigned char endpoint, unsigned char *data, int length,
+    int *transferred, unsigned int timeout)
+{
+    static const uint8_t request[16] = {0x45, 0x02};
+    static uint8_t sync_address;
+    (void)handle; (void)timeout;
+    ++transfers;
+    REQUIRE(length == 16);
+    REQUIRE(endpoint == PERIPHERAL_EP_OUT || endpoint == PERIPHERAL_EP_IN);
+    if (endpoint == PERIPHERAL_EP_OUT) {
+        sync_address = 0;
+        if (data[0] == NIOS_PKT_8x32_MAGIC) {
+            uint8_t marker[sizeof(request)];
+            sync_address = data[NIOS_PKT_8x32_IDX_ADDR];
+            REQUIRE(sync_address == 1 || sync_address == 2);
+            nios_pkt_8x32_pack(marker, NIOS_PKT_8x32_TARGET_VERSION, false,
+                               sync_address, 0);
+            REQUIRE(memcmp(data, marker, sizeof(marker)) == 0);
+        }
+    }
+    if (sync_address != 0) {
+        if (endpoint == PERIPHERAL_EP_IN) {
+            nios_pkt_8x32_resp_pack(data, NIOS_PKT_8x32_TARGET_VERSION, false,
+                                    sync_address, 0, true);
+        }
+        *transferred = length;
+        return 0;
+    }
+    *transferred = endpoint == error_endpoint ? transfer_length : length;
+    if (endpoint == error_endpoint && transfer_result != 0) return transfer_result;
+    if (endpoint == PERIPHERAL_EP_OUT) {
+        REQUIRE(memcmp(data, request, sizeof(request)) == 0);
+        if (load_phase) REQUIRE(load_phase == 3);
+    } else {
+        nios_pkt_16x64_resp_pack(data, NIOS_PKT_16x64_TARGET_CAPABILITIES,
+            false, NIOS_PKT_16x64_CAP_QUERY_TUNING_MODES,
+            reply_mask, reply_success);
+        if (corrupt_byte >= 0) data[corrupt_byte] ^= 0x80;
+    }
+    return 0;
+}
+
+static bool fake_fpga_present(struct bladerf *dev)
+{ (void)dev; ++fpga_calls; return fpga_present; }
+static int fake_host_state(struct bladerf *dev, bladerf_rfic_init_state *state)
+{ (void)dev; ++host_calls; *state = host_state; return 0; }
+static int fake_fpga_state(struct bladerf *dev, bladerf_rfic_init_state *state)
+{ (void)dev; ++fpga_calls; *state = fpga_state; return 0; }
+static int fake_host_init(struct bladerf *dev)
+{ (void)dev; ++host_calls; host_state = BLADERF_RFIC_INIT_STATE_ON; return 0; }
+static int fake_fpga_init(struct bladerf *dev)
+{ (void)dev; ++fpga_calls; fpga_state = BLADERF_RFIC_INIT_STATE_ON; return fpga_init_error; }
+static int fake_host_deinit(struct bladerf *dev)
+{
+    ++host_calls;
+    check_reload_cleanup(dev);
+    if (deinit_error) return deinit_error;
+    host_state = BLADERF_RFIC_INIT_STATE_OFF;
+    return 0;
+}
+static int fake_fpga_deinit(struct bladerf *dev)
+{
+    ++fpga_calls;
+    check_reload_cleanup(dev);
+    if (deinit_error) return deinit_error;
+    fpga_state = BLADERF_RFIC_INIT_STATE_OFF;
+    return 0;
+}
+
+const struct controller_fns rfic_host_control = {
+    .get_init_state = fake_host_state,
+    .initialize = fake_host_init,
+    .deinitialize = fake_host_deinit,
+};
+const struct controller_fns rfic_fpga_control = {
+    .is_present = fake_fpga_present,
+    .get_init_state = fake_fpga_state,
+    .initialize = fake_fpga_init,
+    .deinitialize = fake_fpga_deinit,
+};
+
+static void reset_controllers(void)
+{
+    host_calls = fpga_calls = 0;
+    fpga_present = true;
+    fpga_init_error = 0;
+    deinit_error = 0;
+    host_state = fpga_state = BLADERF_RFIC_INIT_STATE_ON;
+}
+
+static void test_wire(struct bladerf *dev)
+{
+    struct bladerf2_board_data *bd = dev->board_data;
+    const int errors[] = { LIBUSB_ERROR_TIMEOUT, LIBUSB_ERROR_NO_DEVICE,
+        LIBUSB_ERROR_IO, LIBUSB_ERROR_OVERFLOW, LIBUSB_ERROR_NOT_SUPPORTED,
+        LIBUSB_ERROR_INTERRUPTED, LIBUSB_ERROR_ACCESS, LIBUSB_ERROR_PIPE };
+    const struct { int offset, error; } bad_bytes[] = {
+        {0, BLADERF_ERR_UNEXPECTED}, {1, BLADERF_ERR_UNEXPECTED},
+        {2, BLADERF_ERR_IO},         {3, BLADERF_ERR_IO},
+        {4, BLADERF_ERR_UNEXPECTED}, {5, BLADERF_ERR_UNEXPECTED},
+        {14, BLADERF_ERR_IO},        {15, BLADERF_ERR_IO},
+    };
+    const struct backend_fns *backends[] = { &backend_fns_usb_legacy, &backend_fns_usb };
+    size_t i, b, ep;
+    uint32_t modes;
+    int status;
+    for (b = 0; b < sizeof(backends) / sizeof(backends[0]); ++b) {
+        dev->backend = backends[b];
+        reply_mask = 0x81234502;
+        REQUIRE(dev->backend->get_tuning_modes(dev, &modes) == 0);
+        REQUIRE(modes == reply_mask);
+        REQUIRE(bladerf2_get_tuning_modes(dev) == 0);
+        REQUIRE(bd->tuning_modes_state == TUNING_MODES_VALID && bd->tuning_modes == reply_mask);
+
+        for (ep = 0; ep < 2; ++ep) {
+            error_endpoint = ep ? PERIPHERAL_EP_IN : PERIPHERAL_EP_OUT;
+            for (transfer_length = 0; transfer_length <= 17; ++transfer_length) {
+                if (transfer_length == 16) continue;
+                REQUIRE(bladerf2_get_tuning_modes(dev) == BLADERF_ERR_IO);
+                REQUIRE(bd->tuning_modes_state == TUNING_MODES_UNKNOWN);
+            }
+            transfer_length = 16;
+            for (i = 0; i < sizeof(errors) / sizeof(errors[0]); ++i) {
+                transfer_result = errors[i];
+                status = bladerf2_get_tuning_modes(dev);
+                REQUIRE(status < 0 && status != BLADERF_ERR_UNSUPPORTED);
+                if (errors[i] == LIBUSB_ERROR_TIMEOUT) REQUIRE(status == BLADERF_ERR_TIMEOUT);
+                if (errors[i] == LIBUSB_ERROR_NO_DEVICE) REQUIRE(status == BLADERF_ERR_NODEV);
+                REQUIRE(bd->tuning_modes_state == TUNING_MODES_UNKNOWN);
+            }
+            transfer_result = 0;
+        }
+        for (i = 0; i < sizeof(bad_bytes) / sizeof(bad_bytes[0]); ++i) {
+            corrupt_byte = bad_bytes[i].offset;
+            REQUIRE(bladerf2_get_tuning_modes(dev) == bad_bytes[i].error);
+            REQUIRE(bd->tuning_modes_state == TUNING_MODES_UNKNOWN);
+        }
+        corrupt_byte = -1;
+        /* Reserved data bits do not change the supported tuning modes. */
+        reply_mask = UINT64_C(0x8000000000000002);
+        REQUIRE(bladerf2_get_tuning_modes(dev) == 0);
+        REQUIRE(bd->tuning_modes == BLADE_TUNING_MODE_FPGA);
+        reply_mask = 0;
+        REQUIRE(bladerf2_get_tuning_modes(dev) == 0);
+        REQUIRE(bd->tuning_modes_state == TUNING_MODES_VALID);
+        REQUIRE(bd->tuning_modes == 0);
+        REQUIRE(!bladerf2_tuning_mode_supported(dev, BLADERF_TUNING_MODE_HOST));
+        REQUIRE(!bladerf2_tuning_mode_supported(dev, BLADERF_TUNING_MODE_FPGA));
+        reply_success = false;
+        REQUIRE(bladerf2_get_tuning_modes(dev) == 0);
+        REQUIRE(bd->tuning_modes_state == TUNING_MODES_LEGACY);
+        corrupt_byte = 1;
+        REQUIRE(bladerf2_get_tuning_modes(dev) == BLADERF_ERR_UNEXPECTED);
+        corrupt_byte = -1;
+        reply_mask = UINT64_C(0x8000000000000000);
+        REQUIRE(bladerf2_get_tuning_modes(dev) == BLADERF_ERR_FPGA_OP);
+        REQUIRE(bd->tuning_modes_state == TUNING_MODES_UNKNOWN);
+        reply_success = true;
+    }
+    puts("PASS: exact NIOS request, both USB tables, transfer lengths/errors, reply identity, plain mask and legacy rejection");
+}
+
+static void test_advertised(struct bladerf *dev)
+{
+    struct bladerf2_board_data *bd = dev->board_data;
+    const uint32_t masks[] = {0, 1, 2, 3, 0x80000002, 0x80000000};
+    const char *envs[] = {NULL, "host", "fpga", "invalid", "FPGA"};
+    size_t i, j;
+    bladerf_tuning_mode mode, requested;
+    int status, bit;
+    transfer_result = 0;
+    for (i = 0; i < sizeof(masks) / sizeof(masks[0]); ++i) {
+        reply_mask = masks[i];
+        REQUIRE(bladerf2_get_tuning_modes(dev) == 0);
+        for (j = 0; j < sizeof(envs) / sizeof(envs[0]); ++j) {
+            reset_controllers();
+            if (envs[j]) setenv("BLADERF_DEFAULT_TUNING_MODE", envs[j], 1);
+            else unsetenv("BLADERF_DEFAULT_TUNING_MODE");
+            mode = BLADERF_TUNING_MODE_INVALID;
+            status = default_tuning_mode(dev, &mode);
+            bit = (masks[i] & 1) ? 1 : 2;
+            if (j == 1) bit = 1;
+            if (j == 2 || j == 4) bit = 2;
+            if (!(masks[i] & bit)) {
+                REQUIRE(status == BLADERF_ERR_UNSUPPORTED);
+            } else {
+                REQUIRE(status == 0);
+                REQUIRE(mode == (bit == 1 ? BLADERF_TUNING_MODE_HOST : BLADERF_TUNING_MODE_FPGA));
+            }
+            REQUIRE(host_calls == 0 && fpga_calls == 0);
+        }
+        for (bit = 1; bit <= 2; ++bit) {
+            reset_controllers();
+            requested = bit == 1 ? BLADERF_TUNING_MODE_HOST : BLADERF_TUNING_MODE_FPGA;
+            bd->tuning_mode = BLADERF_TUNING_MODE_INVALID;
+            bd->rfic = NULL;
+            status = dev->board->set_tuning_mode(dev, requested);
+            if (!(masks[i] & bit)) {
+                REQUIRE(status == BLADERF_ERR_UNSUPPORTED);
+                REQUIRE(host_calls == 0 && fpga_calls == 0);
+                REQUIRE(bd->rfic == NULL && bd->tuning_mode == BLADERF_TUNING_MODE_INVALID);
+            } else {
+                REQUIRE(status == 0 && bd->tuning_mode == requested);
+                if (!(masks[i] & 1)) REQUIRE(host_calls == 0);
+                if (!(masks[i] & 2)) REQUIRE(fpga_calls == 0);
+                if ((masks[i] & 3) == 3) {
+                    REQUIRE(host_calls > 0 && fpga_calls > 0);
+                    REQUIRE((bit == 1 ? fpga_state : host_state) == BLADERF_RFIC_INIT_STATE_OFF);
+                }
+            }
+        }
+    }
+    unsetenv("BLADERF_DEFAULT_TUNING_MODE");
+    puts("PASS: all masks, reserved bits, overrides, explicit selection, controller handoff");
+}
+
+static void test_readiness_and_legacy(struct bladerf *dev)
+{
+    struct bladerf2_board_data *bd = dev->board_data;
+    bladerf_tuning_mode mode;
+    reply_mask = 2;
+    transfer_result = 0;
+    REQUIRE(bladerf2_get_tuning_modes(dev) == 0);
+    reset_controllers();
+    fpga_present = false;
+    REQUIRE(default_tuning_mode(dev, &mode) == 0 && mode == BLADERF_TUNING_MODE_FPGA);
+    REQUIRE(dev->board->set_tuning_mode(dev, mode) == BLADERF_ERR_UNSUPPORTED);
+    REQUIRE(host_calls == 0);
+    fpga_present = true;
+    bd->capabilities = 0;
+    REQUIRE(dev->board->set_tuning_mode(dev, mode) == BLADERF_ERR_UNSUPPORTED);
+    REQUIRE(host_calls == 0);
+    bd->capabilities = BLADERF_CAP_FPGA_TUNING;
+    fpga_state = BLADERF_RFIC_INIT_STATE_OFF;
+    fpga_init_error = BLADERF_ERR_TIMEOUT;
+    REQUIRE(dev->board->set_tuning_mode(dev, mode) == BLADERF_ERR_TIMEOUT);
+    REQUIRE(host_calls == 0);
+    REQUIRE(dev->board->set_tuning_mode(dev, BLADERF_TUNING_MODE_HOST) == BLADERF_ERR_UNSUPPORTED);
+    REQUIRE(host_calls == 0);
+    REQUIRE(dev->board->set_tuning_mode(dev, BLADERF_TUNING_MODE_INVALID) == BLADERF_ERR_INVAL);
+
+    reply_success = false;
+    reply_mask = 0;
+    REQUIRE(bladerf2_get_tuning_modes(dev) == 0);
+    reset_controllers();
+    REQUIRE(default_tuning_mode(dev, &mode) == 0 && mode == BLADERF_TUNING_MODE_HOST);
+    REQUIRE(dev->board->set_tuning_mode(dev, mode) == 0);
+    setenv("BLADERF_DEFAULT_TUNING_MODE", "fpga", 1);
+    REQUIRE(default_tuning_mode(dev, &mode) == 0 && mode == BLADERF_TUNING_MODE_FPGA);
+    REQUIRE(dev->board->set_tuning_mode(dev, mode) == 0);
+    fpga_present = false;
+    REQUIRE(default_tuning_mode(dev, &mode) == 0 && mode == BLADERF_TUNING_MODE_HOST);
+    fpga_present = true;
+    bd->capabilities = 0;
+    REQUIRE(default_tuning_mode(dev, &mode) == 0 && mode == BLADERF_TUNING_MODE_HOST);
+    unsetenv("BLADERF_DEFAULT_TUNING_MODE");
+    puts("PASS: readiness failures never use forbidden host control; legacy defaults and overrides preserved");
+}
+
+static int fake_load_fpga(struct bladerf *dev, const uint8_t *buf, size_t length)
+{
+    struct bladerf2_board_data *bd = dev->board_data;
+    (void)buf; (void)length;
+    REQUIRE(bd->tuning_modes_state == TUNING_MODES_UNKNOWN);
+    REQUIRE(bd->state == STATE_FIRMWARE_LOADED);
+    REQUIRE(bd->rfic == NULL);
+    REQUIRE(bd->tuning_mode == BLADERF_TUNING_MODE_INVALID);
+    if (reload_cleanup_expected) {
+        REQUIRE(host_calls + fpga_calls == 1);
+        REQUIRE(host_state == BLADERF_RFIC_INIT_STATE_OFF ||
+                fpga_state == BLADERF_RFIC_INIT_STATE_OFF);
+    }
+    load_phase = 1;
+    return load_error;
+}
+
+static int fake_fpga_version(struct bladerf *dev, struct bladerf_version *version)
+{
+    (void)dev;
+    REQUIRE(load_phase == 1);
+    load_phase = 2;
+    version->major = 0; version->minor = 16; version->patch = 0;
+    version->describe = "test";
+    return 0;
+}
+
+static int fake_set_protocol(struct bladerf *dev, backend_fpga_protocol protocol)
+{
+    (void)dev;
+    REQUIRE(load_phase == 2 && protocol == BACKEND_FPGA_PROTOCOL_NIOSII);
+    load_phase = 3;
+    return 0;
+}
+
+static int stop_after_discovery(struct bladerf *dev, uint8_t addr, uint16_t data)
+{
+    struct bladerf2_board_data *bd = dev->board_data;
+    (void)addr; (void)data;
+    REQUIRE(load_phase == 3);
+    REQUIRE(bd->tuning_modes_state != TUNING_MODES_UNKNOWN);
+    load_phase = 4;
+    /* End initialization before any RFIC calls or further peripherals. */
+    return BLADERF_ERR_IO;
+}
+
+static void test_reload(struct bladerf *dev)
+{
+    struct bladerf2_board_data *bd = dev->board_data;
+    struct backend_fns backend = backend_fns_usb;
+    const uint32_t masks[] = {3, 2, 1};
+    const uint8_t image = 0;
+    bladerf_tuning_mode mode;
+    const struct controller_fns *controllers[] = {
+        &rfic_host_control, &rfic_fpga_control
+    };
+    const bladerf_tuning_mode modes[] = {
+        BLADERF_TUNING_MODE_HOST, BLADERF_TUNING_MODE_FPGA
+    };
+    size_t i, owner, length;
+
+    backend.load_fpga = fake_load_fpga;
+    backend.get_fpga_version = fake_fpga_version;
+    backend.set_fpga_protocol = fake_set_protocol;
+    backend.ina219_write = stop_after_discovery;
+    dev->backend = &backend;
+    bd->fpga_size = BLADERF_FPGA_A9;
+    bd->fw_version.major = 2; bd->fw_version.minor = 6;
+    bd->fw_version.patch = 0; bd->fw_version.describe = "test";
+    REQUIRE(dev->board->get_fpga_bytes(dev, &length) == 0);
+    reply_success = true;
+    reload_cleanup_expected = true;
+    for (owner = 0; owner < 2; ++owner) {
+        for (i = 0; i < sizeof(masks) / sizeof(masks[0]); ++i) {
+            /* Also cover a controller selected during partial initialization. */
+            bd->state = i == 2 ? STATE_FPGA_LOADED : STATE_INITIALIZED;
+            bd->rfic = controllers[owner];
+            bd->tuning_mode = modes[owner];
+            bd->tuning_modes_state = TUNING_MODES_VALID;
+            bd->tuning_modes = 1u << owner;
+            reply_mask = masks[i];
+            load_phase = 0;
+            reset_controllers();
+            REQUIRE(dev->board->load_fpga(dev, &image, length) == BLADERF_ERR_IO);
+            REQUIRE(load_phase == 4);
+            REQUIRE(bd->state == STATE_FPGA_LOADED);
+            REQUIRE(bd->tuning_modes_state == TUNING_MODES_VALID);
+            REQUIRE(bd->tuning_modes == masks[i]);
+            REQUIRE(host_calls == (owner == 0) && fpga_calls == (owner == 1));
+        }
+
+        /* Cleanup failure must abort before replacing the running image. */
+        bd->state = STATE_INITIALIZED;
+        bd->rfic = controllers[owner];
+        bd->tuning_mode = modes[owner];
+        bd->tuning_modes_state = TUNING_MODES_VALID;
+        bd->tuning_modes = 1u << owner;
+        load_phase = 0;
+        reset_controllers();
+        deinit_error = BLADERF_ERR_TIMEOUT;
+        REQUIRE(dev->board->load_fpga(dev, &image, length) == BLADERF_ERR_TIMEOUT);
+        REQUIRE(load_phase == 0 && bd->state == STATE_INITIALIZED);
+        REQUIRE(bd->rfic == controllers[owner] && bd->tuning_mode == modes[owner]);
+        REQUIRE(bd->tuning_modes_state == TUNING_MODES_VALID);
+        REQUIRE(bd->tuning_modes == (1u << owner));
+        REQUIRE(host_calls == (owner == 0) && fpga_calls == (owner == 1));
+    }
+    reload_cleanup_expected = false;
+    reset_controllers();
+    bd->rfic = NULL;
+    bd->state = STATE_FPGA_LOADED;
+    reply_success = false; reply_mask = 0;
+    REQUIRE(dev->board->load_fpga(dev, &image, length) == BLADERF_ERR_IO);
+    REQUIRE(load_phase == 4 && bd->tuning_modes_state == TUNING_MODES_LEGACY);
+
+    /* A successful zero mask must replace the preceding legacy permission. */
+    reply_success = true;
+    REQUIRE(dev->board->load_fpga(dev, &image, length) == BLADERF_ERR_IO);
+    REQUIRE(load_phase == 4 && bd->tuning_modes_state == TUNING_MODES_VALID);
+    REQUIRE(bd->tuning_modes == 0);
+    REQUIRE(default_tuning_mode(dev, &mode) == BLADERF_ERR_UNSUPPORTED);
+    REQUIRE(!bladerf2_tuning_mode_supported(dev, BLADERF_TUNING_MODE_HOST));
+    REQUIRE(!bladerf2_tuning_mode_supported(dev, BLADERF_TUNING_MODE_FPGA));
+
+    /* A malformed reply leaves permissions unknown. */
+    corrupt_byte = 1;
+    REQUIRE(dev->board->load_fpga(dev, &image, length) == BLADERF_ERR_UNEXPECTED);
+    REQUIRE(load_phase == 3 && bd->tuning_modes_state == TUNING_MODES_UNKNOWN);
+    REQUIRE(default_tuning_mode(dev, &mode) == BLADERF_ERR_NOT_INIT);
+    REQUIRE(!bladerf2_tuning_mode_supported(dev, BLADERF_TUNING_MODE_HOST));
+    REQUIRE(dev->board->set_tuning_mode(dev, BLADERF_TUNING_MODE_HOST) == BLADERF_ERR_UNSUPPORTED);
+    REQUIRE(host_calls == 0 && fpga_calls == 0);
+    corrupt_byte = -1;
+
+    load_error = BLADERF_ERR_TIMEOUT;
+    REQUIRE(dev->board->load_fpga(dev, &image, length) == BLADERF_ERR_TIMEOUT);
+    REQUIRE(load_phase == 1 && bd->state == STATE_FIRMWARE_LOADED);
+    REQUIRE(bd->tuning_modes_state == TUNING_MODES_UNKNOWN);
+    load_phase = 0;
+    dev->backend = &backend_fns_usb;
+    puts("PASS: FPGA reload releases the old controller before programming and refreshes support before new RFIC access; failed cleanup aborts replacement; failed loads/replies retain no permission");
+}
+
+int main(void)
+{
+    struct bladerf_lusb driver = {0};
+    struct bladerf_usb usb = { .fn = &libusb_fns, .driver = &driver };
+    struct bladerf2_board_data bd = { .state = STATE_FPGA_LOADED,
+        .module_format = { (bladerf_format)-1, (bladerf_format)-1 },
+        .capabilities = BLADERF_CAP_FPGA_TUNING,
+        .fpga_version = { .major = 0, .minor = 10, .patch = 1 } };
+    struct bladerf dev = { .backend = &backend_fns_usb, .backend_data = &usb,
+        .board = &bladerf2_board_fns, .board_data = &bd };
+    unsetenv("BLADERF_DEFAULT_TUNING_MODE");
+    unsetenv("BLADERF_MICRO2_RX_SWITCHOVER_FREQ");
+    bladerf_log_set_verbosity(BLADERF_LOG_LEVEL_CRITICAL);
+    test_wire(&dev);
+    test_advertised(&dev);
+    test_readiness_and_legacy(&dev);
+    test_reload(&dev);
+    printf("PASS: %u simulated bulk transfers; no hardware accessed\n", transfers);
+    return 0;
+}
