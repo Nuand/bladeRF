@@ -1262,7 +1262,7 @@ TEST_F(hil, fpga_reload) {
     }
 }
 
-TEST_F(hil, DISABLED_rfic_cold_start) {
+TEST_F(hil, rfic_cold_start) {
     ASSERT_NE(nullptr, fpga_image);
     for (size_t index = 0; index < devices.size(); ++index) {
         SCOPED_TRACE(serials[index]);
@@ -3442,6 +3442,7 @@ TEST(TEST_LIBBLADERF, digital_patterns) {
 #endif
     ASSERT_EQ(0, std::system(command.c_str()));
     ASSERT_EQ(0, std::system((command + " --restore-routing").c_str()));
+    ASSERT_EQ(0, std::system((command + " --rfic-start-timeout").c_str()));
 }
 #endif
 
