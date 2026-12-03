@@ -32,6 +32,8 @@ bool file_exists(const char *filename) {
     return (stat(filename, &buffer) == 0);
 }
 
+#include "conversions.h"
+#include "helpers/version.h"
 #include "sha256.h"
 
 #include "bladeRF_json.h"
@@ -256,6 +258,7 @@ typedef struct {
 // Modified UpdateInfo structure
 typedef struct {
     VersionInfo firmware;
+    struct bladerf_version lib_release, fw_release, fpga_release;
     FPGAVersionInfo *fpga_versions;
     int num_fpga_versions;
     char latest_fpga_version[MAX_VERSION_LENGTH]; // Add this line
@@ -271,7 +274,7 @@ struct MemoryStruct {
 // Function prototypes
 bool download_json(const char* url, char* buffer, size_t buffer_size);
 bool parse_json(const char* json_string, UpdateInfo* update_info);
-bool check_fx3_version(const UpdateInfo* update_info, struct bladerf* dev);
+int check_fx3_version(const UpdateInfo* update_info, struct bladerf* dev);
 bool check_fpga_version(const UpdateInfo* update_info, struct bladerf* dev);
 bool download_file(const char* url, const char* filename);
 bool verify_file(const char* filename, const char* expected_md5, const char* expected_sha256, const UpdateInfo* update_info);
@@ -324,6 +327,7 @@ int main(int argc, char *argv[]) {
     bool need_to_reset_device = false;
     bool outstanding_updates = false;
     int exit_status = 0;
+    int fw_status = BLADERF_ERR_NODEV;
     const char* device_identifier = NULL;
 
     for (int i = 1; i < argc; i++) {
@@ -452,10 +456,14 @@ int main(int argc, char *argv[]) {
 
     printf("[+] Connected bladeRF device:\n");
 
-    fx3_up_to_date = check_fx3_version(&update_info, dev);
+    fw_status = check_fx3_version(&update_info, dev);
+    fx3_up_to_date = fw_status > 0;
+    if (fw_status < 0) {
+        exit_status = 1;
+    }
     fpga_up_to_date = check_fpga_version(&update_info, dev);
 
-    if (!fx3_up_to_date && auto_update) {
+    if (fw_status == 0 && auto_update) {
 	printf("[ ] Attempting to update FX3 to latest firmware version.\n");
 	fx3_up_to_date = update_fx3_device(dev, &update_info);
     }
@@ -504,7 +512,9 @@ cleanup:
     }
 
     if (bladeRF_device_attached) {
-        if (fx3_up_to_date) {
+        if (fw_status < 0) {
+            printf(SUMMARY_SPACING "[-] Failed to read the installed FX3 version.\n");
+        } else if (fx3_up_to_date) {
             printf(SUMMARY_SPACING "[+] FX3 firmware is up to date.\n");
         } else {
             printf(SUMMARY_SPACING "[-] FX3 firmware is outdated or missing. See above for details.\n");
@@ -637,6 +647,19 @@ bool download_json(const char* url, char* buffer, size_t buffer_size) {
     return true;
 }
 
+static bool parse_release_version(const char *tag, struct bladerf_version *version)
+{
+    const char *number = tag;
+    if (*number == 'v') {
+        ++number;
+    }
+    if (str2version(number, version) != 0) {
+        fprintf(stderr, "Invalid release version: %s\n", tag);
+        return false;
+    }
+    return true;
+}
+
 // Modified parse_json function
 bool parse_json(const char* json_string, UpdateInfo* update_info) {
     struct json_object *root, *firmware, *fpga, *latest, *versions, *version_obj, *filename, *md5, *sha256;
@@ -758,6 +781,14 @@ bool parse_json(const char* json_string, UpdateInfo* update_info) {
     strncpy(update_info->latest_fpga_version, latest_fpga_version, MAX_VERSION_LENGTH - 1);
     update_info->latest_fpga_version[MAX_VERSION_LENGTH - 1] = '\0';
 
+    if (!parse_release_version(update_info->firmware.version, &update_info->fw_release) ||
+        !parse_release_version(update_info->latest_fpga_version, &update_info->fpga_release) ||
+        (update_info->latest_libbladerf_version[0] != '\0' &&
+         !parse_release_version(update_info->latest_libbladerf_version, &update_info->lib_release))) {
+        json_object_put(root);
+        return false;
+    }
+
     if (!json_object_object_get_ex(fpga, "versions", &versions)) {
         fprintf(stderr, "Failed to get 'versions' from FPGA object\n");
         json_object_put(root);
@@ -811,13 +842,29 @@ bool parse_json(const char* json_string, UpdateInfo* update_info) {
                 return false;
             }
 
-            snprintf(update_info->fpga_versions[version_index].files[file_index].filename, MAX_FILENAME_LENGTH, "%s.rbf", fpga_type);
-            strncpy(update_info->fpga_versions[version_index].files[file_index].md5, md5_str, MAX_HASH_LENGTH);
-            strncpy(update_info->fpga_versions[version_index].files[file_index].sha256, sha256_str, MAX_HASH_LENGTH);
-
-            update_info->fpga_versions[version_index].files[file_index].filename[MAX_FILENAME_LENGTH - 1] = '\0';
-            update_info->fpga_versions[version_index].files[file_index].md5[MAX_HASH_LENGTH] = '\0';
-            update_info->fpga_versions[version_index].files[file_index].sha256[MAX_HASH_LENGTH] = '\0';
+            VersionInfo *file = &update_info->fpga_versions[version_index].files[file_index];
+            struct json_object *image_version;
+            file->version[0] = '\0';
+            if (strcmp(fpga_version, latest_fpga_version) == 0 &&
+                json_object_object_get_ex(fpga_file, "version", &image_version)) {
+                const char *tag = json_object_get_string(image_version);
+                struct bladerf_version parsed;
+                if (!tag || strlen(tag) >= sizeof(file->version) ||
+                    !parse_release_version(tag, &parsed)) {
+                    for (int i = 0; i <= version_index; ++i) {
+                        free(update_info->fpga_versions[i].files);
+                    }
+                    free(update_info->fpga_versions);
+                    json_object_put(root);
+                    return false;
+                }
+                memcpy(file->version, tag, strlen(tag) + 1);
+            }
+            snprintf(file->filename, sizeof(file->filename), "%s.rbf", fpga_type);
+            strncpy(file->md5, md5_str, MAX_HASH_LENGTH);
+            strncpy(file->sha256, sha256_str, MAX_HASH_LENGTH);
+            file->md5[MAX_HASH_LENGTH] = '\0';
+            file->sha256[MAX_HASH_LENGTH] = '\0';
 
             file_index++;
         }
@@ -861,8 +908,34 @@ bool check_fpga_version(const UpdateInfo* update_info, struct bladerf* dev) {
     char current_version[MAX_VERSION_LENGTH];
     snprintf(current_version, sizeof(current_version), "v%d.%d.%d", version.major, version.minor, version.patch);
 
-    if (strcmp(current_version, update_info->latest_fpga_version) != 0) {
-        printf("[-] FPGA is outdated. Current: %s, Latest: %s\n", current_version, update_info->latest_fpga_version);
+    const char *latest = update_info->latest_fpga_version;
+    struct bladerf_version release = update_info->fpga_release;
+    int index = update_info->latest_fpga_version_index;
+    bladerf_fpga_size size;
+    if (index >= 0 && bladerf_get_fpga_size(dev, &size) == 0) {
+        const char *name = NULL;
+        switch (size) {
+            case BLADERF_FPGA_40KLE:  name = "hostedx40.rbf"; break;
+            case BLADERF_FPGA_115KLE: name = "hostedx115.rbf"; break;
+            case BLADERF_FPGA_A4:     name = "hostedxA4.rbf"; break;
+            case BLADERF_FPGA_A5:     name = "hostedxA5.rbf"; break;
+            case BLADERF_FPGA_A9:     name = "hostedxA9.rbf"; break;
+            default: break;
+        }
+        const FPGAVersionInfo *set = &update_info->fpga_versions[index];
+        for (int i = 0; name && i < set->num_files; ++i) {
+            const VersionInfo *file = &set->files[i];
+            if (file->version[0] && strcmp(file->filename, name) == 0) {
+                latest = file->version;
+                if (!parse_release_version(latest, &release)) {
+                    return false;
+                }
+                break;
+            }
+        }
+    }
+    if (version_less_than(&version, &release)) {
+        printf("[-] FPGA is outdated. Current: %s, Latest: %s\n", current_version, latest);
         return false;
     }
 
@@ -871,26 +944,28 @@ bool check_fpga_version(const UpdateInfo* update_info, struct bladerf* dev) {
     return true;
 }
 
-// Implementation of check_fx3_version
-bool check_fx3_version(const UpdateInfo* update_info, struct bladerf* dev) {
+// Return 1 if current, 0 if an update is available, or a libbladeRF error.
+int check_fx3_version(const UpdateInfo* update_info, struct bladerf* dev) {
     struct bladerf_version version;
-    if (bladerf_fw_version(dev, &version) != 0) {
-        fprintf(stderr, "[-] Failed to get firmware version\n");
-        return false;
+    int status = bladerf_fw_version(dev, &version);
+    if (status != 0) {
+        fprintf(stderr, "[-] Failed to get firmware version: %s\n",
+                bladerf_strerror(status));
+        return status;
     }
 
     printf("[ ] FX3 Firmware version: v%d.%d.%d\n", version.major, version.minor, version.patch);
     char current_version[MAX_VERSION_LENGTH];
     snprintf(current_version, sizeof(current_version), "v%d.%d.%d", version.major, version.minor, version.patch);
 
-    if (strcmp(current_version, update_info->firmware.version) != 0) {
+    if (version_less_than(&version, &update_info->fw_release)) {
         printf("[-] FX3 firmware is outdated. Current: %s, Latest: %s\n", current_version, update_info->firmware.version);
-        return false;
+        return 0;
     }
 
     printf("[+] FX3 firmware is up to date.\n");
 
-    return true;
+    return 1;
 }
 
 // Implementation of download_file
@@ -1357,7 +1432,7 @@ bool check_libbladerf_version(const UpdateInfo* update_info) {
     snprintf(current_version, sizeof(current_version), "v%d.%d.%d", version.major, version.minor, version.patch);
 
     printf("[ ] Checking for latest libbladeRF version: %s\n", update_info->latest_libbladerf_version);
-    if (strcmp(current_version, update_info->latest_libbladerf_version) != 0) {
+    if (version_less_than(&version, &update_info->lib_release)) {
         printf("[-] Installed libbladeRF library version %s is outdated.\n", current_version);
         printf("[-] Latest libbladeRF version: %s\n", update_info->latest_libbladerf_version);
 
