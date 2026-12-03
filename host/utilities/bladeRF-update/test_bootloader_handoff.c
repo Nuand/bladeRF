@@ -227,8 +227,76 @@ int bladerf_fpga_version(struct bladerf *dev, struct bladerf_version *version)
     return 0;
 }
 
-int main(void)
+static int check_versions(void)
 {
+    const struct {
+        const char *release;
+        bool valid, current;
+    } cases[] = {
+        { "v1.99.99", true, true }, { "v2.9.99", true, true },
+        { "v2.10.9", true, true },  { "v2.10.12", true, true },
+        { "v2.10.13", true, false }, { "v2.11.0", true, false },
+        { "v3.0.0", true, false },  { "v2.10", false, false },
+        { "v2.65536.0", false, false },
+    };
+    int failures = 0;
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        char manifest[512];
+        const char *v = cases[i].release;
+        UpdateInfo info = { 0 };
+        snprintf(manifest, sizeof(manifest),
+                 "{\"libbladeRF\":{\"latest\":\"%s\"},"
+                 "\"firmware\":{\"latest\":\"%s\",\"versions\":{\"%s\":"
+                 "{\"filename\":\"fw.img\",\"md5\":\"a\",\"sha256\":\"b\"}}},"
+                 "\"fpga\":{\"latest\":\"%s\",\"versions\":{\"%s\":{\"files\":{"
+                 "\"hostedxA4\":{\"md5\":\"a\",\"sha256\":\"b\"}}}}}}",
+                 v, v, v, v, v);
+        bool valid = parse_json(manifest, &info);
+        bool passed = valid == cases[i].valid;
+        if (valid) {
+            bool lib = check_libbladerf_version(&info);
+            bool fw = check_fx3_version(&info, NULL);
+            bool fpga = check_fpga_version(&info, NULL);
+            passed = passed && lib == cases[i].current &&
+                     fw == cases[i].current && fpga == cases[i].current;
+            fail_fw_read = true;
+            int fw_status = check_fx3_version(&info, NULL);
+            fail_fw_read = false;
+            if (fw_status != BLADERF_ERR_IO) {
+                passed = false;
+            }
+            for (int j = 0; j < info.num_fpga_versions; ++j) {
+                free(info.fpga_versions[j].files);
+            }
+            free(info.fpga_versions);
+        }
+        if (!passed) {
+            fprintf(stderr, "Incorrect update decision for %s\n", v);
+            ++failures;
+        }
+    }
+    UpdateInfo info = { 0 };
+    if (!parse_json(mixed, &info)) {
+        return 1;
+    }
+    fpga_size = BLADERF_FPGA_40KLE;
+    bool classic_current = check_fpga_version(&info, NULL);
+    fpga_size = BLADERF_FPGA_A4;
+    bool micro_current = check_fpga_version(&info, NULL);
+    free(info.fpga_versions[0].files);
+    free(info.fpga_versions);
+    if (!classic_current || micro_current) {
+        fprintf(stderr, "Incorrect hosted version for x40 or xA4 at v0.16.0\n");
+        ++failures;
+    }
+    return failures != 0;
+}
+
+int main(int argc, char **argv)
+{
+    if (argc == 2 && strcmp(argv[1], "--versions") == 0) {
+        return check_versions();
+    }
     const UpdateInfo update = { .firmware.filename = "null" };
     const struct {
         const char *name;
