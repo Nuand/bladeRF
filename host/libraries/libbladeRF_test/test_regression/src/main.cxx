@@ -3422,6 +3422,7 @@ TEST(TEST_LIBBLADERF, digital_patterns) {
               "--error-exitcode=99 " + command;
 #endif
     ASSERT_EQ(0, std::system(command.c_str()));
+    ASSERT_EQ(0, std::system((command + " --restore-routing").c_str()));
 }
 #endif
 
