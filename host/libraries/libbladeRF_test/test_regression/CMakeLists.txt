@@ -94,7 +94,7 @@ set(LIBBLADERF_REGRESSION_TARGETS
 
 foreach(fixture ctrl sync_init sync_ts_remaining device_cleanup rfic_port lms_dc config_lock
                 rfic_queue tuning_mode stream_events nios_vctcxo quick_readback close
-                gain_mode_failures fpga_load digital_patterns frequency_range)
+                gain_mode_failures fpga_load digital_patterns frequency_range oversample)
     if(TARGET libbladeRF_test_${fixture})
         list(APPEND BLADERF_HIL_HOST_TARGETS libbladeRF_test_${fixture})
         string(TOUPPER "${fixture}" fixture_name)
@@ -221,7 +221,7 @@ string(CONCAT BLADERF_HIL_FILTER
     "libbladeRF.sync_disconnect:"
     "libbladeRF.rfic_port:libbladeRF.lms_dc:libbladeRF.python_formats:"
     "libbladeRF.nios_vctcxo:"
-    "libbladeRF.oversample_timing:libbladeRF.oversample_rx_bandwidth:"
+    "libbladeRF.oversample_options:libbladeRF.oversample_timing:libbladeRF.oversample_rx_bandwidth:"
     "libbladeRF.configuration_ranges:libbladeRF.feature_assignments:"
     "libbladeRF.usb_flash_pages:"
     "libbladeRF.stream_throughput:"

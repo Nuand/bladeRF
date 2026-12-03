@@ -3675,6 +3675,12 @@ TEST(TEST_LIBBLADERF, tx_reconfigure_drain) {
 #endif
 
 #ifdef BLADERF_TEST_COMPONENTS
+#ifdef BLADERF_TEST_OVERSAMPLE
+TEST(TEST_LIBBLADERF, oversample_options) {
+    ASSERT_EQ(0, std::system("sh \"" BLADERF_TEST_COMPONENTS
+                             "\" oversample_options \"" BLADERF_TEST_OVERSAMPLE "\""));
+}
+#endif
 #ifdef __ELF__
 TEST(TEST_LIBBLADERF, calibration_math_link) {
     ASSERT_EQ(0, std::system("sh \"" BLADERF_TEST_COMPONENTS "\" library_math"));
