@@ -295,10 +295,13 @@ static unsigned int ownership_case(enum data_mode mode, bladerf_format format)
     return !(tx_owned && rx_owned);
 }
 
-static unsigned int startup_cleanup_case(unsigned int fail_thread);
+static unsigned int startup_cleanup_case(unsigned int fail_thread, bool check_routes);
 
-int main(void)
+int main(int argc, char **argv)
 {
+    if (argc == 2 && strcmp(argv[1], "--restore-routing") == 0) {
+        return startup_cleanup_case(1, true) + startup_cleanup_case(2, true);
+    }
     const bladerf_format formats[] = {
         BLADERF_FORMAT_SC16_Q11, BLADERF_FORMAT_SC8_Q7,
     };
@@ -310,9 +313,9 @@ int main(void)
     failures += startup_case(false, 0);
     failures += spurious_startup_case(false);
     failures += spurious_startup_case(true);
-    failures += startup_cleanup_case(1);
-    failures += startup_cleanup_case(2);
-    failures += startup_cleanup_case(0);
+    failures += startup_cleanup_case(1, false);
+    failures += startup_cleanup_case(2, false);
+    failures += startup_cleanup_case(0, false);
     for (unsigned int f = 0; f < ARRAY_SIZE(formats); ++f) {
         for (int mode = DATA_CONSTANT; mode <= DATA_RANDOM; ++mode) {
             failures += ownership_case(mode, formats[f]);
@@ -439,7 +442,12 @@ static inline void deinit_test_stream(struct bladerf_stream *stream)
 #define bladerf_close(...) close_test_device(__VA_ARGS__)
 #define bladerf_deinit_stream(...) deinit_test_stream(__VA_ARGS__)
 
-static unsigned int startup_cleanup_case(unsigned int failure)
+static bladerf_rx_mux active_mux;
+static bladerf_loopback active_loopback;
+#define bladerf_set_rx_mux(dev, mux) (active_mux = (mux), 0)
+#define bladerf_set_loopback(dev, mode) (active_loopback = (mode), 0)
+
+static unsigned int startup_cleanup_case(unsigned int failure, bool check_routes)
 {
     struct rx_buffer_state rx_state = { .tx_thread_ready = false };
     struct bladerf_stream rx = { .user_data = &rx_state, .state = STREAM_IDLE };
@@ -456,6 +464,10 @@ static unsigned int startup_cleanup_case(unsigned int failure)
     fail_thread = failure;
     created_count = joined_count = close_count = rx_backend_calls = tx_backend_calls = 0;
     deinit_count = deinit_mask = 0;
+    const bladerf_rx_mux rx_mux = BLADERF_RX_MUX_12BIT_COUNTER;
+    const bladerf_loopback loopback = BLADERF_LB_FIRMWARE;
+    active_mux = BLADERF_RX_MUX_DIGITAL_LOOPBACK;
+    active_loopback = BLADERF_LB_NONE;
     expected_rx = rx_stream;
     expected_tx = tx_stream;
     closed_with_unjoined_threads = false;
@@ -467,6 +479,11 @@ static unsigned int startup_cleanup_case(unsigned int failure)
     bool passed = status == EAGAIN && close_count == 1 &&
                   !closed_with_unjoined_threads && rx_backend_calls == 0 &&
                   deinit_count == 2 && deinit_mask == 3;
+    if (check_routes) {
+        printf("restored mux=%d expected=%d loopback=%d expected=%d\n",
+               active_mux, rx_mux, active_loopback, loopback);
+        passed &= active_mux == rx_mux && active_loopback == loopback;
+    }
     if (failure == 0) {
         passed = status == 0 && close_count == 0 && created_count == 2 &&
                  rx_backend_calls == 1 && tx_backend_calls == 1 && deinit_count == 0;
