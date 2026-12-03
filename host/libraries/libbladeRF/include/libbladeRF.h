@@ -2481,19 +2481,14 @@ const char * CALL_CONV bladerf_format_to_string(bladerf_format format);
  * that the final 3 samples of a burst are \f$0 + 0 j\f$. libbladeRF now ensures
  * this hardware requirement is upheld.
  *
- * Specifying this flag and flushing the sync interface's working buffer implies
- * that the next timestamp that can be transmitted is the current timestamp plus
- * the duration of the burst that this flag is ending <b>and</b> the remaining
- * length of the remaining buffer that is flushed. (The buffer size, in this
- * case, is the `buffer_size` value passed to the previous bladerf_sync_config()
- * call.)
+ * The earliest next burst starts after the flushed buffer. If a channel has
+ * fewer than three trailing zero samples after padding, libbladeRF sends
+ * one additional buffer of zeros. Zeros supplied by the caller count toward
+ * this requirement. An earlier scheduled start returns ::BLADERF_ERR_TIME_PAST.
  *
- * Rather than attempting to keep track of the number of samples sent with
- * respect to buffer sizes, it is easiest to always assume 1 buffer's worth of
- * time is required between bursts. In this case "buffer" refers to the
- * `buffer_size` parameter provided to bladerf_sync_config().) If this is too
- * much time, consider using the ::BLADERF_META_FLAG_TX_UPDATE_TIMESTAMP
- * flag.
+ * Allow one configured buffer's worth of time after the last payload sample
+ * when scheduling separate bursts. For shorter gaps, use
+ * ::BLADERF_META_FLAG_TX_UPDATE_TIMESTAMP within an open burst.
  *
  * @note This is only used for the bladerf_sync_tx() call. It is ignored by the
  *       bladerf_sync_rx() call.

@@ -66,10 +66,11 @@ steps can be performed with a single function call, with:
     </li>
 </ul>
 
-Note that when completing a burst with ::BLADERF_META_FLAG_TX_BURST_END, up
-to one of the synchronous interface's buffers may be flushed.  This is important
-to consider, since this defines the minimum value of the next timestamp
-can be provided.
+When ::BLADERF_META_FLAG_TX_BURST_END flushes the final buffer, every channel
+must end with at least three zero samples. If the payload and padding leave
+fewer, libbladeRF sends one additional buffer of zeros. The next burst can
+start at the first timestamp after the flushed samples. An earlier start
+returns ::BLADERF_ERR_TIME_PAST.
 
 If small bursts need to be scheduled back to back, consider either manually
 zero-padding between them, or using the ::BLADERF_META_FLAG_TX_UPDATE_TIMESTAMP
@@ -141,9 +142,8 @@ The general usage of this is:
 
     <li>
     When done transmitting, call bladerf_sync_tx() with
-    ::bladerf_metadata.flags set to ::BLADERF_META_FLAG_TX_BURST_END and two or
-    more zero samples. This will ensure the analog front end DACs are held at a
-    zero value.
+    ::bladerf_metadata.flags set to ::BLADERF_META_FLAG_TX_BURST_END.
+    libbladeRF supplies the trailing zeros needed to hold the DACs at zero.
     </li>
 </ul>
 

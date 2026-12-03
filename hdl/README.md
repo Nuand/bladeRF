@@ -18,7 +18,7 @@ Some FPGA binaries are available for [download][download].  Please note the md5 
 [download]: https://www.nuand.com/fpga/ (nuand/FPGA Images)
 
 ## Required Software ##
-We use an [Altera][altera] [Cyclone V E FPGA][cve] for bladeRF 2.0 micro and a [Cyclone IV E FPGA][cive] for bladeRF 1 (classic).  The size of the FPGA is the only difference between different bladeRF models of the same generation (x40 vs x115, xA4 vs xA9).  Altera provides its [Quartus Prime][quartus] software for synthesizing designs for its FPGAs.  The Lite Edition is free of charge, but not open source, and may require registering on its site to download the software.
+We use an [Altera][altera] [Cyclone V E FPGA][cve] for bladeRF 2.0 micro and a [Cyclone IV E FPGA][cive] for bladeRF 1 (classic).  The size of the FPGA is the only difference between different bladeRF models of the same generation (x40 vs x115, xA4, xA5 or xA9).  Altera provides its [Quartus Prime][quartus] software for synthesizing designs for its FPGAs.  The Lite Edition is free of charge, but not open source, and may require registering on its site to download the software.
 
 **Important Note:** Be sure to download and install [Quartus Prime version 23.1.1][quartus], which the bladeRF project files are based upon. Install the Cyclone IV device support package for bladeRF 1 or the Cyclone V device support package for bladeRF 2.0 micro. Updates to Quartus Prime are not guaranteed to be reverse-compatible with earlier Quartus versions, nor will future versions necessarily be reverse-compatible. Particularly, newer versions of Quartus may not support these devices or the Nios II processor used on all bladeRF devices.
 
@@ -40,6 +40,23 @@ This technique can be seen with the currently supported architectures:
 | atsc_tx       | ATSC transmittter - Reads 4-bit ATSC symbols via USB and performs pilot insertion, filtering, and baseband shift. |
 
 ## Building the Project ##
+
+Run this command from the repository root to build all 22 supported FPGA images in parallel.
+
+```sh
+./hdl/quartus/build_bladerf.sh --all
+```
+
+Use `./hdl/quartus/build_bladerf.sh --release` to build the 11 public downloads in parallel. These are hosted and ADS-B for all five sizes, plus WiPHY for xA9. [Public FPGA downloads](https://www.nuand.com/fpga_images/)
+
+The batch uses the current Quartus environment, or starts the Nios II shell if `nios2shell` is on `PATH`. Each image has a log in `hdl/quartus/build_logs/`. Use `-H` for the five hosted images.
+
+| Board | Revisions | FPGA sizes |
+| --- | --- | --- |
+| Classic | `hosted`, `adsb`, `atsc_tx`, `fsk_bridge`, `headless`, `qpsk_tx` | x40, x115 |
+| Micro | `hosted`, `adsb`, `foxhunt` | xA4, xA5, xA9 |
+| Micro | `wlan` (WiPHY) | xA9 |
+
 The Quartus Prime build tools supports TCL as a scripting language which we utilize to not only create the project file, but build the system without requiring the need of the GUI. Currently, the `build_bladerf.sh` performs some environment checks, builds the NIOS BSP and software, and then kicks off TCL scripts to build the FPGA image.
 
 To support multiple versions of Quartus Prime on the same machine and to ensure the environment is appropriately setup, please run the `nios2_command_shell.sh` script to get into an appropriate Quartus Prime environment.  Note that this shell script is usually located in the `nios2eds` directory of your Quartus Prime install directory (e.g. `~/intelFPGA_lite/23.1std/nios2eds/nios2_command_shell.sh`).  Also note that this is the preferred method regardless of using Windows or Linux to build.  If you're using pybombs, make sure you haven't run `setup_env.sh`, as it prevents `nios2_command_shell.sh` from working properly.
