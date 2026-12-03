@@ -101,8 +101,9 @@ do_test () {
 
     echo "*** ${tag}: testing ${repository}:${tag}"
 
-    __cliversion=$(docker run --rm -t ${repository}:${tag} bladeRF-cli --version | tr -d '\n\r')
-    __libversion=$(docker run --rm -t ${repository}:${tag} bladeRF-cli --lib-version | tr -d '\n\r')
+    __libversion=""
+    __cliversion=$(docker run --rm "${repository}:${tag}" bladeRF-cli --version) &&
+        __libversion=$(docker run --rm "${repository}:${tag}" bladeRF-cli --lib-version)
     __status=$?
 }
 
