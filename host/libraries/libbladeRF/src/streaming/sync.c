@@ -932,7 +932,12 @@ int sync_rx(struct bladerf_sync *s, void *samples, unsigned num_samples,
 
                 buf_src = (uint8_t*)b->buffers[b->cons_i];
                 user_meta->actual_count = 0;
-                if (b->actual_lengths[b->cons_i] < METADATA_HEADER_SIZE / 4) {
+                if (b->actual_lengths[b->cons_i] == 0) {
+                    if (wait_deadline != NULL) {
+                        unsigned int remaining_ms;
+                        status = remaining_timeout_ms(wait_deadline, &remaining_ms);
+                    }
+                } else if (b->actual_lengths[b->cons_i] < METADATA_HEADER_SIZE / 4) {
                     status = BLADERF_ERR_UNEXPECTED;
                 } else {
                     user_meta->flags = metadata_get_packet_flags(buf_src);
