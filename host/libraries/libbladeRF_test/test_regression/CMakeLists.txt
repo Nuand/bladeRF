@@ -104,6 +104,15 @@ foreach(fixture ctrl sync_init sync_ts_remaining device_cleanup rfic_port lms_dc
 endforeach()
 list(APPEND LIBBLADERF_REGRESSION_TARGETS ${BLADERF_HIL_HOST_TARGETS})
 
+if(TARGET test_tuning_modes)
+    foreach(fixture tuning_modes nios_tuning_host nios_tuning_both)
+        list(APPEND LIBBLADERF_REGRESSION_TARGETS test_${fixture})
+        string(TOUPPER "${fixture}" fixture_name)
+        target_compile_definitions(${PROJECT_NAME} PRIVATE
+            BLADERF_TEST_${fixture_name}="$<TARGET_FILE:test_${fixture}>")
+    endforeach()
+endif()
+
 if(TARGET libbladeRF_test_device_cleanup AND ENABLE_BACKEND_USB)
     target_compile_definitions(${PROJECT_NAME} PRIVATE BLADERF_TEST_USB_BOOTLOADER)
 endif()

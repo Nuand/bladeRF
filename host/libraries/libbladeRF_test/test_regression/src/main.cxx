@@ -3523,6 +3523,14 @@ TEST(TEST_LIBBLADERF, device_cleanup) {
 }
 #endif
 
+#ifdef BLADERF_TEST_TUNING_MODES
+TEST(TEST_LIBBLADERF, tuning_capabilities) {
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_TUNING_MODES "\""));
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_NIOS_TUNING_HOST "\""));
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_NIOS_TUNING_BOTH "\""));
+}
+#endif
+
 #ifdef BLADERF_TEST_NIOS_VCTCXO
 TEST(TEST_LIBBLADERF, nios_vctcxo) {
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_NIOS_VCTCXO "\""));

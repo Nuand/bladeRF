@@ -1,4 +1,5 @@
 cmake_minimum_required(VERSION 3.10...3.27)
+option(TEST_LIBBLADERF "Enables libbladeRF test output" ON)
 if(BUILD_LIBBLADERF)
     add_subdirectory(libbladeRF)
 else()
@@ -6,7 +7,6 @@ else()
 endif()
 
 # Conditionally add the test directory
-option(TEST_LIBBLADERF "Enables libbladeRF test output" ON)
 if(BUILD_LIBBLADERF AND TEST_LIBBLADERF)
     message(STATUS "libbladeRF_test: enabled")
     add_subdirectory(libbladeRF_test)

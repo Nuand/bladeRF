@@ -607,3 +607,38 @@ if(BUILD_LIBBLADERF_DOCUMENTATION)
         message(FATAL_ERROR "Could not find Doxygen. Unable to build libbladeRF API documentation.")
     endif(DOXYGEN_FOUND)
 endif(BUILD_LIBBLADERF_DOCUMENTATION)
+
+# Compile the production board/USB paths with fake RFIC controllers and a fake
+# libusb transaction. This executable never discovers or opens hardware.
+option(BUILD_TUNING_MODE_TESTS "Build the tuning capability tests outside the regression suite" OFF)
+if(BUILD_TUNING_MODE_TESTS OR
+   (TEST_REGRESSION AND TEST_LIBBLADERF AND UNIX AND ENABLE_BACKEND_LIBUSB AND BUILD_AD936X))
+    if(NOT UNIX OR NOT ENABLE_BACKEND_LIBUSB OR NOT BUILD_AD936X)
+        message(FATAL_ERROR "Tuning mode tests require POSIX, libusb and AD936x support")
+    endif()
+    set(TUNING_TEST_SOURCE ${LIBBLADERF_SOURCE})
+    list(REMOVE_ITEM TUNING_TEST_SOURCE
+        src/backend/usb/libusb.c
+        src/board/bladerf2/rfic_host.c
+        src/board/bladerf2/rfic_fpga.c)
+    add_executable(test_tuning_modes tests/tuning_modes.c ${TUNING_TEST_SOURCE})
+    target_link_libraries(test_tuning_modes ${LIBBLADERF_LIBS})
+    enable_testing()
+    add_test(NAME tuning_modes COMMAND test_tuning_modes)
+
+    set(NIOS_PLATFORMS_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../../../hdl/fpga/platforms)
+    set(NIOS_TEST_DIR ${NIOS_PLATFORMS_DIR}/common/bladerf/software/bladeRF_nios/src)
+    foreach(mode host both)
+        add_executable(test_nios_tuning_${mode}
+            tests/nios_tuning_modes.c ${NIOS_TEST_DIR}/pkt_16x64.c)
+        target_include_directories(test_nios_tuning_${mode} PRIVATE
+            ${NIOS_TEST_DIR}
+            ${NIOS_PLATFORMS_DIR}/bladerf-micro/software/bladeRF_nios/src)
+        target_compile_definitions(test_nios_tuning_${mode} PRIVATE
+            BLADERF_NIOS_PC_SIMULATION BOARD_BLADERF_MICRO)
+        if(mode STREQUAL "both")
+            target_compile_definitions(test_nios_tuning_${mode} PRIVATE BLADERF_NIOS_LIBAD936X)
+        endif()
+        add_test(NAME nios_tuning_${mode} COMMAND test_nios_tuning_${mode})
+    endforeach()
+endif()
