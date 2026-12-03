@@ -1,0 +1,133 @@
+#!/usr/bin/env python3
+#
+# This file is part of the bladeRF project:
+#   http://www.github.com/nuand/bladeRF
+#
+# Copyright (C) 2026 Nuand LLC
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in
+# all copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+# THE SOFTWARE.
+
+"""Exercise the batch driver with a recording single-image build."""
+
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import time
+import unittest
+
+
+WORKER = """#!/usr/bin/env python3
+import json, os, signal, subprocess, sys, time
+from pathlib import Path
+
+if sys.argv[1:] == ['--child']:
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    Path('child-started').touch()
+    time.sleep(5)
+    Path('orphan-finished').touch()
+    sys.exit(0)
+
+args = sys.argv[1:]
+name = '-'.join(args[args.index(flag) + 1] for flag in ('-b', '-r', '-s'))
+Path(name + '.json').write_text(json.dumps(args))
+print(name, flush=True)
+if os.getenv('CHECK_PARALLEL'):
+    deadline = time.monotonic() + 10
+    while len(list(Path('.').glob('*.json'))) < int(os.environ['CHECK_PARALLEL']):
+        if time.monotonic() >= deadline:
+            sys.exit('release image workers did not start together')
+        time.sleep(0.02)
+if os.getenv('HOSTED_FAILURE'):
+    if name == os.environ['HOSTED_FAILURE']:
+        sys.exit(7)
+    time.sleep(0.2)
+    Path(name + '.done').touch()
+if os.getenv('FAIL_IMAGE'):
+    if name == 'bladeRF-hosted-40':
+        subprocess.run([sys.executable, __file__, '--child'])
+    elif name == os.environ['FAIL_IMAGE']:
+        deadline = time.monotonic() + 8
+        while not Path('child-started').exists() and time.monotonic() < deadline:
+            time.sleep(0.02)
+        sys.exit(7)
+    else:
+        time.sleep(6)
+"""
+
+
+class BuildAll(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.directory = Path(temp.name)
+        self.driver = self.directory / 'driver'
+        shutil.copy(Path(__file__).with_name('build_bladerf.sh'), self.driver)
+        worker = self.directory / 'build_bladerf.sh'
+        worker.write_text(WORKER)
+        worker.chmod(0o755)
+
+    def build(self, *args, **env):
+        return subprocess.run([str(self.driver), *args], cwd=self.directory,
+                              env=dict(os.environ, **env), timeout=12,
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                              universal_newlines=True)
+
+    def test_all_images_and_options(self):
+        options = ['-k', '-D', '-S', '3', '-a', 'probe with spaces.stp']
+        expected = {'{}-{}-{}'.format(board, revision, size)
+                    for revision in ('hosted', 'adsb')
+                    for board, sizes in (('bladeRF', ('40', '115')),
+                                         ('bladeRF-micro', ('A4', 'A5', 'A9')))
+                    for size in sizes}
+        expected.update(('bladeRF-micro-foxhunt-A4', 'bladeRF-micro-foxhunt-A9',
+                         'bladeRF-micro-wlan-A9'))
+        result = self.build('--all', *options, CHECK_PARALLEL=str(len(expected)))
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual({f.stem for f in self.directory.glob('*.json')}, expected)
+        for image in expected:
+            args = json.loads((self.directory / (image + '.json')).read_text())
+            self.assertEqual(args[6:], options)
+            log = self.directory / 'build_logs' / (image + '.log')
+            self.assertIn(image, log.read_text())
+
+    def test_first_failure_stops_other_builds(self):
+        result = self.build('--all', FAIL_IMAGE='bladeRF-micro-foxhunt-A9')
+        self.assertEqual(result.returncode, 7, result.stdout)
+        self.assertIn('bladeRF-micro-foxhunt-A9', result.stdout)
+        self.assertTrue((self.directory / 'child-started').exists())
+        time.sleep(5)
+        self.assertFalse((self.directory / 'orphan-finished').exists())
+
+    def test_hosted_finishes_remaining_images_and_returns_one(self):
+        result = self.build('-H', HOSTED_FAILURE='bladeRF-micro-hosted-A5')
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertEqual(len(list(self.directory.glob('*.done'))), 4)
+
+    def test_conflicting_selection(self):
+        for args in (('--all', '-H'), ('-s', '115', '--all'), ('--jobs', '2')):
+            with self.subTest(args=args):
+                self.assertNotEqual(self.build(*args).returncode, 0)
+                self.assertFalse(list(self.directory.glob('*.json')))
+
+
+if __name__ == '__main__':
+    unittest.main()
