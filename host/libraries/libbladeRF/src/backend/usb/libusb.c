@@ -1485,6 +1485,10 @@ static int lusb_stream(void *driver, struct bladerf_stream *stream,
         status = libusb_handle_events_timeout_completed(
             lusb->context, &tv, &stream_data->completed);
 
+        if (status == LIBUSB_ERROR_TIMEOUT) {
+            status = 0;
+            continue;
+        }
         if (status < 0 && status != LIBUSB_ERROR_INTERRUPTED) {
             log_warning("unexpected value from events processing: "
                         "%d: %s\n", status, libusb_error_name(status));
