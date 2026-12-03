@@ -60,6 +60,7 @@ architecture adsb_bladerf of bladerf is
     signal xb_gpio_dir      : std_logic_vector(31 downto 0) ;
 
     signal correction_rx_phase_gain :  std_logic_vector(31 downto 0);
+    signal correction_rx_phase_gain_rxclk : std_logic_vector(31 downto 0);
     signal correction_tx_phase_gain :  std_logic_vector(31 downto 0);
 
     signal i2c_scl_in       : std_logic ;
@@ -165,8 +166,8 @@ architecture adsb_bladerf of bladerf is
 
 begin
 
-    correction_rx_phase <= signed(correction_rx_phase_gain(31 downto 16));
-    correction_rx_gain  <= signed(correction_rx_phase_gain(15 downto 0));
+    correction_rx_phase <= signed(correction_rx_phase_gain_rxclk(31 downto 16));
+    correction_rx_gain  <= signed(correction_rx_phase_gain_rxclk(15 downto 0));
     correction_valid <= '1';
 
 
@@ -186,6 +187,19 @@ begin
       ) ;
 
     -- Cross domain synchronizer chains
+    U_rx_correction_sync : entity work.handshake_sync
+      generic map (
+        DATA_WIDTH   => correction_rx_phase_gain'length,
+        RESET_VALUE  => 4096
+      ) port map (
+        source_reset => sys_rst_80M,
+        source_clock => \80MHz\,
+        source_data  => correction_rx_phase_gain,
+        dest_reset   => rx_reset,
+        dest_clock   => rx_clock,
+        dest_data    => correction_rx_phase_gain_rxclk
+      ) ;
+
     U_usb_speed : entity work.synchronizer
       generic map (
         RESET_LEVEL         =>  '0'
@@ -279,6 +293,7 @@ begin
       ) ;
 
     -- RX sample fifo
+    rx_sample_fifo.aclr <= not pclk_rx_enable ;
     rx_sample_fifo.wclock <= rx_clock ;
     rx_sample_fifo.rclock <= fx3_pclk_pll ;
     rx_sample_fifo.wdata <= fifo_data ;
@@ -301,7 +316,7 @@ begin
       );
 
     -- RX meta fifo
-    rx_meta_fifo.aclr <= rx_reset ;
+    rx_meta_fifo.aclr <= not pclk_rx_enable ;
     rx_meta_fifo.wclock <= rx_clock ;
     rx_meta_fifo.rclock <= fx3_pclk_pll ;
     U_rx_meta_fifo : entity work.rx_meta_fifo
@@ -334,6 +349,7 @@ begin
         usb_speed           =>  usb_speed,
 
         meta_enable         =>  meta_en_fx3,
+        packet_enable       =>  '0',
         rx_enable           =>  pclk_rx_enable,
         tx_enable           =>  open,
 
@@ -593,7 +609,17 @@ begin
         fx3_ctl(i) <= fx3_ctl_out(i) when fx3_ctl_oe(i) = '1' else 'Z';
     end generate ;
 
-    fx3_ctl_in <= fx3_ctl ;
+    generate_fx3_ctl_in_synch: for i in fx3_ctl'range generate
+        U_fx3_ctl_in_sync : entity work.synchronizer
+          generic map (
+            RESET_LEVEL =>  '0'
+          ) port map (
+            reset               =>  sys_rst_sync,
+            clock               =>  fx3_pclk_pll,
+            async               =>  fx3_ctl(i),
+            sync                =>  fx3_ctl_in(i)
+          );
+    end generate generate_fx3_ctl_in_synch;
 
     command_serial_in <= fx3_uart_txd when sys_rst_80M = '0' else '1' ;
     fx3_uart_rxd <= command_serial_out when sys_rst_80M = '0' else 'Z' ;
@@ -673,26 +699,21 @@ begin
     nios_gpio.i.nios_ss_n <= nios_ss_n;
     nios_gpio.i.xb_mode2  <= nios_gpio.o.xb_mode;
 
-    dac_cs_selection : process(all)
+    dac_sclk    <= nios_sclk;
+    dac_sdi     <= nios_sdio;
+    nios_sdo    <= dac_sdo;
+    xb_gpio_dir <= nios_xb_gpio_dir;
+
+    dac_cs_selection : process(sys_rst_80M, \80MHz\)
     begin
-        dac_sclk <= nios_sclk ;
-        dac_sdi <= nios_sdio ;
-        nios_sdo <= dac_sdo ;
-        if( nios_gpio.o.xb_mode = "00" ) then
-            xb_gpio_dir <= nios_xb_gpio_dir(31 downto 0);
-            dac_csx <= nios_ss_n(0);
-        elsif( nios_gpio.o.xb_mode = "10" ) then
-            xb_gpio_dir <= nios_xb_gpio_dir(31 downto 0);
-            if (nios_ss_n(1 downto 0) = "10") then --
-                dac_csx <= '0';
-            elsif (nios_ss_n(1 downto 0) = "01") then
+        if sys_rst_80M = '1' then
+            dac_csx <= '1';
+        elsif rising_edge(\80MHz\) then
+            if nios_gpio.o.xb_mode = "10" and nios_ss_n /= "10" then
                 dac_csx <= '1';
             else
-                dac_csx <= '1';
+                dac_csx <= nios_ss_n(0);
             end if;
-        else
-            xb_gpio_dir <= nios_xb_gpio_dir(31 downto 0)  ;
-            dac_csx <= nios_ss_n(0) ;
         end if;
     end process;
 
@@ -728,7 +749,14 @@ begin
     lms_rx_v                <= nios_gpio.o.lms_rx_v;
 
     -- CTS and the SPI CSx are tied to the same signal.  When we are in reset, allow for SPI accesses
-    fx3_uart_cts            <= '1' when sys_rst_sync = '0' else 'Z'  ;
+    set_fx3_uart_cts : process(sys_rst_sync, fx3_pclk_pll) is
+    begin
+        if (sys_rst_sync = '1') then
+            fx3_uart_cts <= 'Z';
+        elsif (rising_edge(fx3_pclk_pll)) then
+            fx3_uart_cts <= '1';
+        end if;
+    end process set_fx3_uart_cts;
 
     exp_spi_clock           <= nios_sclk when ( nios_ss_n(1 downto 0) = "01" ) else '0' ;
     exp_spi_mosi            <= nios_sdio when ( nios_ss_n(1 downto 0) = "01" ) else '0' ;
