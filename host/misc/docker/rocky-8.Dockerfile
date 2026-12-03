@@ -75,4 +75,5 @@ RUN cd /root/bladeRF/ \
     ../ \
  && make -j${parallel} \
  && make install \
- && ldconfig 
+ && echo /usr/local/lib64 > /etc/ld.so.conf.d/usr-local-lib64.conf \
+ && ldconfig
