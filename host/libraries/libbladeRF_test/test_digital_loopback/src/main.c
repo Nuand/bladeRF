@@ -583,6 +583,8 @@ int main(int argc, char *argv[])
     size_t max_count                      = 0;
 
     struct bladerf *dev;
+    bool restore_routes = false;
+    bool tx_enabled = false, rx_enabled = false;
     bladerf_loopback loopback;
     bladerf_rx_mux rx_mux;
     struct rx_buffer_state rx_state;
@@ -742,16 +744,14 @@ int main(int argc, char *argv[])
         bitmode, BUFFER_SIZE, NUM_TRANSFERS, &rx_state);
     if (status < 0) {
         log_error("bladerf_init_stream(): %s\n", bladerf_strerror(status));
-        bladerf_close(dev);
-        return -1;
+        goto error;
     }
 
     status = configure_module(dev, BLADERF_RX, sample_rate);
     if (status < 0) {
         log_error("configure_module(BLADERF_RX): %s\n",
                   bladerf_strerror(status));
-        bladerf_close(dev);
-        return -1;
+        goto error;
     }
 
     /******************************************************************************
@@ -772,36 +772,33 @@ int main(int argc, char *argv[])
         bitmode, BUFFER_SIZE, NUM_TRANSFERS, &tx_state);
     if (status < 0) {
         log_error("bladerf_init_stream(): %s\n", bladerf_strerror(status));
-        bladerf_close(dev);
-        return -1;
+        goto error;
     }
 
     status = configure_module(dev, BLADERF_TX, sample_rate);
     if (status < 0) {
         log_error("configure_module(BLADERF_TX): %s\n",
                   bladerf_strerror(status));
-        bladerf_close(dev);
-        return -1;
+        goto error;
     }
 
     /******************************************************************************
     * Loopback configuration
     ******************************************************************************/
 
+    restore_routes = true;
     // Default: disable loopback mode
     status = bladerf_set_loopback(dev, BLADERF_LB_NONE);
     if (status < 0) {
         log_error("bladerf_set_loopback(): %s\n", bladerf_strerror(status));
-        bladerf_close(dev);
-        return -1;
+        goto error;
     }
 
     // Default: baseband mux
     status = bladerf_set_rx_mux(dev, BLADERF_RX_MUX_BASEBAND);
     if (status < 0) {
         log_error("bladerf_set_rx_mux(): %s\n", bladerf_strerror(status));
-        bladerf_close(dev);
-        return -1;
+        goto error;
     }
 
     switch (test_loopback_mode) {
@@ -810,8 +807,7 @@ int main(int argc, char *argv[])
             if (status < 0) {
                 log_error("bladerf_set_loopback(): %s\n",
                           bladerf_strerror(status));
-                bladerf_close(dev);
-                return -1;
+                goto error;
             }
             break;
 
@@ -820,8 +816,7 @@ int main(int argc, char *argv[])
             if (status < 0) {
                 log_error("bladerf_set_rx_mux(): %s\n",
                           bladerf_strerror(status));
-                bladerf_close(dev);
-                return -1;
+                goto error;
             }
             break;
 
@@ -830,20 +825,21 @@ int main(int argc, char *argv[])
             if (status < 0) {
                 log_error("bladerf_set_loopback(): %s\n",
                           bladerf_strerror(status));
-                bladerf_close(dev);
-                return -1;
+                goto error;
             }
             break;
     }
 
     if (signal(SIGINT, handler) == SIG_ERR) {
         perror("signal()");
-        return -1;
+        status = 1;
+        goto error;
     }
 
     if (signal(SIGTERM, handler) == SIG_ERR) {
         perror("signal()");
-        return -1;
+        status = 1;
+        goto error;
     }
 
     /******************************************************************************
@@ -856,12 +852,14 @@ int main(int argc, char *argv[])
         goto error;
     }
 
+    tx_enabled = true;
     status = bladerf_enable_module(dev, BLADERF_CHANNEL_RX(0), true);
     if (status < 0) {
         log_error("bladerf_enable_module(RX): %s\n", bladerf_strerror(status));
         goto error;
     }
 
+    rx_enabled = true;
     status = THREAD_CREATE(&rx_thread, rx_streamer, rx_stream);
     if (status != THREAD_SUCCESS) {
         log_error("THREAD_CREATE(RX): %s\n", strerror(status));
@@ -893,33 +891,30 @@ int main(int argc, char *argv[])
              good_count + bad_count,
              100.0 * ((double)good_count) / ((double)(good_count + bad_count)));
 
-    bladerf_deinit_stream(tx_stream);
-    tx_stream = NULL;
-    bladerf_deinit_stream(rx_stream);
-    rx_stream = NULL;
-
-    status = bladerf_enable_module(dev, BLADERF_CHANNEL_TX(0), false);
-    if (status < 0) {
-        log_error("bladerf_enable_module(): %s\n", bladerf_strerror(status));
-        goto error;
-    }
-
-    status = bladerf_enable_module(dev, BLADERF_CHANNEL_RX(0), false);
-    if (status < 0) {
-        log_error("bladerf_enable_module(): %s\n", bladerf_strerror(status));
-        goto error;
-    }
-
-    CHECK_STATUS(bladerf_set_loopback(dev, loopback));
-    CHECK_STATUS(bladerf_set_rx_mux(dev, rx_mux));
     status = tx_status != 0 || rx_status != 0 || bad_count != 0 ||
              good_count == 0 || (max_count > 0 && good_count < max_count);
-    bladerf_close(dev);
-    return status;
 
 error:
     bladerf_deinit_stream(tx_stream);
     bladerf_deinit_stream(rx_stream);
+    if (tx_enabled && bladerf_enable_module(dev, BLADERF_CHANNEL_TX(0), false) != 0) {
+        log_error("Failed to disable TX during cleanup\n");
+        status = 1;
+    }
+    if (rx_enabled && bladerf_enable_module(dev, BLADERF_CHANNEL_RX(0), false) != 0) {
+        log_error("Failed to disable RX during cleanup\n");
+        status = 1;
+    }
+    if (restore_routes) {
+        if (bladerf_set_loopback(dev, loopback) != 0) {
+            log_error("Failed to restore the loopback mode\n");
+            status = 1;
+        }
+        if (bladerf_set_rx_mux(dev, rx_mux) != 0) {
+            log_error("Failed to restore the RX mux\n");
+            status = 1;
+        }
+    }
     bladerf_close(dev);
-    return 1;
+    return status != 0;
 }

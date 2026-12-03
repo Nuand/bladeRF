@@ -464,6 +464,8 @@ static unsigned int startup_cleanup_case(unsigned int failure, bool check_routes
     fail_thread = failure;
     created_count = joined_count = close_count = rx_backend_calls = tx_backend_calls = 0;
     deinit_count = deinit_mask = 0;
+    const bool restore_routes = true;
+    bool tx_enabled = false, rx_enabled = false;
     const bladerf_rx_mux rx_mux = BLADERF_RX_MUX_12BIT_COUNTER;
     const bladerf_loopback loopback = BLADERF_LB_FIRMWARE;
     active_mux = BLADERF_RX_MUX_DIGITAL_LOOPBACK;

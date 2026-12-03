@@ -48,7 +48,7 @@ file(READ ${LOOPBACK_MAIN} LOOPBACK_SOURCE)
 string(FIND "${LOOPBACK_SOURCE}" "    status = bladerf_enable_module(dev, BLADERF_CHANNEL_TX(0), true);" LOOPBACK_START)
 string(FIND "${LOOPBACK_SOURCE}" "    log_info(\"Loopback test running." LOOPBACK_RUNNING)
 string(FIND "${LOOPBACK_SOURCE}" "\nerror:\n" LOOPBACK_ERROR REVERSE)
-string(FIND "${LOOPBACK_SOURCE}" "    return 1;" LOOPBACK_RETURN REVERSE)
+string(FIND "${LOOPBACK_SOURCE}" "    return status != 0;" LOOPBACK_RETURN REVERSE)
 if(LOOPBACK_START LESS 0 OR LOOPBACK_RUNNING LESS LOOPBACK_START OR
    LOOPBACK_ERROR LESS LOOPBACK_RUNNING OR LOOPBACK_RETURN LESS LOOPBACK_ERROR)
     message(FATAL_ERROR "Loopback startup fixture source range is invalid")
