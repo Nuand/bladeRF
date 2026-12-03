@@ -7,36 +7,7 @@
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 
-# Initialize and update submodules if needed
-echo "Checking and initializing submodules..."
-cd "$PROJECT_ROOT"
-if [ -f .gitmodules ]; then
-    # Initialize submodules if not already initialized
-    git submodule init
-
-    # Update submodules to ensure they're checked out
-    git submodule update
-
-    echo "Submodules initialized and updated."
-fi
-cd "$SCRIPT_DIR"
-
-cleanup() {
-    # Prevent recursive cleanup calls
-    trap '' INT TERM HUP
-
-    echo "Cleaning up and terminating builds..."
-    if [ -n "${build_pids[*]}" ]; then
-        for pid in "${build_pids[@]}"; do
-            pkill -P $pid 2>/dev/null || true
-        done
-    fi
-
-    exit 1
-}
-
-# Set up trap to catch Ctrl+C and other termination signals
-trap cleanup INT TERM HUP
+cd "$SCRIPT_DIR" || exit 1
 
 function print_boards() {
     echo "Supported boards:"
@@ -70,6 +41,8 @@ function usage()
     echo "    -s <size>             FPGA size"
     echo "    -a <stp>              SignalTap STP file"
     echo "    -H                    Build all hosted configurations"
+    echo "    --all                 Build the 13 hosted, ADS-B, foxhunt and WiPHY images in parallel;"
+    echo "                          stop all builds on the first failure (see build_logs/)"
     echo "    -f                    Force SignalTap STP insertion by temporarily enabling"
     echo "                          the TalkBack feature of Quartus (required for Web Edition)."
     echo "                          The previous setting will be restored afterward."
@@ -166,7 +139,10 @@ flow="full"
 seed="1"
 omit_date=false
 
-while getopts ":ckb:r:s:a:fn:l:S:DhH" opt; do
+build_all=0
+worker_options=()
+
+while getopts ":ckb:r:s:a:fn:l:S:DhH-:" opt; do
     case $opt in
         c)
             clear_work_dir=1
@@ -190,7 +166,15 @@ while getopts ":ckb:r:s:a:fn:l:S:DhH" opt; do
 
         a)
             echo "STP: $OPTARG"
-            stp=$(readlink -f $OPTARG)
+            stp=$(readlink -f "$OPTARG")
+            ;;
+
+        -)
+            if [[ $OPTARG != all ]]; then
+                echo "Unrecognized option: --$OPTARG" >&2
+                exit 1
+            fi
+            build_all=1
             ;;
 
         H)
@@ -233,44 +217,84 @@ while getopts ":ckb:r:s:a:fn:l:S:DhH" opt; do
             exit 1
             ;;
     esac
+    case $opt in
+        a|n|l|S) worker_options+=("-$opt" "$OPTARG") ;;
+        c|k|f|D) worker_options+=("-$opt") ;;
+    esac
 done
 
-if [ "$build_hosted" == "1" ]; then
-    mkdir -p build_logs
-    build_pids=()
-    hosted_options=()
+if (( build_all )) && { [[ -n $build_hosted$board$rev$size ]] || (( OPTIND <= $# )); }; then
+    echo "--all cannot be combined with another image selection" >&2
+    exit 1
+fi
 
-    if [ "$clear_work_dir" == "0" ]; then
-        hosted_options=(-k)
+if [[ -z ${BLADERF_BATCH_WORKER:-} && -f "$PROJECT_ROOT/.gitmodules" ]]; then
+    git -C "$PROJECT_ROOT" submodule update --init || exit 1
+fi
+
+if (( build_all )) || [[ $build_hosted == 1 ]]; then
+    images=(bladeRF/hosted/{40,115} bladeRF-micro/hosted/{A4,A5,A9})
+    if (( build_all )); then
+        images+=(bladeRF/adsb/{40,115} bladeRF-micro/adsb/{A4,A5,A9}
+                 bladeRF-micro/foxhunt/{A4,A9} bladeRF-micro/wlan/A9)
+    else
+        worker_options=()
+        if [[ $clear_work_dir == 0 ]]; then
+            worker_options=(-k)
+        fi
     fi
 
-    echo "Starting parallel builds for all hosted configurations..."
-    for config in "bladeRF 40" "bladeRF 115" "bladeRF-micro A4" "bladeRF-micro A5" "bladeRF-micro A9"; do
-        read -r board size <<< "$config"
-        log_file="build_logs/$board-hosted-$size.log"
-        "$0" "${hosted_options[@]}" -b "$board" -r hosted -s "$size" > "$log_file" 2>&1 &
-        build_pids+=($!)
-        echo " → $board $size (PID: ${build_pids[-1]})"
+    mkdir -p build_logs || exit 1
+    declare -A builds
+    cancel_builds() {
+        (( ${#builds[@]} )) || return 0
+        trap '' INT TERM HUP
+        local pids=("${!builds[@]}")
+        kill -TERM -- "${pids[@]/#/-}" 2>/dev/null || true
+        sleep 1
+        kill -KILL -- "${pids[@]/#/-}" 2>/dev/null || true
+        wait
+    }
+    # Give each worker and its Quartus subprocesses their own process group.
+    set -m
+    trap cancel_builds EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    trap 'exit 129' HUP
+    export BLADERF_BATCH_WORKER=1
+    unset MAKEFLAGS MFLAGS GNUMAKEFLAGS
+    for image in "${images[@]}"; do
+        IFS=/ read -r board rev size <<< "$image"
+        log="build_logs/${image//\//-}.log"
+        echo "Building $image ($log)"
+        "$SCRIPT_DIR/build_bladerf.sh" -b "$board" -r "$rev" -s "$size" \
+            "${worker_options[@]}" > "$log" 2>&1 &
+        builds[$!]=$log
     done
 
-    echo "Waiting for ${#build_pids[@]} builds to complete..."
-
-    # Monitor build processes
     failed=0
-    for pid in "${build_pids[@]}"; do
-        if ! wait "$pid"; then
-            failed=1
+    while (( ${#builds[@]} )); do
+        for pid in "${!builds[@]}"; do
+            if kill -0 "$pid" 2>/dev/null; then
+                continue
+            fi
+            if wait "$pid"; then
+                echo "PASS ${builds[$pid]}"
+            else
+                failed=$?
+                echo "FAIL ${builds[$pid]} (exit $failed)" >&2
+                if (( build_all )); then
+                    exit "$failed"
+                fi
+                failed=1
+            fi
+            unset 'builds[$pid]'
+        done
+        if (( ${#builds[@]} )); then
+            sleep 0.1
         fi
     done
-
-    if [ "$failed" -ne 0 ]; then
-        echo "One or more builds failed. Check build_logs directory for details."
-        cleanup
-        exit 1
-    fi
-
-    echo "All hosted builds completed successfully!"
-    exit 0
+    exit "$failed"
 fi
 
 if [ "$board" == "" ]; then
