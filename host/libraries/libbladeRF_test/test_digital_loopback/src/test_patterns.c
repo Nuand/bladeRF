@@ -27,6 +27,8 @@
 #include "helpers/timeout.h"
 
 static unsigned int rx_backend_calls, tx_backend_calls;
+static bool idle_rfic_tx, rx_module_started;
+static unsigned int shutdown_mask;
 static int test_stream(struct bladerf_stream *stream,
                         bladerf_channel_layout layout);
 #define bladerf_stream(...) test_stream(__VA_ARGS__)
@@ -299,6 +301,10 @@ static unsigned int startup_cleanup_case(unsigned int fail_thread, bool check_ro
 
 int main(int argc, char **argv)
 {
+    if (argc == 2 && strcmp(argv[1], "--rfic-start-timeout") == 0) {
+        idle_rfic_tx = true;
+        return startup_cleanup_case(0, false);
+    }
     if (argc == 2 && strcmp(argv[1], "--restore-routing") == 0) {
         return startup_cleanup_case(1, true) + startup_cleanup_case(2, true);
     }
@@ -411,8 +417,22 @@ static int enable_test_module(struct bladerf *device, bladerf_channel channel,
                                bool enable)
 {
     (void)device;
-    (void)channel;
-    (void)enable;
+    if (channel == BLADERF_CHANNEL_RX(0) && enable) {
+        rx_module_started = true;
+    }
+    return 0;
+}
+
+static inline int stop_test_stream(struct bladerf_stream *stream, void *buffer)
+{
+    if (buffer != BLADERF_STREAM_SHUTDOWN) {
+        return BLADERF_ERR_INVAL;
+    }
+    if (stream == expected_rx) {
+        shutdown_mask |= 1;
+    } else if (stream == expected_tx) {
+        shutdown_mask |= 2;
+    }
     return 0;
 }
 
@@ -439,6 +459,7 @@ static inline void deinit_test_stream(struct bladerf_stream *stream)
 #define THREAD_CREATE(...) create_test_thread(__VA_ARGS__)
 #define THREAD_JOIN(...) join_test_thread(__VA_ARGS__)
 #define bladerf_enable_module(...) enable_test_module(__VA_ARGS__)
+#define bladerf_submit_stream_buffer_nb(...) stop_test_stream(__VA_ARGS__)
 #define bladerf_close(...) close_test_device(__VA_ARGS__)
 #define bladerf_deinit_stream(...) deinit_test_stream(__VA_ARGS__)
 
@@ -472,6 +493,9 @@ static unsigned int startup_cleanup_case(unsigned int failure, bool check_routes
     active_loopback = BLADERF_LB_NONE;
     expected_rx = rx_stream;
     expected_tx = tx_stream;
+    if (idle_rfic_tx) {
+        tx_state.lb_mode = LOOPBACK_RFIC;
+    }
     closed_with_unjoined_threads = false;
 #include "loopback_startup.inc"
     const unsigned int joined_before_cleanup = joined_count;
@@ -489,6 +513,13 @@ static unsigned int startup_cleanup_case(unsigned int failure, bool check_routes
     if (failure == 0) {
         passed = status == 0 && close_count == 0 && created_count == 2 &&
                  rx_backend_calls == 1 && tx_backend_calls == 1 && deinit_count == 0;
+    }
+    if (idle_rfic_tx) {
+        passed = status == BLADERF_ERR_TIMEOUT && !rx_module_started &&
+                 shutdown_mask == 3 && rx_backend_calls == 1 &&
+                 tx_backend_calls == 1 && joined_count == 2;
+        printf("RFIC idle TX status=%d RX started=%u shutdown mask=%u\n",
+               status, rx_module_started, shutdown_mask);
     }
     printf("startup cleanup fail_thread=%u created=%u joined_at_branch_exit=%u "
            "rx_backend=%u tx_backend=%u deinit=%u passed=%u\n", failure, created_count,

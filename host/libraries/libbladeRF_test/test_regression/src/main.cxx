@@ -1262,6 +1262,25 @@ TEST_F(hil, fpga_reload) {
     }
 }
 
+TEST_F(hil, DISABLED_rfic_cold_start) {
+    ASSERT_NE(nullptr, fpga_image);
+    for (size_t index = 0; index < devices.size(); ++index) {
+        SCOPED_TRACE(serials[index]);
+        const std::string identifier = "*:serial=" + serials[index];
+        for (const auto image : {fpga_image, fpga_restore}) {
+            ASSERT_EQ(0, bladerf_load_fpga(devices[index], image));
+            bladerf_close(devices[index]);
+            devices[index] = nullptr;
+            const std::string command = "BLADERF_DEFAULT_TUNING_MODE=host "
+                "timeout --kill-after=5 30 " + shell_quote(BLADERF_TEST_DIGITAL_LOOPBACK) +
+                " -l rfic -c 20000000 -d " + shell_quote(identifier);
+            const int result = std::system(command.c_str());
+            ASSERT_EQ(0, bladerf_open(&devices[index], identifier.c_str()));
+            EXPECT_EQ(0, result) << image;
+        }
+    }
+}
+
 #ifdef BLADERF_TEST_FSK
 TEST_F(hil, fsk_link) {
     for (auto &device : devices) {
