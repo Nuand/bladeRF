@@ -4768,6 +4768,14 @@ TEST_P(verify, rx_timestamp_tb) {
 // Synthesis
 // ===============================
 
+#if defined(BLADERF_TEST_PYTHON) && !defined(_WIN32)
+TEST(build_bladerf, all) {
+    const auto command = shell_quote(BLADERF_TEST_PYTHON) +
+        " -B " BLADERF_QUARTUS_DIR "test_build_all.py";
+    EXPECT_EQ(0, std::system(command.c_str()));
+}
+#endif
+
 const std::vector<std::tuple<std::string, std::string, std::string>> fpga_images_defaults = {
     {"bladeRF",         "hosted",       "40"},
     {"bladeRF",         "hosted",       "115"},
