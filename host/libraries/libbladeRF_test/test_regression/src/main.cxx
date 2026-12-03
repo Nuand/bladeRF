@@ -3416,6 +3416,10 @@ TEST(TEST_LIBBLADERF, parse) {
 }
 
 #ifdef BLADERF_TEST_BOOTLOADER_HANDOFF
+TEST(TEST_LIBBLADERF, updater_versions) {
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_BOOTLOADER_HANDOFF "\" --versions"));
+}
+
 TEST(TEST_LIBBLADERF, bootloader_handoff) {
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_BOOTLOADER_HANDOFF "\""));
 }
