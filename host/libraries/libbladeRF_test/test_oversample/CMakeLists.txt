@@ -4,8 +4,7 @@ project(libbladeRF_test_oversample C)
 set(INCLUDES
     ${libbladeRF_SOURCE_DIR}/include
     ${CMAKE_CURRENT_SOURCE_DIR}/../common/include
-    ${CMAKE_CURRENT_SOURCE_DIR}/../../../common/include
-    ${CMAKE_CURRENT_SOURCE_DIR}/../../../common/include/windows
+    ${BLADERF_HOST_COMMON_INCLUDE_DIRS}
 )
 if(MSVC)
     set(INCLUDES ${INCLUDES} ${MSVC_C99_INCLUDES})
