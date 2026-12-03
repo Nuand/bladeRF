@@ -46,6 +46,7 @@ enum loopback_mode { LOOPBACK_FW, LOOPBACK_FPGA, LOOPBACK_RFIC };
 
 struct tx_buffer_state {
     struct bladerf_stream *rx_stream;
+    bool awaiting_rx_enable;
     void **buffers;
     unsigned int idx;
     unsigned int num;
@@ -138,6 +139,13 @@ void *tx_callback(struct bladerf *dev,
         return BLADERF_STREAM_SHUTDOWN;
     }
 
+    if (samples != NULL && state->awaiting_rx_enable) {
+        MUTEX_LOCK(&state->rx_stream->lock);
+        state->awaiting_rx_enable = false;
+        COND_BROADCAST(&state->rx_stream->stream_started);
+        MUTEX_UNLOCK(&state->rx_stream->lock);
+    }
+
     buf = samples;
     if (buf == NULL) {
         buf = state->buffers[state->idx];
@@ -206,28 +214,35 @@ void *tx_callback(struct bladerf *dev,
     return buf;
 }
 
+static int wait_for_start_signal(struct bladerf_stream *stream,
+                                 const struct timespec *deadline)
+{
+    unsigned int remaining;
+    int status = remaining_timeout_ms(deadline, &remaining);
+    if (status == 0) {
+        status = COND_TIMED_WAIT(&stream->stream_started, &stream->lock,
+                                 remaining);
+    }
+    if (status > 0) {
+        status = remaining_timeout_ms(deadline, &remaining);
+        if (status == 0) {
+            status = BLADERF_ERR_UNEXPECTED;
+        }
+    }
+    return status;
+}
+
 void *tx_streamer(void *context)
 {
     struct bladerf_stream *tx_stream = context;
     struct tx_buffer_state *state = tx_stream->user_data;
     struct bladerf_stream *rx_stream = state->rx_stream;
     struct timespec deadline;
-    unsigned int remaining;
     int status = populate_abs_timeout(&deadline, 1000);
 
     MUTEX_LOCK(&rx_stream->lock);
     while (rx_stream->state == STREAM_IDLE && status == 0) {
-        status = remaining_timeout_ms(&deadline, &remaining);
-        if (status == 0) {
-            status = COND_TIMED_WAIT(&rx_stream->stream_started,
-                                     &rx_stream->lock, remaining);
-        }
-    }
-    if (status > 0) {
-        status = remaining_timeout_ms(&deadline, &remaining);
-        if (status == 0) {
-            status = BLADERF_ERR_UNEXPECTED;
-        }
+        status = wait_for_start_signal(rx_stream, &deadline);
     }
     if (rx_stream->state != STREAM_RUNNING) {
         if (rx_stream->error_code != 0) {
@@ -250,7 +265,10 @@ void *tx_streamer(void *context)
     tx_status = status;
     if (status < 0) {
         log_error("tx bladerf_stream(): %s\n", bladerf_strerror(status));
+        MUTEX_LOCK(&rx_stream->lock);
         do_shutdown = true;
+        COND_BROADCAST(&rx_stream->stream_started);
+        MUTEX_UNLOCK(&rx_stream->lock);
         return NULL;
     }
 
@@ -485,22 +503,11 @@ void *rx_streamer(void *context)
     struct bladerf_stream *rx_stream = context;
     struct rx_buffer_state *state = rx_stream->user_data;
     struct timespec deadline;
-    unsigned int remaining;
     int status = populate_abs_timeout(&deadline, 1000);
 
     MUTEX_LOCK(&rx_stream->lock);
     while (!state->tx_thread_ready && !do_shutdown && status == 0) {
-        status = remaining_timeout_ms(&deadline, &remaining);
-        if (status == 0) {
-            status = COND_TIMED_WAIT(&rx_stream->stream_started,
-                                     &rx_stream->lock, remaining);
-        }
-    }
-    if (status > 0) {
-        status = remaining_timeout_ms(&deadline, &remaining);
-        if (status == 0) {
-            status = BLADERF_ERR_UNEXPECTED;
-        }
+        status = wait_for_start_signal(rx_stream, &deadline);
     }
     bool start = state->tx_thread_ready && !do_shutdown && status == 0;
     if (status != 0) {
@@ -853,13 +860,16 @@ int main(int argc, char *argv[])
     }
 
     tx_enabled = true;
-    status = bladerf_enable_module(dev, BLADERF_CHANNEL_RX(0), true);
-    if (status < 0) {
-        log_error("bladerf_enable_module(RX): %s\n", bladerf_strerror(status));
-        goto error;
+    tx_state.awaiting_rx_enable = tx_state.lb_mode == LOOPBACK_RFIC;
+    if (!tx_state.awaiting_rx_enable) {
+        status = bladerf_enable_module(dev, BLADERF_CHANNEL_RX(0), true);
+        if (status < 0) {
+            log_error("bladerf_enable_module(RX): %s\n", bladerf_strerror(status));
+            goto error;
+        }
+        rx_enabled = true;
     }
 
-    rx_enabled = true;
     status = THREAD_CREATE(&rx_thread, rx_streamer, rx_stream);
     if (status != THREAD_SUCCESS) {
         log_error("THREAD_CREATE(RX): %s\n", strerror(status));
@@ -882,6 +892,30 @@ int main(int argc, char *argv[])
     COND_BROADCAST(&rx_stream->stream_started);
     MUTEX_UNLOCK(&rx_stream->lock);
 
+    if (tx_state.lb_mode == LOOPBACK_RFIC) {
+        struct timespec deadline;
+        status = populate_abs_timeout(&deadline, 1000);
+        MUTEX_LOCK(&rx_stream->lock);
+        while (tx_state.awaiting_rx_enable && !do_shutdown && status == 0) {
+            status = wait_for_start_signal(rx_stream, &deadline);
+        }
+        if (status == 0 && tx_state.awaiting_rx_enable) {
+            status = BLADERF_ERR_UNEXPECTED;
+        }
+        MUTEX_UNLOCK(&rx_stream->lock);
+
+        if (status == 0) {
+            status = bladerf_enable_module(dev, BLADERF_CHANNEL_RX(0), true);
+            rx_enabled = status == 0;
+        }
+        if (status != 0) {
+            log_error("Starting RFIC loopback RX: %s\n", bladerf_strerror(status));
+            do_shutdown = true;
+            bladerf_submit_stream_buffer_nb(tx_stream, BLADERF_STREAM_SHUTDOWN);
+            bladerf_submit_stream_buffer_nb(rx_stream, BLADERF_STREAM_SHUTDOWN);
+        }
+    }
+
     log_info("Loopback test running. Press Ctrl-C to exit...\n");
 
     THREAD_JOIN(tx_thread, NULL);
@@ -891,7 +925,7 @@ int main(int argc, char *argv[])
              good_count + bad_count,
              100.0 * ((double)good_count) / ((double)(good_count + bad_count)));
 
-    status = tx_status != 0 || rx_status != 0 || bad_count != 0 ||
+    status = status != 0 || tx_status != 0 || rx_status != 0 || bad_count != 0 ||
              good_count == 0 || (max_count > 0 && good_count < max_count);
 
 error:
