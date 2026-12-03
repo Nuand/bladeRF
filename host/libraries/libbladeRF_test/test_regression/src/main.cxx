@@ -3525,6 +3525,10 @@ TEST(TEST_LIBBLADERF, sync_packed) {
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_SYNC_TS_REMAINING
                               "\" --packet-bounds"));
 }
+TEST(TEST_LIBBLADERF, packet_empty_transfers) {
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_SYNC_TS_REMAINING
+                             "\" --packet-empty-transfers"));
+}
 TEST(TEST_LIBBLADERF, sync_disconnect) {
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_SYNC_TS_REMAINING
                               "\" --buffer-deadline"));
