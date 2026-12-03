@@ -32,7 +32,7 @@ proc make_revision { rev } {
     if {$rev eq "hosted" && [string match 5CEBA4* $opts(part)]} {
         set_global_assignment -name FITTER_EFFORT "STANDARD FIT"
     }
-    if {$rev eq "hosted" && [string match 5CEBA5* $opts(part)]} {
+    if {$rev in {hosted foxhunt} && [string match 5CEBA5* $opts(part)]} {
         global lvds_rx
         foreach {first_bit lab_x} {8 36  12 40  20 45  24 48} {
             for {set bit $first_bit} {$bit < $first_bit + 4} {incr bit} {

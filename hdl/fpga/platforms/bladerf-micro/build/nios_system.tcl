@@ -678,6 +678,18 @@ set_interconnect_requirement {$system} {qsys_mm.enableEccProtection} {FALSE}
 set_interconnect_requirement {$system} {qsys_mm.insertDefaultSlave} {FALSE}
 
 if { $platform_revision == "foxhunt" } {
+    add_instance foxhunt_timer altera_avalon_timer
+    set_instance_parameter_value foxhunt_timer {fixedPeriod} {1}
+    set_instance_parameter_value foxhunt_timer {period} {1}
+    set_instance_parameter_value foxhunt_timer {periodUnits} {MSEC}
+    set_instance_parameter_value foxhunt_timer {snapshot} {0}
+    add_connection system_clock.clk foxhunt_timer.clk
+    add_connection system_clock.clk_reset foxhunt_timer.reset
+    add_connection nios2.irq foxhunt_timer.irq
+    set_connection_parameter_value nios2.irq/foxhunt_timer.irq irqNumber {11}
+    add_connection nios2.data_master foxhunt_timer.s1
+    set_connection_parameter_value nios2.data_master/foxhunt_timer.s1 baseAddress {0x9240}
+
     puts "Adding tone_generator..."
     add_instance tone_generator_0 tone_generator 1.0
     set_instance_parameter_value tone_generator_0 {ADDR_WIDTH} {2}

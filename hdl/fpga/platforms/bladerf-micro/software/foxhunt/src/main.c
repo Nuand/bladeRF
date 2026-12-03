@@ -28,6 +28,7 @@
 #include <string.h>
 #include <unistd.h>
 
+#include <sys/alt_alarm.h>
 #include "foxhunt.h"
 #include "morse.h"
 
@@ -38,6 +39,7 @@
 #define BLADERF_DEVICE_NAME "Foxhunt for the Nuand bladeRF 2.0 Micro"
 
 #define SAMPLERATE 768000
+#define TONE_CLOCK_HZ (2 * SAMPLERATE)
 
 #define MAX_MESSAGE_LENGTH 128
 #define MAX_TONE_COUNT 128
@@ -116,15 +118,14 @@ bool queue_running()
     return (queue_status() & 0x1);
 }
 
-/* dphase is 4096 / (f_clock / f_tone) */
-float const DPHASE_COEFF = 4096.0 / (float)SAMPLERATE;
+float const DPHASE_COEFF = 8192.0 / TONE_CLOCK_HZ;
 
 void queue_tone(unsigned int frequency, float duration)
 {
     uint32_t dur_clks;
     int32_t dphase;
 
-    dur_clks = __round_int((float)SAMPLERATE * duration);
+    dur_clks = __round_int(TONE_CLOCK_HZ * duration);
     dphase   = __round_int((float)frequency * DPHASE_COEFF);
 
     /* Spin until queue has room */
@@ -323,7 +324,11 @@ int main(void)
         rffe_csr_write(rffe_reg);
 #endif // BIASTEE
 
-            usleep(INTER_MESSAGE_GAP * 1e6);
+            uint32_t start = alt_nticks();
+            uint32_t gap_ticks = INTER_MESSAGE_GAP * alt_ticks_per_second();
+            while ((uint32_t)(alt_nticks() - start) < gap_ticks) {
+                usleep(1000);
+            }
         }
     }
 
