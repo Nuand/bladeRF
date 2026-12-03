@@ -556,7 +556,8 @@ static int handle_completed_mock(libusb_context *context, struct timeval *timeou
             return LIBUSB_ERROR_NO_MEM;
         }
         if (stop_without_callback) {
-            if (event_error == 0 || event_error == LIBUSB_ERROR_INTERRUPTED) {
+            if (event_error == 0 || event_error == LIBUSB_ERROR_INTERRUPTED ||
+                event_error == LIBUSB_ERROR_TIMEOUT) {
                 bladerf_submit_stream_buffer(active_stream,
                                               BLADERF_STREAM_SHUTDOWN, 0);
             }
@@ -853,7 +854,9 @@ int main(int argc, char **argv)
         return failures != 0;
     }
     if (argc == 2 && (strcmp(argv[1], "--event-failures") == 0 ||
-                     strcmp(argv[1], "--event-recovery") == 0)) {
+                     strcmp(argv[1], "--event-recovery") == 0 ||
+                      strcmp(argv[1], "--event-wait-timeout") == 0)) {
+        const bool wait_timeout = strcmp(argv[1], "--event-wait-timeout") == 0;
         const bool recovery = strcmp(argv[1], "--event-recovery") == 0;
         const struct backend_fns stream_fns = {
             .stream = stream_backend, .submit_stream_buffer = submit_backend,
@@ -872,8 +875,8 @@ int main(int argc, char **argv)
             {BLADERF_TX_X1, 1, true}, {BLADERF_TX_X1, 2, true},
         };
         const int errors[] = {LIBUSB_ERROR_IO, LIBUSB_ERROR_NO_MEM,
-                              LIBUSB_ERROR_INTERRUPTED, 0};
-        const int expected[] = {BLADERF_ERR_IO, BLADERF_ERR_MEM, 0, 0};
+                              LIBUSB_ERROR_INTERRUPTED, 0, LIBUSB_ERROR_TIMEOUT};
+        const int expected[] = {BLADERF_ERR_IO, BLADERF_ERR_MEM, 0, 0, 0};
         const struct rlimit no_core = {0, 0};
         setrlimit(RLIMIT_CORE, &no_core);
         dev.backend = &stream_fns;
@@ -882,6 +885,9 @@ int main(int argc, char **argv)
         event_failures = true;
         for (unsigned int profile = 0; profile < ARRAY_SIZE(profiles); ++profile) {
             for (unsigned int reason = 0; reason < ARRAY_SIZE(errors); ++reason) {
+                if ((errors[reason] == LIBUSB_ERROR_TIMEOUT) != wait_timeout) {
+                    continue;
+                }
                 fflush(NULL);
                 const pid_t child = fork();
                 if (child < 0) {
