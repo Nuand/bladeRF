@@ -359,7 +359,9 @@ int main(int argc, char **argv)
                2 * ARRAY_SIZE(errors), failures);
         return failures != 0 || unexpected_submissions != 0;
     }
-    if (argc == 2 && strcmp(argv[1], "--packet-bounds") == 0) {
+    const bool empty_packets =
+        argc == 2 && strcmp(argv[1], "--packet-empty-transfers") == 0;
+    if (empty_packets || (argc == 2 && strcmp(argv[1], "--packet-bounds") == 0)) {
         const struct {
             unsigned int direction, length, capacity, received;
             bool rejected;
@@ -440,6 +442,10 @@ int main(int argc, char **argv)
             int result;
             bool passed;
             if (cases[i].direction == 0) {
+                if (empty_packets) {
+                    sync.buf_mgmt.cons_i = 1;
+                    states[1] = SYNC_BUFFER_FULL;
+                }
                 result = sync_rx(&sync, samples, cases[i].capacity, &meta, 120);
                 passed = result == 0 && meta.actual_count == cases[i].length;
                 if (cases[i].rejected) {
@@ -472,6 +478,11 @@ int main(int argc, char **argv)
                     passed &= metadata_get_packet_len((uint8_t *)buffers[0]) ==
                               cases[i].length;
                 }
+            }
+            if (empty_packets && i == 0 && passed) {
+                states[1] = SYNC_BUFFER_FULL;
+                result = sync_rx(&sync, samples, 1, &meta, 120);
+                passed = result == BLADERF_ERR_TIMEOUT && meta.actual_count == 0;
             }
             printf("packet-bounds case=%u direction=%u length=%u capacity=%u "
                    "received=%u rejected=%u result=%d passed=%u\n", i,
