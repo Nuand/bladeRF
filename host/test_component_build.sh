@@ -33,6 +33,15 @@ COMPONENT_REGRESSION=OFF
 trap 'pwd >/dev/null; cmake -E remove_directory "$COMPONENT_BUILD"' EXIT HUP INT TERM
 
 case "$COMPONENT_MODE" in
+    oversample_options)
+        "$2" -c 2 -h
+        "$2" --channel=1 --help
+        if "$2" -c 3 -h > "$COMPONENT_BUILD/invalid" 2>&1; then
+            exit 1
+        fi
+        grep -F 'Channel must be 1 or 2' "$COMPONENT_BUILD/invalid"
+        exit
+        ;;
     matlab_quick_tune)
         awk '
             /^fcns\./ && /bladerf_get_quick_tune/ { getters++; getter = $0 }
