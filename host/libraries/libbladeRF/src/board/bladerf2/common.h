@@ -152,6 +152,14 @@ struct bladerf2_board_data {
     /* Bitmask of capabilities determined by version numbers */
     uint64_t capabilities;
 
+    /* Loaded implementation's support, independent of RFIC readiness. */
+    uint32_t tuning_modes;
+    enum {
+        TUNING_MODES_UNKNOWN,
+        TUNING_MODES_LEGACY,
+        TUNING_MODES_VALID,
+    } tuning_modes_state;
+
     /* Format currently being used with a module, or -1 if module is not used */
     bladerf_format module_format[NUM_MODULES];
 
@@ -498,7 +506,10 @@ bool is_valid_fw_size(size_t len);
 
 int bladerf2_sync_peer_port(struct bladerf *dev, bladerf_channel ch);
 
-bladerf_tuning_mode default_tuning_mode(struct bladerf *dev);
+int bladerf2_get_tuning_modes(struct bladerf *dev);
+void bladerf2_invalidate_tuning_modes(struct bladerf *dev);
+bool bladerf2_tuning_mode_supported(struct bladerf *dev, bladerf_tuning_mode mode);
+int default_tuning_mode(struct bladerf *dev, bladerf_tuning_mode *mode_out);
 
 bool check_total_sample_rate(struct bladerf *dev);
 

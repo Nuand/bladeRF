@@ -40,6 +40,10 @@
 #include "board/board.h"
 #include "usb.h"
 
+/* Query NIOS tuning metadata. Only a validated legacy NIOS rejection
+ * returns UNSUPPORTED; transport errors and malformed replies remain errors. */
+int nios_get_tuning_modes(struct bladerf *dev, uint32_t *modes);
+
 /**
  * Read from the FPGA's config register
  *

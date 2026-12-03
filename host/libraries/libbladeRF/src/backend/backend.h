@@ -95,6 +95,11 @@ struct backend_fns {
     /* Is firmware ready */
     int (*is_fw_ready)(struct bladerf *dev);
 
+    /* Read tuning support from the loaded NIOS image. UNSUPPORTED means a
+     * recognized legacy NIOS rejection. The mask is host-endian; RFIC
+     * readiness and transport failures are separate from capability support. */
+    int (*get_tuning_modes)(struct bladerf *dev, uint32_t *modes);
+
     /* Get handle */
     int (*get_handle)(struct bladerf *dev, void **handle);
 

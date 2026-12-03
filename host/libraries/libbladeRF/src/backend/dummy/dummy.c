@@ -65,6 +65,11 @@ static int dummy_is_fw_ready(struct bladerf *dev)
     return 0;
 }
 
+static int dummy_get_tuning_modes(struct bladerf *dev, uint32_t *modes)
+{
+    return BLADERF_ERR_UNSUPPORTED;
+}
+
 static int dummy_get_handle(struct bladerf *dev, void **handle)
 {
     return 0;
@@ -459,6 +464,7 @@ const struct backend_fns backend_fns_dummy = {
     FIELD_INIT(.close, dummy_close),
 
     FIELD_INIT(.is_fw_ready, dummy_is_fw_ready),
+    FIELD_INIT(.get_tuning_modes, dummy_get_tuning_modes),
 
     FIELD_INIT(.get_handle, dummy_get_handle),
 

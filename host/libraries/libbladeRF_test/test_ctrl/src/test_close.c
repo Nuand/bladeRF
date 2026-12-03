@@ -734,6 +734,7 @@ int main(int argc, char **argv)
         if (tuning_mode) {
             MUTEX_INIT(&dev.lock);
             data->capabilities |= BLADERF_CAP_FPGA_TUNING;
+            data->tuning_modes_state = TUNING_MODES_LEGACY;
             data->rfic = &rfic_host_control;
             data->tuning_mode = BLADERF_TUNING_MODE_HOST;
             data->module_format[BLADERF_RX] = BLADERF_FORMAT_SC16_Q11;

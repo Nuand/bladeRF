@@ -1218,6 +1218,7 @@ const struct backend_fns backend_fns_usb_legacy = {
     FIELD_INIT(.close, usb_close),
 
     FIELD_INIT(.is_fw_ready, usb_is_fw_ready),
+    FIELD_INIT(.get_tuning_modes, nios_get_tuning_modes),
 
     FIELD_INIT(.get_handle, usb_get_handle),
 
@@ -1331,6 +1332,7 @@ const struct backend_fns backend_fns_usb = {
     FIELD_INIT(.close, usb_close),
 
     FIELD_INIT(.is_fw_ready, usb_is_fw_ready),
+    FIELD_INIT(.get_tuning_modes, nios_get_tuning_modes),
 
     FIELD_INIT(.get_handle, usb_get_handle),
 

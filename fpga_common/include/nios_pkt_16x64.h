@@ -102,6 +102,21 @@
 /* Target IDs */
 #define NIOS_PKT_16x64_TARGET_AD9361  0x00
 #define NIOS_PKT_16x64_TARGET_RFIC    0x01 /* RFIC control */
+#define NIOS_PKT_16x64_TARGET_CAPABILITIES 0x02 /* Read-only control metadata */
+
+/* Capabilities target registers. Tuning support describes the loaded control
+ * implementation, independently of RFIC initialization/readiness. This target
+ * must remain available when the optional RFIC command handler is absent.
+ *
+ * QUERY_TUNING_MODES returns a bitmask: bit 0 = HOST, bit 1 = FPGA.
+ * Bits 63:2 are reserved; the device sends zero and the host ignores them.
+ * Reads send zero data. Writes and undefined addresses are rejected.
+ * A matching failure response with zero data is the legacy unknown-target
+ * rejection. A successful zero reply advertises no supported tuning modes.
+ */
+#define NIOS_PKT_16x64_CAP_QUERY_TUNING_MODES 0x0000
+#define BLADE_TUNING_MODE_HOST (UINT32_C(1) << 0)
+#define BLADE_TUNING_MODE_FPGA (UINT32_C(1) << 1)
 
 /* IDs 0x80 through 0xff will not be assigned by Nuand. These are reserved
  * for user customizations */

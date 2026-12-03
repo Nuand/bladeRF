@@ -27,6 +27,7 @@
 #include "capabilities.h"
 #include "common.h"
 #include "conversions.h"
+#include "nios_pkt_16x64.h"
 #include "streaming/format.h"
 
 
@@ -247,7 +248,55 @@ bool is_valid_fw_size(size_t len)
     }
 }
 
-bladerf_tuning_mode default_tuning_mode(struct bladerf *dev)
+void bladerf2_invalidate_tuning_modes(struct bladerf *dev)
+{
+    struct bladerf2_board_data *board_data = dev->board_data;
+    board_data->tuning_modes = 0;
+    board_data->tuning_modes_state = TUNING_MODES_UNKNOWN;
+}
+
+int bladerf2_get_tuning_modes(struct bladerf *dev)
+{
+    struct bladerf2_board_data *board_data = dev->board_data;
+    uint32_t modes;
+    int status;
+
+    bladerf2_invalidate_tuning_modes(dev);
+    status = dev->backend->get_tuning_modes(dev, &modes);
+
+    if (status == BLADERF_ERR_UNSUPPORTED) {
+        board_data->tuning_modes_state = TUNING_MODES_LEGACY;
+        log_debug("Tuning modes query unsupported; using legacy policy.\n");
+        return 0;
+    }
+    if (status != 0) {
+        return status;
+    }
+
+    board_data->tuning_modes = modes;
+    board_data->tuning_modes_state = TUNING_MODES_VALID;
+    log_debug("Device tuning modes: host=%u fpga=%u (mask=0x%08" PRIx32 ")\n",
+              !!(modes & BLADE_TUNING_MODE_HOST),
+              !!(modes & BLADE_TUNING_MODE_FPGA), modes);
+    return 0;
+}
+
+bool bladerf2_tuning_mode_supported(struct bladerf *dev, bladerf_tuning_mode mode)
+{
+    struct bladerf2_board_data *board_data = dev->board_data;
+    uint32_t bit;
+
+    switch (mode) {
+        case BLADERF_TUNING_MODE_HOST: bit = BLADE_TUNING_MODE_HOST; break;
+        case BLADERF_TUNING_MODE_FPGA: bit = BLADE_TUNING_MODE_FPGA; break;
+        default: return false;
+    }
+    return board_data->tuning_modes_state == TUNING_MODES_LEGACY ||
+           (board_data->tuning_modes_state == TUNING_MODES_VALID &&
+            (board_data->tuning_modes & bit));
+}
+
+int default_tuning_mode(struct bladerf *dev, bladerf_tuning_mode *mode_out)
 {
     struct bladerf2_board_data *board_data = dev->board_data;
     bladerf_tuning_mode mode;
@@ -269,6 +318,41 @@ bladerf_tuning_mode default_tuning_mode(struct bladerf *dev)
             log_info("BLADERF_MICRO2_RX_SWITCHOVER_FREQ frequency override: %"
                 PRIu64 " Hz\n", board_data->rx_switchover_hz);
         }
+    }
+
+    if (board_data->tuning_modes_state == TUNING_MODES_UNKNOWN) {
+        return BLADERF_ERR_NOT_INIT;
+    }
+    if (board_data->tuning_modes_state == TUNING_MODES_VALID) {
+        /* Preserve the host preference when both implementations are allowed.
+         * Readiness is checked by set_tuning_mode(), without changing policy. */
+        if (bladerf2_tuning_mode_supported(dev, BLADERF_TUNING_MODE_HOST)) {
+            mode = BLADERF_TUNING_MODE_HOST;
+        } else if (bladerf2_tuning_mode_supported(dev, BLADERF_TUNING_MODE_FPGA)) {
+            mode = BLADERF_TUNING_MODE_FPGA;
+        } else {
+            log_error("Device advertises no supported tuning mode.\n");
+            return BLADERF_ERR_UNSUPPORTED;
+        }
+
+        env_var = getenv("BLADERF_DEFAULT_TUNING_MODE");
+        if (env_var != NULL) {
+            if (!strcasecmp("host", env_var)) {
+                mode = BLADERF_TUNING_MODE_HOST;
+            } else if (!strcasecmp("fpga", env_var)) {
+                mode = BLADERF_TUNING_MODE_FPGA;
+            } else {
+                log_debug("Invalid tuning mode override: %s\n", env_var);
+            }
+        }
+        if (!bladerf2_tuning_mode_supported(dev, mode)) {
+            log_error("Device does not support the requested tuning mode: %s\n",
+                      tuningmode2str(mode));
+            return BLADERF_ERR_UNSUPPORTED;
+        }
+        log_debug("Default tuning mode: %s\n", tuningmode2str(mode));
+        *mode_out = mode;
+        return 0;
     }
 
     /* Detect TX FPGA bug and report warning */
@@ -327,7 +411,8 @@ bladerf_tuning_mode default_tuning_mode(struct bladerf *dev)
             mode = BLADERF_TUNING_MODE_HOST;
     }
 
-    return mode;
+    *mode_out = mode;
+    return 0;
 }
 
 

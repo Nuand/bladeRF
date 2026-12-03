@@ -111,6 +111,7 @@ static int _bladerf2_initialize(struct bladerf *dev)
 {
     struct bladerf2_board_data *board_data;
     struct bladerf_version required_fw_version, required_fpga_version;
+    bladerf_tuning_mode tuning_mode;
     int status;
 
     /* Test for uninitialized dev struct */
@@ -120,6 +121,8 @@ static int _bladerf2_initialize(struct bladerf *dev)
     /* Initialize board_data struct and members */
     board_data = dev->board_data;
 
+    bladerf2_invalidate_tuning_modes(dev);
+
     /* Read FPGA version */
     CHECK_STATUS(
         dev->backend->get_fpga_version(dev, &board_data->fpga_version));
@@ -127,7 +130,8 @@ static int _bladerf2_initialize(struct bladerf *dev)
     log_verbose("Read FPGA version: %s\n", board_data->fpga_version.describe);
 
     /* Determine FPGA capabilities */
-    board_data->capabilities |=
+    board_data->capabilities =
+        bladerf2_get_fw_capabilities(&board_data->fw_version) |
         bladerf2_get_fpga_capabilities(&board_data->fpga_version);
 
     log_verbose("Capability mask after FPGA load: 0x%016" PRIx64 "\n",
@@ -183,6 +187,9 @@ static int _bladerf2_initialize(struct bladerf *dev)
     CHECK_STATUS(
         dev->backend->set_fpga_protocol(dev, BACKEND_FPGA_PROTOCOL_NIOSII));
 
+    /* Capabilities belong to the loaded implementation, before RFIC access. */
+    CHECK_STATUS(bladerf2_get_tuning_modes(dev));
+
     /* Initialize INA219 */
     CHECK_STATUS(ina219_init(dev, ina219_r_shunt));
 
@@ -196,7 +203,8 @@ static int _bladerf2_initialize(struct bladerf *dev)
      *  - Disabling RX and TX on the RFIC
      *  - Muting the TX
      */
-    CHECK_STATUS(dev->board->set_tuning_mode(dev, default_tuning_mode(dev)));
+    CHECK_STATUS(default_tuning_mode(dev, &tuning_mode));
+    CHECK_STATUS(dev->board->set_tuning_mode(dev, tuning_mode));
 
     /* Update device state */
     board_data->state = STATE_INITIALIZED;
@@ -2669,10 +2677,16 @@ static int bladerf2_load_fpga(struct bladerf *dev,
         RETURN_INVAL("fpga file", "incorrect file size");
     }
 
-    if (board_data->rfic != NULL) {
+    /* Release the current controller while the old image can still service it.
+     * In particular, a cached host PHY must not survive an FPGA replacement. */
+    if (board_data->state >= STATE_FPGA_LOADED && board_data->rfic != NULL) {
         CHECK_STATUS(board_data->rfic->deinitialize(dev));
-        board_data->rfic = NULL;
     }
+    board_data->rfic = NULL;
+    board_data->tuning_mode = BLADERF_TUNING_MODE_INVALID;
+
+    /* A failed replacement must not retain the old image's permissions. */
+    bladerf2_invalidate_tuning_modes(dev);
     board_data->state = STATE_FIRMWARE_LOADED;
     CHECK_STATUS(dev->backend->load_fpga(dev, buf, length));
 
@@ -2750,7 +2764,8 @@ static inline bool _supports_fpga_tuning(struct bladerf *dev)
 
     struct bladerf2_board_data *board_data = dev->board_data;
 
-    return (have_cap(board_data->capabilities, BLADERF_CAP_FPGA_TUNING) &&
+    return (bladerf2_tuning_mode_supported(dev, BLADERF_TUNING_MODE_FPGA) &&
+            have_cap(board_data->capabilities, BLADERF_CAP_FPGA_TUNING) &&
             rfic_fpga_control.is_present(dev));
 }
 
@@ -2778,6 +2793,9 @@ static int bladerf2_set_tuning_mode(struct bladerf *dev,
 
     switch (mode) {
         case BLADERF_TUNING_MODE_HOST:
+            if (!bladerf2_tuning_mode_supported(dev, mode)) {
+                return BLADERF_ERR_UNSUPPORTED;
+            }
             rfic_new   = &rfic_host_control;
             rfic_other = _supports_fpga_tuning(dev) ? &rfic_fpga_control : NULL;
             mode_other = BLADERF_TUNING_MODE_FPGA;
@@ -2795,12 +2813,13 @@ static int bladerf2_set_tuning_mode(struct bladerf *dev,
             }
 
             rfic_new   = &rfic_fpga_control;
-            rfic_other = &rfic_host_control;
+            rfic_other = bladerf2_tuning_mode_supported(dev, BLADERF_TUNING_MODE_HOST)
+                             ? &rfic_host_control : NULL;
             mode_other = BLADERF_TUNING_MODE_HOST;
             break;
 
         default:
-            log_error("%s: invalid tuning mode (%d)\n", mode);
+            log_error("%s: invalid tuning mode (%d)\n", __FUNCTION__, mode);
             return BLADERF_ERR_INVAL;
     }
 

@@ -124,6 +124,8 @@ static int fpga(struct bladerf *dev, struct bladerf_version *v)
 { v->major = 0; v->minor = fpga_minor; v->patch = 0; return fail_version; }
 static int protocol(struct bladerf *dev, backend_fpga_protocol value)
 { return 0; }
+static int legacy_tuning_modes(struct bladerf *dev, uint32_t *modes)
+{ return BLADERF_ERR_UNSUPPORTED; }
 static void close_backend(struct bladerf *dev)
 {
     ++closed;
@@ -181,6 +183,7 @@ static const struct backend_fns backend = {
     .get_vid_pid = vid_pid, .close = close_backend, .is_fw_ready = ready,
     .is_fpga_configured = configured_fpga, .get_fw_version = firmware,
     .get_fpga_version = fpga, .get_device_speed = speed,
+    .get_tuning_modes = legacy_tuning_modes,
     .set_fpga_protocol = protocol, .config_gpio_read = read_gpio,
     .config_gpio_write = write_gpio, .rffe_control_read = read_rffe,
     .rffe_control_write = write_rffe, .ad56x1_vctcxo_trim_dac_read = read_trim,
@@ -226,8 +229,8 @@ int __wrap_spi_flash_read_vctcxo_trim(struct bladerf *dev, uint16_t *value)
 { *value = 0x1ffc; return 0; }
 int __wrap_ina219_init(struct bladerf *dev, float resistance)
 { return 0; }
-bladerf_tuning_mode __wrap_default_tuning_mode(struct bladerf *dev)
-{ return BLADERF_TUNING_MODE_FPGA; }
+int __wrap_default_tuning_mode(struct bladerf *dev, bladerf_tuning_mode *mode)
+{ *mode = BLADERF_TUNING_MODE_FPGA; return 0; }
 static bool present(struct bladerf *dev) { return true; }
 static int host_state(struct bladerf *dev, bladerf_rfic_init_state *state)
 { *state = BLADERF_RFIC_INIT_STATE_OFF; return 0; }

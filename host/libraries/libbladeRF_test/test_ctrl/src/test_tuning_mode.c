@@ -256,6 +256,7 @@ int main(int argc, char **argv)
     };
     struct bladerf2_board_data data = {
         .state = STATE_INITIALIZED,
+        .tuning_modes_state = TUNING_MODES_LEGACY,
         .capabilities = BLADERF_CAP_FPGA_TUNING,
         .module_format = { -1, -1 },
     };

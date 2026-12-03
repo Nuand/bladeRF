@@ -73,7 +73,11 @@ int main(void)
     const struct backend_fns backend = {
         .rffe_control_read = read_rffe, .rffe_control_write = write_rffe,
     };
-    struct bladerf2_board_data boards[2] = { { .state = STATE_UNINITIALIZED } };
+    struct bladerf2_board_data boards[2] = {
+        { .tuning_modes_state = TUNING_MODES_LEGACY },
+        { .tuning_modes_state = TUNING_MODES_LEGACY },
+    };
+    bladerf_tuning_mode mode;
     uint32_t regs[2] = { 0 };
     struct bladerf first = { .board_data = &boards[0], .backend = &backend,
                              .backend_data = &regs[0] };
@@ -85,7 +89,9 @@ int main(void)
         setenv("BLADERF_MICRO2_RX_SWITCHOVER_FREQ", "2GHz", 1)) {
         return EXIT_FAILURE;
     }
-    default_tuning_mode(&first);
+    if (default_tuning_mode(&first, &mode) || mode != BLADERF_TUNING_MODE_HOST) {
+        return EXIT_FAILURE;
+    }
     failures += check_route(&first, 2000000000, RFFE_CONTROL_SPDT_LOWBAND,
                             AD936X_B_BALANCED);
     failures += check_route(&first, 2400000000ULL, RFFE_CONTROL_SPDT_HIGHBAND,
@@ -93,7 +99,9 @@ int main(void)
     if (unsetenv("BLADERF_MICRO2_RX_SWITCHOVER_FREQ")) {
         return EXIT_FAILURE;
     }
-    default_tuning_mode(&second);
+    if (default_tuning_mode(&second, &mode) || mode != BLADERF_TUNING_MODE_HOST) {
+        return EXIT_FAILURE;
+    }
     failures += check_route(&second, 2400000000ULL, RFFE_CONTROL_SPDT_LOWBAND,
                             AD936X_B_BALANCED);
     failures += check_route(&first, 2400000000ULL, RFFE_CONTROL_SPDT_HIGHBAND,

@@ -23,9 +23,9 @@
  */
 #include <stdint.h>
 #include <stdbool.h>
+#include "devices.h"
 #include "pkt_handler.h"
 #include "pkt_16x64.h"
-#include "devices.h"
 #include "debug.h"
 
 static inline bool perform_write(uint8_t id, uint16_t addr, uint64_t data)
@@ -33,6 +33,9 @@ static inline bool perform_write(uint8_t id, uint16_t addr, uint64_t data)
     bool success = true;
 
     switch (id) {
+        case NIOS_PKT_16x64_TARGET_CAPABILITIES:
+            return false; /* Read-only metadata. */
+
 #ifdef BOARD_BLADERF_MICRO
         case NIOS_PKT_16x64_TARGET_AD9361:
             adi_spi_write(addr, data);
@@ -67,6 +70,17 @@ static inline bool perform_read(uint8_t id, uint16_t addr, uint64_t *data)
 
     switch (id) {
 #ifdef BOARD_BLADERF_MICRO
+        case NIOS_PKT_16x64_TARGET_CAPABILITIES:
+            *data = 0;
+            if (addr != NIOS_PKT_16x64_CAP_QUERY_TUNING_MODES) {
+                return false;
+            }
+            *data = BLADE_TUNING_MODE_HOST;
+#ifdef BLADERF_NIOS_LIBAD936X
+            *data |= BLADE_TUNING_MODE_FPGA;
+#endif
+            break;
+
         case NIOS_PKT_16x64_TARGET_AD9361:
             *data = adi_spi_read(addr);
             break;

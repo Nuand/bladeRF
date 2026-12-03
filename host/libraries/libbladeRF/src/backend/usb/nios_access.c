@@ -139,6 +139,37 @@ static int nios_access(struct bladerf *dev, uint8_t *buf)
     return status;
 }
 
+int nios_get_tuning_modes(struct bladerf *dev, uint32_t *modes)
+{
+    uint8_t buf[NIOS_PKT_LEN], expected[NIOS_PKT_LEN];
+    uint64_t data;
+    bool success;
+    int status;
+
+    nios_pkt_16x64_pack(buf, NIOS_PKT_16x64_TARGET_CAPABILITIES, false,
+                       NIOS_PKT_16x64_CAP_QUERY_TUNING_MODES, 0);
+    status = nios_access(dev, buf);
+    if (status != 0) {
+        /* A driver limitation is not a legacy device reply. */
+        return status == BLADERF_ERR_UNSUPPORTED ? BLADERF_ERR_IO : status;
+    }
+
+    nios_pkt_16x64_resp_unpack(buf, NULL, NULL, NULL, &data, &success);
+    nios_pkt_16x64_resp_pack(expected, NIOS_PKT_16x64_TARGET_CAPABILITIES,
+                            false, NIOS_PKT_16x64_CAP_QUERY_TUNING_MODES,
+                            data, success);
+    if (memcmp(buf, expected, sizeof(buf)) != 0) {
+        return BLADERF_ERR_IO;
+    }
+    if (!success) {
+        /* This immutable metadata read has no RFIC operation that can fail.
+         * Only the exact old unknown-target response enables legacy policy. */
+        return data == 0 ? BLADERF_ERR_UNSUPPORTED : BLADERF_ERR_FPGA_OP;
+    }
+    *modes = (uint32_t)data;
+    return 0;
+}
+
 static int nios_8x8_read(struct bladerf *dev, uint8_t id,
                          uint8_t addr, uint8_t *data)
 {
