@@ -4525,6 +4525,16 @@ TEST_F(hdl, rx_mux_corrections) {
     ASSERT_EQ(0, status);
 }
 
+TEST_F(hdl, classic_examples) {
+    if (std::getenv("NVC")) {
+        status = std::system("tclsh ../../bladerf/modelsim/classic_examples.do");
+    } else {
+        status = std::system("vsim -c -do \"cd ../../bladerf/modelsim; "
+                             "do classic_examples.do\"");
+    }
+    ASSERT_EQ(0, status);
+}
+
 TEST_F(hdl, classic_adsb_stream) {
     if (!std::filesystem::exists("../../../ip/nuand/adsb/vhdl/adsb_decoder.vhd")) {
 	GTEST_SKIP() << "Requires the bladeRF-adsb decoder in hdl/fpga/ip/nuand/adsb";
