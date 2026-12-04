@@ -1457,31 +1457,30 @@ static int lusb_stream(void *driver, struct bladerf_stream *stream,
     }
     MUTEX_UNLOCK(&stream->lock);
 
-    if ((layout & BLADERF_DIRECTION_MASK) == BLADERF_RX) {
-        libusb_lock_events(lusb->context);
-        MUTEX_LOCK(&stream->lock);
-        stream_data->startup_pending = false;
-        MUTEX_UNLOCK(&stream->lock);
-        for (i = 0; i < stream_data->num_transfers; i++) {
-            MUTEX_LOCK(&stream->lock);
-            const bool pending = stream_data->transfer_status[i] ==
-                                 TRANSFER_COMPLETE_PENDING;
-            MUTEX_UNLOCK(&stream->lock);
-            if (pending) {
-                lusb_stream_cb(stream_data->transfers[i]);
-            }
-        }
-        libusb_unlock_events(lusb->context);
-    }
-
-    /* This loop is required so libusb can do callbacks and whatnot */
     while (true) {
         MUTEX_LOCK(&stream->lock);
         const bool done = stream->state == STREAM_DONE;
+	const bool startup_pending = stream_data->startup_pending;
         MUTEX_UNLOCK(&stream->lock);
         if (done) {
             break;
         }
+	if (startup_pending && libusb_try_lock_events(lusb->context) == 0) {
+	    MUTEX_LOCK(&stream->lock);
+	    stream_data->startup_pending = false;
+	    MUTEX_UNLOCK(&stream->lock);
+	    for (i = 0; i < stream_data->num_transfers; i++) {
+		MUTEX_LOCK(&stream->lock);
+		const bool pending = stream_data->transfer_status[i] ==
+				     TRANSFER_COMPLETE_PENDING;
+		MUTEX_UNLOCK(&stream->lock);
+		if (pending) {
+		    lusb_stream_cb(stream_data->transfers[i]);
+		}
+	    }
+	    libusb_unlock_events(lusb->context);
+	    continue;
+	}
         status = libusb_handle_events_timeout_completed(
             lusb->context, &tv, &stream_data->completed);
 
