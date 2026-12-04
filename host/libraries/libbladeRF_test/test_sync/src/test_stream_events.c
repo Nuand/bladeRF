@@ -24,6 +24,7 @@
  */
 
 #include <libusb.h>
+#include <stdbool.h>
 #include <stdlib.h>
 #include <sys/resource.h>
 #include <sys/wait.h>
@@ -40,7 +41,7 @@ static int LIBUSB_CALL submit_transfer_mock(struct libusb_transfer *transfer);
 static void *finish_stream(void *unused);
 static int LIBUSB_CALL cancel_transfer_mock(struct libusb_transfer *transfer);
 int handle_events_mock(libusb_context *context, struct timeval *timeout);
-void lock_events_mock(libusb_context *context);
+static int lock_events_mock(libusb_context *context, bool wait);
 void unlock_events_mock(libusb_context *context);
 static int handle_completed_mock(libusb_context *context, struct timeval *timeout,
                                   int *completed);
@@ -57,7 +58,8 @@ static int stream_condition_init(pthread_cond_t *condition,
 int stream_condition_destroy(pthread_cond_t *condition);
 #define libusb_alloc_transfer allocate_transfer_mock
 #define libusb_free_transfer free_transfer_mock
-#define libusb_lock_events lock_events_mock
+#define libusb_lock_events(ctx) (void)lock_events_mock(ctx, true)
+#define libusb_try_lock_events(ctx) lock_events_mock(ctx, false)
 #define libusb_unlock_events unlock_events_mock
 #define libusb_submit_transfer submit_transfer_mock
 #define libusb_cancel_transfer cancel_transfer_mock
@@ -210,6 +212,8 @@ static enum libusb_transfer_status startup_terminal_status;
 static bool startup_progress, startup_owner_hold;
 static bool startup_owner_ready, startup_lock_waiting;
 static bool startup_completion_ready, startup_consumer_done;
+static bool duplex_stop, transfers_retired, receiver_done, stopped_while_held;
+static bool retry_pending_rx;
 static pthread_mutex_t startup_gate = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t startup_changed = PTHREAD_COND_INITIALIZER;
 static bool event_failures;
@@ -222,14 +226,17 @@ static void *startup_buffers[] = {
 static unsigned int startup_order[3], startup_callbacks;
 static unsigned int startup_callback_order[3];
 
-void lock_events_mock(libusb_context *context)
+static int lock_events_mock(libusb_context *context, bool wait)
 {
     (void)context;
-    if (startup_progress) {
+    if (wait && startup_progress) {
         pthread_mutex_lock(&startup_gate);
         startup_lock_waiting = true;
         pthread_cond_broadcast(&startup_changed);
         pthread_mutex_unlock(&startup_gate);
+    }
+    if (!wait && retry_pending_rx && waits == 0) {
+        return 1;
     }
     if (startup_event_completion) {
         startup_event_completion = false;
@@ -253,7 +260,10 @@ void lock_events_mock(libusb_context *context)
             }
         }
     }
-    pthread_mutex_lock(&event_lock);
+    if (wait) {
+        return pthread_mutex_lock(&event_lock);
+    }
+    return pthread_mutex_trylock(&event_lock);
 }
 
 void unlock_events_mock(libusb_context *context)
@@ -361,6 +371,12 @@ static void *submit_buffers(void *opaque)
     struct bladerf_stream *stream = submit_producer->stream;
     if (startup_progress) {
         submit_producer->status = stream_backend(stream, BLADERF_RX_X1);
+        if (duplex_stop) {
+            pthread_mutex_lock(&startup_gate);
+            receiver_done = true;
+            pthread_cond_broadcast(&startup_changed);
+            pthread_mutex_unlock(&startup_gate);
+        }
         return NULL;
     }
     if (submit_producer->sync != NULL) {
@@ -475,6 +491,29 @@ static void *finish_stream(void *unused)
             pthread_cond_wait(&startup_changed, &startup_gate);
         }
         pthread_mutex_unlock(&startup_gate);
+        if (duplex_stop) {
+            for (size_t i = 0; i < data->num_transfers; ++i) {
+                transfer = data->transfers[i];
+                assert(data->transfer_status[i] == TRANSFER_CANCEL_PENDING);
+                transfer->status = LIBUSB_TRANSFER_CANCELLED;
+                transfer->actual_length = 0;
+                transfer->callback(transfer);
+            }
+            struct timespec deadline;
+            clock_gettime(CLOCK_REALTIME, &deadline);
+            ++deadline.tv_sec;
+            pthread_mutex_lock(&startup_gate);
+            transfers_retired = true;
+            pthread_cond_broadcast(&startup_changed);
+            while (!receiver_done) {
+                if (pthread_cond_timedwait(&startup_changed, &startup_gate,
+                                           &deadline) == ETIMEDOUT) {
+                    break;
+                }
+            }
+            stopped_while_held = receiver_done;
+            pthread_mutex_unlock(&startup_gate);
+        }
         pthread_mutex_unlock(&event_lock);
         return NULL;
     }
@@ -521,8 +560,25 @@ static int handle_completed_mock(libusb_context *context, struct timeval *timeou
     (void)context;
     (void)timeout;
     ++waits;
+    if (retry_pending_rx) {
+        if (waits == 1) {
+            return 0;
+        }
+        if (waits == 2 && startup_callbacks == 0) {
+            return LIBUSB_ERROR_OTHER;
+        }
+    }
     if (startup_progress) {
-        finish_stream(NULL);
+        pthread_mutex_lock(&startup_gate);
+        startup_lock_waiting = true;
+        pthread_cond_broadcast(&startup_changed);
+        while (duplex_stop && !transfers_retired) {
+            pthread_cond_wait(&startup_changed, &startup_gate);
+        }
+        pthread_mutex_unlock(&startup_gate);
+        if (!duplex_stop) {
+            finish_stream(NULL);
+        }
         return 0;
     }
     if (sync_terminal_error) {
@@ -1603,7 +1659,8 @@ int main(int argc, char **argv)
         return failures != 0;
     }
     if (argc == 2 && (strcmp(argv[1], "--rx-startup-progress") == 0 ||
-                     strcmp(argv[1], "--rx-startup-progress-release") == 0)) {
+                     strcmp(argv[1], "--rx-startup-progress-release") == 0 ||
+                     strcmp(argv[1], "--rx-duplex-stop") == 0)) {
         sync_buffer_status buffers[] = {
             SYNC_BUFFER_IN_FLIGHT, SYNC_BUFFER_IN_FLIGHT,
             SYNC_BUFFER_EMPTY, SYNC_BUFFER_EMPTY,
@@ -1635,7 +1692,8 @@ int main(int argc, char **argv)
         COND_INIT(&sync.buf_mgmt.buf_ready);
         sync_reset_sequence_tracking(&sync.buf_mgmt, 2);
         startup_progress = true;
-        startup_owner_hold = strcmp(argv[1], "--rx-startup-progress") == 0;
+        duplex_stop = strcmp(argv[1], "--rx-duplex-stop") == 0;
+        startup_owner_hold = strcmp(argv[1], "--rx-startup-progress-release") != 0;
         startup_samples[0][0] = 0x123;
         startup_samples[0][1] = 0x456;
         stream.layout = BLADERF_RX_X1;
@@ -1671,6 +1729,12 @@ int main(int argc, char **argv)
         MUTEX_LOCK(&worker.request_lock);
         worker.requests = SYNC_WORKER_STOP;
         MUTEX_UNLOCK(&worker.request_lock);
+        if (duplex_stop) {
+            MUTEX_LOCK(&stream.lock);
+            lusb_submit_stream_buffer(NULL, &stream, BLADERF_STREAM_SHUTDOWN,
+                                      NULL, 0, false);
+            MUTEX_UNLOCK(&stream.lock);
+        }
         pthread_mutex_lock(&startup_gate);
         startup_consumer_done = true;
         pthread_cond_broadcast(&startup_changed);
@@ -1679,10 +1743,12 @@ int main(int argc, char **argv)
         assert(pthread_join(receiver, NULL) == 0);
         const bool retired = producer.status == 0 && stream.error_code == 0 &&
             stream.state == STREAM_DONE && data.num_avail == 2;
+        const bool passed = delivered && retired &&
+                            (!duplex_stop || stopped_while_held);
         printf("RX progress held=%d status=%d payload=%x,%x elapsed_ms=%.2f "
                "retired=%d passed=%d\n", startup_owner_hold, result,
                received[0], received[1], elapsed_ms, retired,
-               delivered && retired);
+               passed);
         COND_DESTROY(&sync.buf_mgmt.buf_ready);
         MUTEX_DESTROY(&sync.buf_mgmt.lock);
         MUTEX_DESTROY(&sync.lock);
@@ -1691,7 +1757,11 @@ int main(int argc, char **argv)
         COND_DESTROY(&stream.can_submit_buffer);
         MUTEX_DESTROY(&stream.lock);
         alarm(0);
-        return !(delivered && retired);
+        if (duplex_stop) {
+            printf("RX stopped while TX retained event ownership: %d\n",
+                   stopped_while_held);
+        }
+        return !passed;
     }
     if (argc == 2 && strcmp(argv[1], "--rx-startup-sync") == 0) {
         sync_buffer_status buffers[] = {
@@ -1741,6 +1811,7 @@ int main(int argc, char **argv)
     }
     if (argc == 2 && (strcmp(argv[1], "--rx-startup") == 0 ||
                       strcmp(argv[1], "--rx-startup-handoff") == 0 ||
+                      strcmp(argv[1], "--rx-startup-retry") == 0 ||
                       strncmp(argv[1], "--rx-startup-pending-", 21) == 0 ||
                       strcmp(argv[1], "--rx-startup-error") == 0)) {
         startup_terminal = strncmp(argv[1], "--rx-startup-pending-", 21) == 0;
@@ -1759,6 +1830,7 @@ int main(int argc, char **argv)
         startup_completion = true;
         startup_event_completion = startup_terminal ||
             strcmp(argv[1], "--rx-startup-handoff") == 0;
+        retry_pending_rx = strcmp(argv[1], "--rx-startup-retry") == 0;
         fail_first_submission = strcmp(argv[1], "--rx-startup-error") == 0;
         stream.layout = BLADERF_RX_X1;
         stream.state = STREAM_RUNNING;
