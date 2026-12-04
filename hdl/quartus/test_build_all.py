@@ -102,6 +102,7 @@ class BuildAll(unittest.TestCase):
                          'bladeRF-micro-wlan-A9'))
         result = self.build('--all', *options, CHECK_PARALLEL=str(len(expected)))
         self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(result.stdout.count('Building '), len(expected), result.stdout)
         self.assertEqual({f.stem for f in self.directory.glob('*.json')}, expected)
         for image in expected:
             args = json.loads((self.directory / (image + '.json')).read_text())
