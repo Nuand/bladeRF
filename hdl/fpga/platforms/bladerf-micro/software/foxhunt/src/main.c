@@ -187,6 +187,7 @@ void morse_tx(struct message msg)
     }
 
     DBG("%s: total count=%x len=%x\n", __FUNCTION__, count, total_dots);
+    (void)total_dots;
 }
 
 int main(void)

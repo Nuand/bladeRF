@@ -53,7 +53,15 @@ typedef uint32_t alt_u32;
 #define IORD_32DIRECT(base, offset) 0
 #define IOWR_8DIRECT(base, offset, value) do { } while (0)
 #define IOWR_16DIRECT(base, offset, value) do { } while (0)
+#ifdef BLADERF_TEST_FOXHUNT
+#define TONE_GENERATOR_0_BASE 0x9220
+#define IOWR_32DIRECT(base, offset, value) foxhunt_write(base, offset, value)
+void foxhunt_write(uint32_t base, uint32_t offset, uint32_t value);
+uint64_t alt_nticks(void);
+uint32_t alt_ticks_per_second(void);
+#else
 #define IOWR_32DIRECT(base, offset, value) do { } while (0)
+#endif
 
 #define IORD_ALTERA_AVALON_PIO_DATA(base) 0
 #define IOWR_ALTERA_AVALON_PIO_DATA(base, value) do { } while (0)

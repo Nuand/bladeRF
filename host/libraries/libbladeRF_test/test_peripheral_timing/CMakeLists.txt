@@ -36,7 +36,7 @@ if(${CMAKE_SYSTEM_NAME} MATCHES "Linux")
     set(NIOS_SOURCE_DIR
         "${NIOS_PROJECT_ROOT}/hdl/fpga/platforms/common/bladerf/software/bladeRF_nios/src")
     foreach(header alt_types.h system.h altera_avalon_pio_regs.h
-            altera_avalon_spi.h altera_avalon_jtag_uart_regs.h sys/alt_irq.h)
+            altera_avalon_spi.h altera_avalon_jtag_uart_regs.h sys/alt_irq.h sys/alt_alarm.h)
         configure_file(fake_nios.h "${CMAKE_CURRENT_BINARY_DIR}/hal/${header}"
                        COPYONLY)
     endforeach()
@@ -52,4 +52,21 @@ if(${CMAKE_SYSTEM_NAME} MATCHES "Linux")
         ${CMAKE_CURRENT_BINARY_DIR}/hal ${NIOS_SOURCE_DIR}
         ${NIOS_PROJECT_ROOT}/hdl/fpga/platforms/bladerf/software/bladeRF_nios/src
         ${BLADERF_FPGA_COMMON_INCLUDE_DIR} ${libbladeRF_SOURCE_DIR}/include)
+    if(TARGET ad936x)
+        set(FOXHUNT_SOURCE_DIR
+            "${NIOS_PROJECT_ROOT}/hdl/fpga/platforms/bladerf-micro/software/foxhunt/src")
+        add_executable(libbladeRF_test_foxhunt test_foxhunt.c
+            ${FOXHUNT_SOURCE_DIR}/main.c ${FOXHUNT_SOURCE_DIR}/morse.c)
+        set_source_files_properties(${FOXHUNT_SOURCE_DIR}/main.c PROPERTIES
+            COMPILE_DEFINITIONS main=foxhunt_main)
+        target_compile_definitions(libbladeRF_test_foxhunt PRIVATE
+            BLADERF_NIOS_BUILD BLADERF_NIOS_LIBAD936X BLADERF_TEST_FOXHUNT)
+        target_include_directories(libbladeRF_test_foxhunt BEFORE PRIVATE
+            ${CMAKE_CURRENT_BINARY_DIR}/hal ${NIOS_SOURCE_DIR}
+            ${NIOS_PROJECT_ROOT}/hdl/fpga/platforms/bladerf-micro/software/bladeRF_nios/src
+            ${NIOS_PROJECT_ROOT}/hdl/fpga/ip/analogdevicesinc/no_OS/include
+            ${BLADERF_FPGA_COMMON_INCLUDE_DIR} ${NIOS_PROJECT_ROOT}/firmware_common
+            $<TARGET_PROPERTY:ad936x,INCLUDE_DIRECTORIES>)
+        add_dependencies(libbladeRF_test_foxhunt ad936x)
+    endif()
 endif()
