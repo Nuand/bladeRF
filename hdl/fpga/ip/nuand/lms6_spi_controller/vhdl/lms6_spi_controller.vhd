@@ -47,15 +47,15 @@ architecture lms6 of lms6_spi_controller is
     constant    MSG_LENGTH     : positive := 1 + LMS_ADDR_WIDTH + LMS_DATA_WIDTH;
 
     -- Special LMS PLL Register Addresses
-    constant    TX0_ADDR  : std_logic_vector(ADDR_WIDTH-1 downto 0) := x"90";
-    constant    TX1_ADDR  : std_logic_vector(ADDR_WIDTH-1 downto 0) := x"91";
-    constant    TX2_ADDR  : std_logic_vector(ADDR_WIDTH-1 downto 0) := x"92";
-    constant    TX3_ADDR  : std_logic_vector(ADDR_WIDTH-1 downto 0) := x"93";
+    constant    TX0_ADDR  : std_logic_vector(LMS_ADDR_WIDTH downto 0) := x"90";
+    constant    TX1_ADDR  : std_logic_vector(LMS_ADDR_WIDTH downto 0) := x"91";
+    constant    TX2_ADDR  : std_logic_vector(LMS_ADDR_WIDTH downto 0) := x"92";
+    constant    TX3_ADDR  : std_logic_vector(LMS_ADDR_WIDTH downto 0) := x"93";
 
-    constant    RX0_ADDR  : std_logic_vector(ADDR_WIDTH-1 downto 0) := x"A0";
-    constant    RX1_ADDR  : std_logic_vector(ADDR_WIDTH-1 downto 0) := x"A1";
-    constant    RX2_ADDR  : std_logic_vector(ADDR_WIDTH-1 downto 0) := x"A2";
-    constant    RX3_ADDR  : std_logic_vector(ADDR_WIDTH-1 downto 0) := x"A3";
+    constant    RX0_ADDR  : std_logic_vector(LMS_ADDR_WIDTH downto 0) := x"A0";
+    constant    RX1_ADDR  : std_logic_vector(LMS_ADDR_WIDTH downto 0) := x"A1";
+    constant    RX2_ADDR  : std_logic_vector(LMS_ADDR_WIDTH downto 0) := x"A2";
+    constant    RX3_ADDR  : std_logic_vector(LMS_ADDR_WIDTH downto 0) := x"A3";
 
     -- FSM States
     type fsm_t is (
@@ -110,7 +110,7 @@ begin
         -- Physical Outputs
         sclk <= current.sclk;
         cs_n <= current.cs_n;
-        mosi <= current.shift_out_reg(state_t.shift_out_reg'left);
+        mosi <= current.shift_out_reg(current.shift_out_reg'left);
 
         -- Avalon-MM outputs
         mm_dout     <= std_logic_vector(current.shift_in_reg(LMS_DATA_WIDTH-1 downto 0));
