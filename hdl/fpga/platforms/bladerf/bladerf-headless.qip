@@ -1,0 +1,3 @@
+set_global_assignment -name VHDL_FILE [file normalize [file join $::quartus(qip_path) ../../ip/altera/common_dcfifo/common_dcfifo.vhd]]
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) vhdl/bladerf-headless.vhd]
+set_global_assignment -name SDC_FILE [file join $::quartus(qip_path) constraints/headless.sdc]
