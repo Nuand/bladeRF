@@ -4782,6 +4782,13 @@ TEST(build_bladerf, all) {
         " -B " BLADERF_QUARTUS_DIR "test_build_all.py";
     EXPECT_EQ(0, std::system(command.c_str()));
 }
+
+TEST(build_bladerf, test_all_target) {
+    const auto command = shell_quote(BLADERF_TEST_PYTHON) + " -B " +
+        shell_quote(BLADERF_TEST_ALL_TARGET) + " " + shell_quote(BLADERF_TEST_CMAKE) +
+        " " + shell_quote(BLADERF_TEST_RUNNER);
+    EXPECT_EQ(0, std::system(command.c_str()));
+}
 #endif
 
 const std::vector<std::tuple<std::string, std::string, std::string>> fpga_images_defaults = {
