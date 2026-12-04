@@ -98,17 +98,13 @@ class BuildAll(unittest.TestCase):
                      for size in sizes} | {'bladeRF-micro-wlan-A9'}
 
     def test_all_images_and_options(self):
-        self.check_images('--all', self.public_images | {
-            'bladeRF-micro-foxhunt-A4', 'bladeRF-micro-foxhunt-A9'})
-
-    def complete_catalogue(self):
         classic = {'bladeRF-{}-{}'.format(revision, size)
                    for revision in ('atsc_tx', 'fsk_bridge', 'headless', 'qpsk_tx')
                    for size in ('40', '115')}
         foxhunt = {'bladeRF-micro-foxhunt-' + size for size in ('A4', 'A5', 'A9')}
         self.check_images('--all', self.public_images | classic | foxhunt)
 
-    def public_downloads(self):
+    def test_public_downloads(self):
         self.check_images('--release', self.public_images)
 
     def check_images(self, mode, expected):
@@ -137,7 +133,8 @@ class BuildAll(unittest.TestCase):
         self.assertEqual(len(list(self.directory.glob('*.done'))), 4)
 
     def test_conflicting_selection(self):
-        for args in (('--all', '-H'), ('-s', '115', '--all'), ('--jobs', '2')):
+        for args in (('--all', '-H'), ('-s', '115', '--all'), ('--jobs', '2'),
+                     ('--release', '--all'), ('-H', '--release'), ('--release', 'extra')):
             with self.subTest(args=args):
                 self.assertNotEqual(self.build(*args).returncode, 0)
                 self.assertFalse(list(self.directory.glob('*.json')))

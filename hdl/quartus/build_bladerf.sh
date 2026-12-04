@@ -41,8 +41,9 @@ function usage()
     echo "    -s <size>             FPGA size"
     echo "    -a <stp>              SignalTap STP file"
     echo "    -H                    Build all hosted configurations"
-    echo "    --all                 Build the 13 hosted, ADS-B, foxhunt and WiPHY images in parallel;"
-    echo "                          stop all builds on the first failure (see build_logs/)"
+    echo "    --all                 Build all 22 supported FPGA images in parallel"
+    echo "    --release             Build the 11 public hosted, ADS-B and WiPHY images"
+    echo "                          Both batches stop all builds on the first failure (see build_logs/)"
     echo "    -f                    Force SignalTap STP insertion by temporarily enabling"
     echo "                          the TalkBack feature of Quartus (required for Web Edition)."
     echo "                          The previous setting will be restored afterward."
@@ -140,6 +141,7 @@ seed="1"
 omit_date=false
 
 build_all=0
+build_release=0
 worker_options=()
 
 while getopts ":ckb:r:s:a:fn:l:S:DhH-:" opt; do
@@ -170,11 +172,11 @@ while getopts ":ckb:r:s:a:fn:l:S:DhH-:" opt; do
             ;;
 
         -)
-            if [[ $OPTARG != all ]]; then
-                echo "Unrecognized option: --$OPTARG" >&2
-                exit 1
-            fi
-            build_all=1
+            case $OPTARG in
+                all) build_all=1 ;;
+                release) build_release=1 ;;
+                *) echo "Unrecognized option: --$OPTARG" >&2; exit 1 ;;
+            esac
             ;;
 
         H)
@@ -223,8 +225,10 @@ while getopts ":ckb:r:s:a:fn:l:S:DhH-:" opt; do
     esac
 done
 
-if (( build_all )) && { [[ -n $build_hosted$board$rev$size ]] || (( OPTIND <= $# )); }; then
-    echo "--all cannot be combined with another image selection" >&2
+if (( build_all || build_release )) && {
+    (( build_all && build_release || OPTIND <= $# )) || [[ -n $build_hosted$board$rev$size ]];
+}; then
+    echo "Choose one of --all, --release, -H or a single image" >&2
     exit 1
 fi
 
@@ -232,11 +236,17 @@ if [[ -z ${BLADERF_BATCH_WORKER:-} && -f "$PROJECT_ROOT/.gitmodules" ]]; then
     git -C "$PROJECT_ROOT" submodule update --init || exit 1
 fi
 
-if (( build_all )) || [[ $build_hosted == 1 ]]; then
+if (( build_all || build_release )) || [[ $build_hosted == 1 ]]; then
     images=(bladeRF/hosted/{40,115} bladeRF-micro/hosted/{A4,A5,A9})
-    if (( build_all )); then
-        images+=(bladeRF/adsb/{40,115} bladeRF-micro/adsb/{A4,A5,A9}
-                 bladeRF-micro/foxhunt/{A4,A9} bladeRF-micro/wlan/A9)
+    if (( build_all || build_release )); then
+        if [[ -z ${QUARTUS_ROOTDIR:-} && -z ${BLADERF_BATCH_WORKER:-} ]] && command -v nios2shell >/dev/null; then
+            BLADERF_BATCH_WORKER=1 exec nios2shell "$SCRIPT_DIR/${BASH_SOURCE[0]##*/}" "$@"
+        fi
+        images+=(bladeRF/adsb/{40,115} bladeRF-micro/adsb/{A4,A5,A9} bladeRF-micro/wlan/A9)
+        if (( build_all )); then
+            images+=(bladeRF/{atsc_tx,fsk_bridge,headless,qpsk_tx}/{40,115}
+                     bladeRF-micro/foxhunt/{A4,A5,A9})
+        fi
     else
         worker_options=()
         if [[ $clear_work_dir == 0 ]]; then
@@ -283,7 +293,7 @@ if (( build_all )) || [[ $build_hosted == 1 ]]; then
             else
                 failed=$?
                 echo "FAIL ${builds[$pid]} (exit $failed)" >&2
-                if (( build_all )); then
+                if (( build_all || build_release )); then
                     exit "$failed"
                 fi
                 failed=1
