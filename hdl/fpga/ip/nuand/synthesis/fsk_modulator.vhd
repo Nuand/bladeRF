@@ -36,7 +36,8 @@ entity fsk_modulator is
 
     out_real        :   out signed(15 downto 0) ;
     out_imag        :   out signed(15 downto 0) ;
-    out_valid       :   out std_logic
+    out_valid       :   out std_logic ;
+    sample_enable   :   in std_logic := '1'
   ) ;
 end entity ; -- fsk_modulator
 
@@ -61,7 +62,7 @@ begin
             nco_input.dphase <= ZERO ;
             nco_input.valid <= '0' ;
         elsif( rising_edge( clock ) ) then
-            nco_input.valid <= '1' ;
+            nco_input.valid <= sample_enable ;
             -- if( dir = '1' ) then
             --     if( dphase < 4094) then
             --         dphase := dphase + 1 ;

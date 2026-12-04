@@ -25,6 +25,7 @@ library ieee ;
     use ieee.math_complex.all ;
 
 entity bladerf is
+  generic (USE_MODEM : boolean := false);
   port (
     -- Main 38.4MHz system clock
     c4_clock            :   in      std_logic ;

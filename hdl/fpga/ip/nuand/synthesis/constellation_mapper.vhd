@@ -166,9 +166,9 @@ architecture arch of constellation_mapper is
 
     -- QPSK Modulation Points
     function constellation_psk_4 return complex_fixed_array_t is
-        variable rv : complex_fixed_array_t(0 to 3) := (others =>(to_signed(0,16),to_signed(0,16))) ;
+        constant level : signed(15 downto 0) := to_signed(integer(SCALE_FACTOR / sqrt(2.0)), 16);
     begin
-        return rv ;
+        return ((level, level), (-level, level), (level, -level), (-level, -level));
     end function ;
 
     -- 8-PSK Modulation Points

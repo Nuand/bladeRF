@@ -30,6 +30,17 @@ library work;
 
 architecture hosted_bladerf of bladerf is
 
+    component classic_modem is
+        port (
+            tx_clock, tx_reset : in std_logic;
+            host_tx : in sample_stream_t;
+            radio_tx : out sample_stream_t;
+            rx_clock, rx_reset : in std_logic;
+            radio_rx : in sample_stream_t;
+            host_rx : out sample_stream_t
+        );
+    end component;
+
     attribute noprune   : boolean ;
     attribute keep      : boolean ;
 
@@ -864,10 +875,6 @@ begin
         end if;
     end process ;
 
-    rx_samples(0).data_i <= rx_mux_i;
-    rx_samples(0).data_q <= rx_mux_q;
-    rx_samples(0).data_v <= rx_mux_valid;
-
     rx_sample_valid_qualified <= rx_sample_valid
         when lms_rx_enable_qualified_rxclk = '1' else '0';
 
@@ -999,9 +1006,21 @@ begin
         underflow_duration  =>  x"ffff"
       ) ;
 
-    tx_sample_raw_i     <= tx_samples(0).data_i;
-    tx_sample_raw_q     <= tx_samples(0).data_q;
-    tx_sample_raw_valid <= tx_samples(0).data_v;
+    stream_modem : if USE_MODEM generate
+        modem : classic_modem
+            port map (
+                tx_clock => tx_clock, tx_reset => tx_reset, host_tx => tx_samples(0),
+                radio_tx.data_i => tx_sample_raw_i, radio_tx.data_q => tx_sample_raw_q,
+                radio_tx.data_v => tx_sample_raw_valid,
+                rx_clock => rx_clock, rx_reset => rx_reset,
+                radio_rx => (rx_mux_i, rx_mux_q, rx_mux_valid), host_rx => rx_samples(0)
+            );
+    else generate
+        tx_sample_raw_i     <= tx_samples(0).data_i;
+        tx_sample_raw_q     <= tx_samples(0).data_q;
+        tx_sample_raw_valid <= tx_samples(0).data_v;
+        rx_samples(0) <= (rx_mux_i, rx_mux_q, rx_mux_valid);
+    end generate;
 
     U_tx_iq_correction : entity work.iq_correction(tx)
       generic map (

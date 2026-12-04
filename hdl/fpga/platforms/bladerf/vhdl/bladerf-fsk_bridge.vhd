@@ -18,12 +18,26 @@
 -- OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 -- THE SOFTWARE.
 
-library ieee ;
-    use ieee.std_logic_1164.all ;
-    use ieee.numeric_std.all ;
-    use ieee.math_real.all ;
-    use ieee.math_complex.all ;
+library ieee;
+use ieee.std_logic_1164.all;
+use ieee.numeric_std.all;
 
-architecture fsk_bridge of bladerf is
+architecture fsk_bridge of classic_modem is
+    signal decision : signed(15 downto 0);
 begin
-end architecture ; -- arch
+    modulator : entity work.fsk_modulator
+        port map (
+            clock => tx_clock, reset => tx_reset, symbol => host_tx.data_i(0),
+            symbol_valid => host_tx.data_v, sample_enable => host_tx.data_v,
+            out_real => radio_tx.data_i, out_imag => radio_tx.data_q,
+            out_valid => radio_tx.data_v
+        );
+    demodulator : entity work.fsk_demodulator
+        port map (
+            clock => rx_clock, reset => rx_reset, in_real => radio_rx.data_i,
+            in_imag => radio_rx.data_q, in_valid => radio_rx.data_v,
+            out_ssd => decision, out_valid => host_rx.data_v
+        );
+    host_rx.data_i <= (0 => decision(decision'high), others => '0');
+    host_rx.data_q <= (others => '0');
+end architecture;

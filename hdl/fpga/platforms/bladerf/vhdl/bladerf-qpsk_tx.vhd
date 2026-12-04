@@ -18,12 +18,20 @@
 -- OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 -- THE SOFTWARE.
 
-library ieee ;
-    use ieee.std_logic_1164.all ;
-    use ieee.numeric_std.all ;
-    use ieee.math_real.all ;
-    use ieee.math_complex.all ;
+library ieee;
+use ieee.std_logic_1164.all;
+use work.constellation_mapper_p.all;
 
-architecture qpsk_tx of bladerf is
+architecture qpsk_tx of classic_modem is
+    signal mapped : constellation_mapper_outputs_t;
 begin
-end architecture ; -- arch
+    mapper : entity work.constellation_mapper
+        generic map (SCALE_FACTOR => 2047.0, MODULATIONS => (0 => PSK_4))
+        port map (
+            clock => tx_clock,
+            inputs => (std_logic_vector(host_tx.data_i), PSK_4, host_tx.data_v and not tx_reset),
+            outputs => mapped
+        );
+    radio_tx <= (mapped.symbol.re, mapped.symbol.im, mapped.valid);
+    host_rx <= radio_rx;
+end architecture;

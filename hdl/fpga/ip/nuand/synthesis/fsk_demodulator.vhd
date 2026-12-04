@@ -95,7 +95,17 @@ begin
         end if ;
     end process ;
 
-    out_ssd <= out_ssd - shift_right(out_ssd,4) + unwrapped_z when rising_edge(clock) and unwrapped_valid = '1' ;
-    out_valid <= unwrapped_valid when rising_edge(clock);
+    discriminator : process(clock, reset)
+    begin
+        if reset = '1' then
+            out_ssd <= (others => '0');
+            out_valid <= '0';
+        elsif rising_edge(clock) then
+            out_valid <= unwrapped_valid;
+            if unwrapped_valid = '1' then
+                out_ssd <= out_ssd - shift_right(out_ssd, 4) + unwrapped_z;
+            end if;
+        end if;
+    end process;
 
 end architecture ; -- arch

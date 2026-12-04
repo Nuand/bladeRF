@@ -29,6 +29,9 @@ proc make_revision { rev } {
         create_revision -based_on ${BASE_REV} -set_current ${rev}
     }
     set_global_assignment -name QIP_FILE [file normalize $opts(platdir)/${PROJECT_NAME}-$rev.qip]
+    if {$rev in {fsk_bridge qpsk_tx}} {
+        set_parameter -name USE_MODEM true
+    }
     export_assignments
 }
 
