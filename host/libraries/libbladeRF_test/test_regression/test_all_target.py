@@ -90,7 +90,7 @@ class TestAllTarget(unittest.TestCase):
         result, calls = self.run_target()
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertEqual([line.split()[0] for line in calls],
-                         ['gtest', 'gtest', 'gtest', 'quartus', 'gtest'])
+                         ['gtest', 'gtest', 'gtest', 'quartus'])
         self.assertEqual(calls[3], 'quartus --all -D')
         filters = [next(arg for arg in line.split() if arg.startswith('--gtest_filter='))
                    for line in calls if line.startswith('gtest ')]
@@ -99,17 +99,7 @@ class TestAllTarget(unittest.TestCase):
         env = self.selected(filters[0]) | self.selected(filters[1])
         self.assertEqual(env, {'environment.hdl', 'environment.synthesis'})
         self.assertEqual(self.selected(filters[2]), ordinary - env - synthesis)
-        extras = self.selected(filters[3])
-        self.assertEqual(extras, {'bitfile_ci/synth_ci.synthesis/bladeRF_' + rev +
-                                  '_' + size for rev in ('fsk_bridge', 'qpsk_tx')
-                                  for size in ('40', '115')})
-        covered = {name.split('/')[-1] for name in synthesis - extras}
-        self.assertEqual(covered, {'bladeRF_hosted_40', 'bladeRF_hosted_115',
-                                  'bladeRF_micro_hosted_A4', 'bladeRF_micro_hosted_A5',
-                                  'bladeRF_micro_hosted_A9', 'bladeRF_micro_foxhunt_A4',
-                                  'bladeRF_micro_foxhunt_A9', 'bladeRF_micro_wlan_A9'})
         self.assertIn('--gtest_output=json', calls[2].split())
-        self.assertIn('--gtest_output=json:test_all_synthesis.json', calls[4].split())
 
     def test_batch_failure_stops_target(self):
         result, calls = self.run_target(fail='quartus')

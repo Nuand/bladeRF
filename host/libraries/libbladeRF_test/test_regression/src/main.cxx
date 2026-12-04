@@ -4839,8 +4839,10 @@ const std::vector<std::tuple<std::string, std::string, std::string>> fpga_images
     {"bladeRF-micro",   "hosted",       "A5"},
     {"bladeRF-micro",   "hosted",       "A9"},
     {"bladeRF-micro",   "adsb",         "A4"},
+    {"bladeRF-micro",   "adsb",         "A5"},
     {"bladeRF-micro",   "adsb",         "A9"},
     {"bladeRF-micro",   "foxhunt",      "A4"},
+    {"bladeRF-micro",   "foxhunt",      "A5"},
     {"bladeRF-micro",   "foxhunt",      "A9"},
     {"bladeRF-micro",   "wlan",         "A9"}
 };
@@ -4856,6 +4858,7 @@ const std::vector<std::tuple<std::string, std::string, std::string>> fpga_images
     {"bladeRF-micro",   "hosted",       "A5"},
     {"bladeRF-micro",   "hosted",       "A9"},
     {"bladeRF-micro",   "foxhunt",      "A4"},
+    {"bladeRF-micro",   "foxhunt",      "A5"},
     {"bladeRF-micro",   "foxhunt",      "A9"},
     {"bladeRF-micro",   "wlan",         "A9"}
 };

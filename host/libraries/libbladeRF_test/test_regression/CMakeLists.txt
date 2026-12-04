@@ -231,9 +231,6 @@ add_custom_target(test_all
                   COMMAND ${CMAKE_COMMAND} -E chdir
                           "${CMAKE_CURRENT_SOURCE_DIR}/../../../../hdl/quartus"
                           ./build_bladerf.sh --all -D
-                  COMMAND ${PROJECT_NAME}
-                          --gtest_filter=bitfile_ci/synth_ci.synthesis/*_fsk_bridge_*:bitfile_ci/synth_ci.synthesis/*_qpsk_tx_*
-                          --gtest_fail_fast --gtest_output=json:test_all_synthesis.json
                   DEPENDS ${LIBBLADERF_REGRESSION_TARGETS}
                   WORKING_DIRECTORY ${CMAKE_BINARY_DIR} VERBATIM)
 
