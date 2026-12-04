@@ -4778,6 +4778,12 @@ TEST_P(verify, rx_timestamp_tb) {
     EXPECT_EQ(status, 0);
 }
 
+#ifdef BLADERF_TEST_FOXHUNT
+TEST(hdl_foxhunt, firmware_timing) {
+    ASSERT_EQ(0, std::system(shell_quote(BLADERF_TEST_FOXHUNT).c_str()));
+}
+#endif
+
 // ===============================
 // Synthesis
 // ===============================

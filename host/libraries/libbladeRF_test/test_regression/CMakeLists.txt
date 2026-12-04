@@ -61,6 +61,12 @@ if(TARGET libbladeRF_test_rx_switchover)
         BLADERF_TEST_RX_SWITCHOVER="$<TARGET_FILE:libbladeRF_test_rx_switchover>")
 endif()
 
+if(TARGET libbladeRF_test_foxhunt)
+    add_dependencies(${PROJECT_NAME} libbladeRF_test_foxhunt)
+    target_compile_definitions(${PROJECT_NAME} PRIVATE
+        BLADERF_TEST_FOXHUNT="$<TARGET_FILE:libbladeRF_test_foxhunt>")
+endif()
+
 add_custom_target(test
                   COMMAND ${CMAKE_COMMAND} -E echo ""
                   COMMAND ${CMAKE_COMMAND} -E echo "Available test targets:"
