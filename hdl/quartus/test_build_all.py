@@ -91,16 +91,29 @@ class BuildAll(unittest.TestCase):
                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                               universal_newlines=True)
 
+    public_images = {'{}-{}-{}'.format(board, revision, size)
+                     for revision in ('hosted', 'adsb')
+                     for board, sizes in (('bladeRF', ('40', '115')),
+                                          ('bladeRF-micro', ('A4', 'A5', 'A9')))
+                     for size in sizes} | {'bladeRF-micro-wlan-A9'}
+
     def test_all_images_and_options(self):
+        self.check_images('--all', self.public_images | {
+            'bladeRF-micro-foxhunt-A4', 'bladeRF-micro-foxhunt-A9'})
+
+    def complete_catalogue(self):
+        classic = {'bladeRF-{}-{}'.format(revision, size)
+                   for revision in ('atsc_tx', 'fsk_bridge', 'headless', 'qpsk_tx')
+                   for size in ('40', '115')}
+        foxhunt = {'bladeRF-micro-foxhunt-' + size for size in ('A4', 'A5', 'A9')}
+        self.check_images('--all', self.public_images | classic | foxhunt)
+
+    def public_downloads(self):
+        self.check_images('--release', self.public_images)
+
+    def check_images(self, mode, expected):
         options = ['-k', '-D', '-S', '3', '-a', 'probe with spaces.stp']
-        expected = {'{}-{}-{}'.format(board, revision, size)
-                    for revision in ('hosted', 'adsb')
-                    for board, sizes in (('bladeRF', ('40', '115')),
-                                         ('bladeRF-micro', ('A4', 'A5', 'A9')))
-                    for size in sizes}
-        expected.update(('bladeRF-micro-foxhunt-A4', 'bladeRF-micro-foxhunt-A9',
-                         'bladeRF-micro-wlan-A9'))
-        result = self.build('--all', *options, CHECK_PARALLEL=str(len(expected)))
+        result = self.build(mode, *options, CHECK_PARALLEL=str(len(expected)))
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertEqual(result.stdout.count('Building '), len(expected), result.stdout)
         self.assertEqual({f.stem for f in self.directory.glob('*.json')}, expected)
