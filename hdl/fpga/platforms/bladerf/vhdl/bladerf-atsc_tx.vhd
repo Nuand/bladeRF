@@ -149,6 +149,8 @@ architecture atsc_tx of bladerf is
     signal correction_tx_gain  :  signed(15 downto 0);--to_signed(integer(round(real(2**Q_SCALE) * DC_OFFSET_REAL)),DC_WIDTH);
     signal correction_rx_phase :  signed(15 downto 0);--to_signed(integer(round(real(2**Q_SCALE) * PHASE_OFFSET)),DC_WIDTH);
     signal correction_rx_gain  :  signed(15 downto 0);--to_signed(integer(round(real(2**Q_SCALE) * DC_OFFSET_REAL)),DC_WIDTH);
+    signal correction_rx_phase_gain_rxclk : std_logic_vector(31 downto 0);
+    signal correction_tx_phase_gain_txclk : std_logic_vector(31 downto 0);
 
     signal command_serial_in    :   std_logic ;
     signal command_serial_out   :   std_logic ;
@@ -172,10 +174,10 @@ architecture atsc_tx of bladerf is
 
 begin
 
-    correction_tx_phase <= signed(correction_tx_phase_gain(31 downto 16));
-    correction_tx_gain  <= signed(correction_tx_phase_gain(15 downto 0));
-    correction_rx_phase <= signed(correction_rx_phase_gain(31 downto 16));
-    correction_rx_gain  <= signed(correction_rx_phase_gain(15 downto 0));
+    correction_tx_phase <= signed(correction_tx_phase_gain_txclk(31 downto 16));
+    correction_tx_gain  <= signed(correction_tx_phase_gain_txclk(15 downto 0));
+    correction_rx_phase <= signed(correction_rx_phase_gain_rxclk(31 downto 16));
+    correction_rx_gain  <= signed(correction_rx_phase_gain_rxclk(15 downto 0));
     correction_valid <= '1';
 
 
@@ -307,6 +309,32 @@ begin
         sync                =>  rx_reset
       ) ;
 
+    U_rx_correction_sync : entity work.handshake_sync
+      generic map (
+        DATA_WIDTH   => correction_rx_phase_gain'length,
+        RESET_VALUE  => 4096
+      ) port map (
+        source_reset => sys_rst_80M,
+        source_clock => \80MHz\,
+        source_data  => correction_rx_phase_gain,
+        dest_reset   => rx_reset,
+        dest_clock   => rx_clock,
+        dest_data    => correction_rx_phase_gain_rxclk
+      ) ;
+
+    U_tx_correction_sync : entity work.handshake_sync
+      generic map (
+        DATA_WIDTH   => correction_tx_phase_gain'length,
+        RESET_VALUE  => 4096
+      ) port map (
+        source_reset => sys_rst_80M,
+        source_clock => \80MHz\,
+        source_data  => correction_tx_phase_gain,
+        dest_reset   => tx_reset,
+        dest_clock   => tx_clock,
+        dest_data    => correction_tx_phase_gain_txclk
+      ) ;
+
     U_rx_enable_sync : entity work.synchronizer
       generic map (
         RESET_LEVEL =>  '0'
@@ -383,7 +411,7 @@ begin
         LPM_NUMWORDS        => RX_FIFO_LENGTH
       )
       port map (
-        aclr                => rx_sample_fifo.aclr,
+        aclr                => not pclk_rx_enable,
         data                => rx_sample_fifo.wdata,
         rdclk               => rx_sample_fifo.rclock,
         rdreq               => rx_sample_fifo.rreq,
@@ -399,7 +427,7 @@ begin
       );
 
     -- RX meta fifo
-    rx_meta_fifo.aclr <= rx_reset ;
+    rx_meta_fifo.aclr <= not pclk_rx_enable ;
     rx_meta_fifo.wclock <= rx_clock ;
     rx_meta_fifo.rclock <= fx3_pclk_pll ;
     U_rx_meta_fifo : entity work.rx_meta_fifo
@@ -431,6 +459,7 @@ begin
         usb_speed           =>  usb_speed,
 
         meta_enable         =>  meta_en_fx3,
+        packet_enable       =>  '0',
         rx_enable           =>  pclk_rx_enable,
         tx_enable           =>  pclk_tx_enable,
 
@@ -484,14 +513,20 @@ begin
 
         usb_speed           =>  usb_speed_rx,
         meta_en             =>  '0',
+        packet_en           =>  '0',
+        eight_bit_mode_en   =>  '0',
+        highly_packed_mode_en => '0',
         timestamp           =>  (others => '0'),
         mini_exp            =>  mini_exp2 & mini_exp1,
 
-        fifo_clear          =>  rx_sample_fifo.aclr,
+        fifo_clear          =>  open,
         fifo_full           =>  rx_sample_fifo.wfull,
         fifo_usedw          =>  rx_sample_fifo.wused,
         fifo_data           =>  rx_sample_fifo.wdata,
         fifo_write          =>  rx_sample_fifo.wreq,
+
+        packet_control      =>  PACKET_CONTROL_DEFAULT,
+        packet_ready        =>  open,
 
         meta_fifo_full      =>  '0',
         meta_fifo_usedw     =>  (others => '0'),
@@ -548,12 +583,19 @@ begin
 
         usb_speed           =>  usb_speed_tx,
         meta_en             =>  '0',
+        packet_en           =>  '0',
+        eight_bit_mode_en   =>  '0',
+        highly_packed_mode_en => '0',
         timestamp           =>  (others => '0'),
 
         fifo_empty          =>  tx_sample_fifo.rempty,
         fifo_usedw          =>  tx_sample_fifo.rused,
         fifo_data           =>  tx_sample_fifo.rdata,
         fifo_read           =>  open,
+
+        packet_control      =>  open,
+        packet_empty        =>  open,
+        packet_ready        =>  '0',
 
         meta_fifo_empty     =>  '0',
         meta_fifo_usedw     =>  (others => '0'),
@@ -725,7 +767,17 @@ begin
         fx3_ctl(i) <= fx3_ctl_out(i) when fx3_ctl_oe(i) = '1' else 'Z';
     end generate ;
 
-    fx3_ctl_in <= fx3_ctl ;
+    generate_fx3_ctl_in_synch: for i in fx3_ctl'range generate
+        U_fx3_ctl_in_sync : entity work.synchronizer
+          generic map (
+            RESET_LEVEL =>  '0'
+          ) port map (
+            reset               =>  sys_rst_sync,
+            clock               =>  fx3_pclk_pll,
+            async               =>  fx3_ctl(i),
+            sync                =>  fx3_ctl_in(i)
+          );
+    end generate generate_fx3_ctl_in_synch;
 
     command_serial_in <= fx3_uart_txd when sys_rst_80M = '0' else '1' ;
     fx3_uart_rxd <= command_serial_out when sys_rst_80M = '0' else 'Z' ;
@@ -764,7 +816,7 @@ begin
         rx_tamer_ts_pps                 => '0',
         rx_tamer_ts_clock               => rx_clock,
         rx_tamer_ts_reset               => rx_ts_reset,
-        unsigned(rx_tamer_ts_time)      => open,
+        rx_tamer_ts_time                => open,
         tx_tamer_ts_sync_in             => '0',
         tx_tamer_ts_sync_out            => open,
         tx_tamer_ts_pps                 => '0',
@@ -805,26 +857,21 @@ begin
     nios_gpio.i.nios_ss_n <= nios_ss_n;
     nios_gpio.i.xb_mode2  <= nios_gpio.o.xb_mode;
 
-    dac_cs_selection : process(all)
+    dac_sclk    <= nios_sclk;
+    dac_sdi     <= nios_sdio;
+    nios_sdo    <= dac_sdo;
+    xb_gpio_dir <= nios_xb_gpio_dir;
+
+    dac_cs_selection : process(sys_rst_80M, \80MHz\)
     begin
-        dac_sclk <= nios_sclk ;
-        dac_sdi <= nios_sdio ;
-        nios_sdo <= dac_sdo ;
-        if( nios_gpio.o.xb_mode = "00" ) then
-            xb_gpio_dir <= nios_xb_gpio_dir(31 downto 0);
-            dac_csx <= nios_ss_n(0);
-        elsif( nios_gpio.o.xb_mode = "10" ) then
-            xb_gpio_dir <= nios_xb_gpio_dir(31 downto 0);
-            if (nios_ss_n(1 downto 0) = "10") then --
-                dac_csx <= '0';
-            elsif (nios_ss_n(1 downto 0) = "01") then
+        if sys_rst_80M = '1' then
+            dac_csx <= '1';
+        elsif rising_edge(\80MHz\) then
+            if nios_gpio.o.xb_mode = "10" and nios_ss_n /= "10" then
                 dac_csx <= '1';
             else
-                dac_csx <= '1';
+                dac_csx <= nios_ss_n(0);
             end if;
-        else
-            xb_gpio_dir <= nios_xb_gpio_dir(31 downto 0)  ;
-            dac_csx <= nios_ss_n(0) ;
         end if;
     end process;
 
@@ -860,7 +907,14 @@ begin
     lms_rx_v                <= nios_gpio.o.lms_rx_v;
 
     -- CTS and the SPI CSx are tied to the same signal.  When we are in reset, allow for SPI accesses
-    fx3_uart_cts            <= '1' when sys_rst_sync = '0' else 'Z'  ;
+    set_fx3_uart_cts : process(sys_rst_sync, fx3_pclk_pll) is
+    begin
+        if (sys_rst_sync = '1') then
+            fx3_uart_cts <= 'Z';
+        elsif (rising_edge(fx3_pclk_pll)) then
+            fx3_uart_cts <= '1';
+        end if;
+    end process set_fx3_uart_cts;
 
     exp_spi_clock           <= nios_sclk when ( nios_ss_n(1 downto 0) = "01" ) else '0' ;
     exp_spi_mosi            <= nios_sdio when ( nios_ss_n(1 downto 0) = "01" ) else '0' ;

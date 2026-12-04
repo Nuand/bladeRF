@@ -260,14 +260,14 @@ architecture arch of constellation_mapper is
     function constellation_vsb_8 return complex_fixed_array_t is
         -- (-7.0,0.0)(-5.0,0.0),(-3.0,0.0),(-1.0,0.0),(1.0,0.0),(3.0,0.0)(5.0,0.0),(7.0,0.0)
         variable rv : complex_fixed_array_t(0 to 7) := (
-            (to_signed(natural(-7.0/7.0 * SCALE_FACTOR),16), to_signed(0,16)),
-            (to_signed(natural(-5.0/7.0 * SCALE_FACTOR),16),to_signed(0,16)),
-            (to_signed(natural(-3.0/7.0 * SCALE_FACTOR),16),to_signed(0,16)),
-            (to_signed(natural(-1.0/7.0 * SCALE_FACTOR),16),to_signed(0,16)),
-            (to_signed(natural(1.0/7.0 * SCALE_FACTOR),16),to_signed(0,16)),
-            (to_signed(natural(3.0/7.0 * SCALE_FACTOR),16),to_signed(0,16)),
-            (to_signed(natural(5.0/7.0 * SCALE_FACTOR),16),to_signed(0,16)),
-            (to_signed(natural(7.0/7.0 * SCALE_FACTOR),16),to_signed(0,16)));
+            (to_signed(integer(-7.0/7.0 * SCALE_FACTOR),16), to_signed(0,16)),
+            (to_signed(integer(-5.0/7.0 * SCALE_FACTOR),16),to_signed(0,16)),
+            (to_signed(integer(-3.0/7.0 * SCALE_FACTOR),16),to_signed(0,16)),
+            (to_signed(integer(-1.0/7.0 * SCALE_FACTOR),16),to_signed(0,16)),
+            (to_signed(integer(1.0/7.0 * SCALE_FACTOR),16),to_signed(0,16)),
+            (to_signed(integer(3.0/7.0 * SCALE_FACTOR),16),to_signed(0,16)),
+            (to_signed(integer(5.0/7.0 * SCALE_FACTOR),16),to_signed(0,16)),
+            (to_signed(integer(7.0/7.0 * SCALE_FACTOR),16),to_signed(0,16)));
     begin
         return rv;
     end function;
