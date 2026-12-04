@@ -3699,6 +3699,12 @@ TEST(TEST_LIBBLADERF, rx_startup_order) {
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_STREAM_EVENTS
                               "\" --rx-startup-progress-release"));
 }
+TEST(TEST_LIBBLADERF, duplex_rx_stop) {
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_STREAM_EVENTS
+                              "\" --rx-duplex-stop"));
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_STREAM_EVENTS
+                              "\" --rx-startup-retry"));
+}
 TEST(TEST_LIBBLADERF, rx_startup_error) {
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_STREAM_EVENTS
                               "\" --rx-startup-error"));
