@@ -214,13 +214,20 @@ if(TARGET test_python AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
 endif()
 
 add_custom_target(test_all
-                  COMMAND ${PROJECT_NAME} --gtest_filter="environment.hdl"
-                  COMMAND ${PROJECT_NAME} --gtest_filter="environment.synthesis"
+                  COMMAND ${PROJECT_NAME} --gtest_filter=environment.hdl
+                  COMMAND ${PROJECT_NAME} --gtest_filter=environment.synthesis
                   COMMAND ${CMAKE_COMMAND} -E env ${BLADERF_HIL_ENV}
                           $<TARGET_FILE:${PROJECT_NAME}>
-                          --gtest_filter="-environment.*" --gtest_output="json"
+                          --gtest_filter=-environment.*:synthesize_defaults/*:bitfile_ci/*
+                          --gtest_output=json
+                  COMMAND ${CMAKE_COMMAND} -E chdir
+                          "${CMAKE_CURRENT_SOURCE_DIR}/../../../../hdl/quartus"
+                          ./build_bladerf.sh --all -D
+                  COMMAND ${PROJECT_NAME}
+                          --gtest_filter=bitfile_ci/synth_ci.synthesis/*_fsk_bridge_*:bitfile_ci/synth_ci.synthesis/*_qpsk_tx_*
+                          --gtest_fail_fast --gtest_output=json:test_all_synthesis.json
                   DEPENDS ${LIBBLADERF_REGRESSION_TARGETS}
-                  WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+                  WORKING_DIRECTORY ${CMAKE_BINARY_DIR} VERBATIM)
 
 string(CONCAT BLADERF_HIL_FILTER
     "iq_mode/hil_corrections.*:hil.*:hil_capture.*:hil_power.*:libbladeRF.digital_patterns:"
