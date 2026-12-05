@@ -276,6 +276,11 @@ cmake --build "$COMPONENT_BUILD" --target "$COMPONENT_TARGET" \
 if [ "$COMPONENT_REGRESSION" = ON ]; then
     cmake --build "$COMPONENT_BUILD" --target libbladeRF_test_regression \
         --parallel "${COMPONENT_JOBS:-4}"
+    cmake --build "$COMPONENT_BUILD" --parallel "${COMPONENT_JOBS:-4}"
+    if [ -e "$COMPONENT_BUILD/shared-lo-gain.json" ]; then
+        printf 'FAIL: default build ran the shared-LO gain tests\n' >&2
+        exit 1
+    fi
 fi
 
 if [ "$COMPONENT_MODE" = library ] && [ -n "${COMPONENT_PREFIX:-}" ]; then
