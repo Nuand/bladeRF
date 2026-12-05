@@ -1497,6 +1497,18 @@ int sync_tx(struct bladerf_sync *s,
                         if (s->meta.msg_num >= s->meta.msg_per_buf) {
                             assert(s->meta.msg_num == s->meta.msg_per_buf);
 
+                            if (op.flush && samples_written == num_samples) {
+                                /* The LMS6002D holds its last DAC level unless
+                                 * each channel ends with three zero frames. */
+                                static const uint32_t zeros[3][2] = { { 0 } };
+                                const size_t tail_bytes =
+                                    samples2bytes(s, 3 * s->meta.samples_per_ts);
+                                const uint8_t *end =
+                                    s->meta.curr_msg + s->meta.msg_size;
+                                op.flush = memcmp(end - tail_bytes, zeros,
+                                                  tail_bytes) != 0;
+                            }
+
                             /* Submit buffer of samples for transmission */
                             status = advance_tx_buffer(s, b, wait_deadline);
 
@@ -1504,12 +1516,6 @@ int sync_tx(struct bladerf_sync *s,
                             if (status == 0) {
                                 s->state = SYNC_STATE_WAIT_FOR_BUFFER;
                             }
-
-                            /* We want to clear the flush flag if we've written
-                             * all of our data, but keep it set if we have more
-                             * data and need wrap around to another buffer */
-                            op.flush =
-                                op.flush && (samples_written != num_samples);
                         }
 
                         break;
