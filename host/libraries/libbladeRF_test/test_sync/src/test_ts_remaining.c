@@ -202,8 +202,103 @@ int async_run_stream(struct bladerf_stream *stream, bladerf_channel_layout layou
     return 0;
 }
 
+static bool tx_burst_tail(unsigned int channels, unsigned int bytes,
+                          unsigned int spare, unsigned int user_zeros)
+{
+    const unsigned int ticks = samples_per_msg(USB_MSG_SIZE_SS, bytes) / channels;
+    const unsigned int frames = 2 * ticks - spare;
+    const unsigned int frame_bytes = channels * bytes;
+    uint8_t data[2 * USB_MSG_SIZE_SS];
+    uint8_t storage[3][2 * USB_MSG_SIZE_SS];
+    void *buffers[] = { storage[0], storage[1], storage[2] };
+    sync_buffer_status states[] = {
+        SYNC_BUFFER_EMPTY, SYNC_BUFFER_EMPTY, SYNC_BUFFER_EMPTY
+    };
+    struct bladerf_sync sync = { .initialized = true };
+    struct bladerf_metadata meta = {
+        .flags = BLADERF_META_FLAG_TX_BURST_START, .timestamp = 1000
+    };
+    const unsigned int queued = spare + user_zeros < 3 ? 2 : 1;
+    const uint8_t zero[8] = { 0 };
+
+    memset(storage, 0x55, sizeof(storage));
+    memset(data, 0x36, sizeof(data));
+    memset(data + (frames - user_zeros) * frame_bytes, 0,
+           user_zeros * frame_bytes);
+    /* One nonzero component on the final channel is enough to keep the DAC on. */
+    memset(data + (frames - user_zeros - 1) * frame_bytes, 0, frame_bytes - 1);
+    sync.state = SYNC_STATE_BUFFER_READY;
+    sync.stream_config.layout = channels == 1 ? BLADERF_TX_X1 : BLADERF_TX_X2;
+    sync.stream_config.format =
+        bytes == 2 ? BLADERF_FORMAT_SC8_Q7_META : BLADERF_FORMAT_SC16_Q11_META;
+    sync.stream_config.bytes_per_sample = bytes;
+    sync.stream_config.samples_per_buffer = sizeof(storage[0]) / bytes;
+    sync.buf_mgmt.buffers = buffers;
+    sync.buf_mgmt.status = states;
+    sync.buf_mgmt.num_buffers = ARRAY_SIZE(buffers);
+    sync.buf_mgmt.submitter = SYNC_TX_SUBMITTER_CALLBACK;
+    sync.meta.msg_size = USB_MSG_SIZE_SS;
+    sync.meta.msg_per_buf = 2;
+    sync.meta.samples_per_msg = ticks * channels;
+    sync.meta.samples_per_ts = channels;
+    MUTEX_INIT(&sync.lock);
+    MUTEX_INIT(&sync.buf_mgmt.lock);
+
+    int status = sync_tx(&sync, data, (frames - 1) * channels, &meta, 100);
+    meta.flags = BLADERF_META_FLAG_TX_BURST_END;
+    if (status == 0) {
+        status = sync_tx(&sync, data + (frames - 1) * frame_bytes, channels,
+                         &meta, 100);
+    }
+    bool passed = status == 0 && sync.buf_mgmt.prod_i == queued;
+    meta.flags = BLADERF_META_FLAG_TX_BURST_START;
+    meta.timestamp += queued * 2 * ticks;
+    if (passed) {
+        --meta.timestamp;
+        passed = sync_tx(&sync, data, channels, &meta, 100) == BLADERF_ERR_TIME_PAST;
+        ++meta.timestamp;
+    }
+    if (passed) {
+        passed = sync_tx(&sync, data, channels, &meta, 100) == 0 &&
+                 metadata_get_timestamp(storage[queued]) == meta.timestamp &&
+                 memcmp(storage[queued] + METADATA_HEADER_SIZE, data, frame_bytes) == 0;
+    }
+    for (unsigned int t = 0; passed && t < queued * 2 * ticks; ++t) {
+        unsigned int msg = t / ticks;
+        uint8_t *header = storage[msg / 2] + (msg % 2) * USB_MSG_SIZE_SS;
+        uint8_t *frame = header + METADATA_HEADER_SIZE + (t % ticks) * frame_bytes;
+        const uint8_t *expected = t < frames ? data + t * frame_bytes : zero;
+        passed = metadata_get_timestamp(header) == 1000 + msg * ticks &&
+                 memcmp(frame, expected, frame_bytes) == 0;
+    }
+    MUTEX_DESTROY(&sync.buf_mgmt.lock);
+    MUTEX_DESTROY(&sync.lock);
+    if (!passed) {
+        fprintf(stderr, "X%u %u-byte samples, %u free frames, %u user zeros: "
+                "expected %u queued buffers, got %u (status %d)\n",
+                channels, bytes, spare, user_zeros, queued, sync.buf_mgmt.prod_i,
+                status);
+    }
+    return passed;
+}
+
 int main(int argc, char **argv)
 {
+    if (argc == 2 && strcmp(argv[1], "--tx-burst-tail") == 0) {
+        unsigned int failures = 0;
+        for (unsigned int channels = 1; channels <= 2; ++channels) {
+            for (unsigned int bytes = 2; bytes <= 4; bytes += 2) {
+                for (unsigned int spare = 0; spare <= 4; ++spare) {
+                    for (unsigned int zeros = 0; zeros <= 3; ++zeros) {
+                        if (!tx_burst_tail(channels, bytes, spare, zeros)) {
+                            ++failures;
+                        }
+                    }
+                }
+            }
+        }
+        return failures != 0;
+    }
     if (argc == 2 && strcmp(argv[1], "--tx-timestamp-padding") == 0) {
         unsigned int failures = 0;
         for (unsigned int channels = 1; channels <= 2; ++channels) {
