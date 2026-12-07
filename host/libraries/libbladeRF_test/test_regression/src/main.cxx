@@ -1586,6 +1586,33 @@ TEST_F(hil, rx_corrections) {
     }
 }
 
+TEST_F(hil, DISABLED_tx_gain_after_minimum)
+{
+    for (auto *device : devices) {
+        ASSERT_EQ(0, bladerf_set_tuning_mode(device, BLADERF_TUNING_MODE_HOST));
+        configure(device, 2000000);
+        ASSERT_FALSE(HasFatalFailure());
+        for (unsigned lane : { 0u, 1u }) {
+            const auto ch = BLADERF_CHANNEL_TX(lane);
+            SCOPED_TRACE(lane);
+            ASSERT_EQ(0, bladerf_enable_module(device, ch, true));
+            ASSERT_EQ(0, bladerf_enable_module(device, ch, false));
+            ASSERT_EQ(0, bladerf_set_gain(device, ch, -24));
+            ASSERT_EQ(0, bladerf_enable_module(device, ch, true));
+            int minimum, first, second;
+            ASSERT_EQ(0, bladerf_get_gain_stage(device, ch, "dsa", &minimum));
+            EXPECT_EQ(-90, minimum);
+            ASSERT_EQ(0, bladerf_set_gain(device, ch, 0));
+            ASSERT_EQ(0, bladerf_get_gain_stage(device, ch, "dsa", &first));
+            ASSERT_EQ(0, bladerf_set_gain(device, ch, 6));
+            ASSERT_EQ(0, bladerf_get_gain_stage(device, ch, "dsa", &second));
+            EXPECT_GT(first, minimum);
+            EXPECT_EQ(6, second - first);
+            ASSERT_EQ(0, bladerf_enable_module(device, ch, false));
+        }
+    }
+}
+
 TEST_F(hil, gain_isolation) {
     for (size_t sender = 0; sender < 2; ++sender) {
         const size_t receiver = 1 - sender;
