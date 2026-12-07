@@ -4714,6 +4714,12 @@ TEST_HDL_VERIFY(fx3_gpif_meta_tb, 16b01, -gENABLE_CHANNEL_0='0' -gENABLE_CHANNEL
 TEST_HDL_VERIFY(fx3_gpif_meta_tb, 16b10, -gENABLE_CHANNEL_0='1' -gENABLE_CHANNEL_1='0', 1000);
 TEST_HDL_VERIFY(fx3_gpif_meta_tb, 16b11, -gENABLE_CHANNEL_0='1' -gENABLE_CHANNEL_1='1', 1000);
 
+TEST_F(hdl, verify_sc8_holdoff_phases)
+{
+    ASSERT_EQ(0, std::system(
+                     "vsim -c -do \"do test.do vsim nuand.sc8_holdoff_tb 4\""));
+}
+
 TEST_HDL_VERIFY(fx3_gpif_meta_8bit_tb, overflow8b10,
     -gRX_OVERRUN=true -gRX_BLOCKS_PER_ITERATION=32
     -gEIGHT_BIT_MODE_EN=1 -gENABLE_CHANNEL_0=1
