@@ -999,3 +999,87 @@ begin
     end process meta_spacing;
 
 end architecture;
+
+library ieee;
+use ieee.std_logic_1164.all;
+use ieee.numeric_std.all;
+use work.fifo_readwrite_p.all;
+use work.fx3_gpif_p.all;
+
+entity sc8_holdoff_tb is
+end entity;
+
+architecture test of sc8_holdoff_tb is
+    signal clock      : std_logic := '0';
+    signal reset      : std_logic := '1';
+    signal full       : std_logic := '0';
+    signal ready      : std_logic;
+    signal writing    : std_logic;
+    signal word       : std_logic_vector(63 downto 0);
+    signal samples    : sample_streams_t(0 to 1) := (others => ZERO_SAMPLE);
+    signal done       : boolean := false;
+begin
+    clock <= not clock after 5 ns;
+    samples(0).data_v <= '1';
+    samples(0).data_q <= to_signed(32, samples(0).data_q'length);
+
+    dut : entity work.fifo_writer
+        generic map (NUM_STREAMS => 2, FIFO_DATA_WIDTH => 64)
+        port map (
+            clock => clock, reset => reset, enable => '1', usb_speed => '0',
+            meta_en => '0', packet_en => '0', eight_bit_mode_en => '1',
+            highly_packed_mode_en => '0', timestamp => (others => '0'),
+            mini_exp => "00", in_sample_controls => (SAMPLE_CONTROL_ENABLE,
+                                                     SAMPLE_CONTROL_DISABLE),
+            in_samples => samples, fifo_usedw => (others => '0'),
+            fifo_clear => open, fifo_write => writing, fifo_full => full,
+            fifo_data => word, packet_control => PACKET_CONTROL_DEFAULT,
+            packet_ready => ready, meta_fifo_full => '0',
+            meta_fifo_usedw => (others => '0'), meta_fifo_data => open,
+            meta_fifo_write => open, overflow_led => open,
+            overflow_count => open, overflow_duration => (others => '0')
+        );
+
+    process
+    begin
+        wait until falling_edge(clock);
+        reset <= '0';
+        for phase in 0 to 3 loop
+            wait until falling_edge(clock) and writing = '1';
+            for i in 1 to phase loop
+                wait until falling_edge(clock);
+            end loop;
+            full <= '1';
+            wait until falling_edge(clock) and ready = '0';
+            samples(0).data_i <= to_signed(16 * (phase + 1), samples(0).data_i'length);
+            for i in 1 to 8 loop
+                wait until falling_edge(clock);
+                assert writing = '0' report "Write with full FIFO" severity failure;
+            end loop;
+            full <= '0';
+            wait until falling_edge(clock) and ready = '1';
+            for frame in 1 to 4 loop
+                wait until falling_edge(clock);
+                if frame < 4 then
+                    assert writing = '0' report "Partial SC8 word after holdoff, phase " &
+                        integer'image(phase) & " frame " & integer'image(frame) severity failure;
+                else
+                    assert writing = '1' report "Missing first complete SC8 word" severity failure;
+                    for iq in 0 to 3 loop
+                        assert unsigned(word(16*iq+15 downto 16*iq)) = 16#0200# + phase + 1
+                            report "Wrong IQ pair after holdoff" severity failure;
+                    end loop;
+                end if;
+            end loop;
+        end loop;
+        done <= true;
+        wait;
+    end process;
+
+    process
+    begin
+        wait for 3 us;
+        assert done report "SC8 holdoff test did not finish" severity failure;
+        wait;
+    end process;
+end architecture;
