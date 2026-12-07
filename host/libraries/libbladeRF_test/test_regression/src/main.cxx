@@ -129,6 +129,13 @@ TEST(TEST_CLI, echo) {
     ASSERT_EQ(0, status);
 }
 
+TEST(TEST_CLI, script_error_lines)
+{
+    ASSERT_EQ(0,
+              std::system("bash \"" BLADERF_CLI_TEST_COMMENTS
+                          "\" --error-lines \"" BLADERF_CLI_TEST_INPUT "\""));
+}
+
 TEST(TEST_CLI, comments) {
     status = std::system("bash \"" BLADERF_CLI_TEST_COMMENTS "\" \""
                          BLADERF_CLI_TEST_INPUT "\"");
