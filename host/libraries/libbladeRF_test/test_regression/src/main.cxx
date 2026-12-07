@@ -52,6 +52,7 @@
 #include <cctype>
 #include <vector>
 #ifdef __linux__
+#include <sys/wait.h>
 #include <unistd.h>
 #endif
 
@@ -87,6 +88,44 @@ static std::string shell_quote(const std::string &value) {
             "vsim -c -do \"do test.do vsim nuand." #test_name " " #tb_args " " #run_time_us "\""); \
         EXPECT_EQ(status, 0); \
     }
+
+#ifdef BLADERF_TEST_POWER_STREAM
+TEST(TEST_CLI, power_stream_controls)
+{
+    const std::string command =
+        "TERM=xterm LINES=40 COLUMNS=100 " +
+        shell_quote(BLADERF_TEST_POWER_STREAM) +
+        " --tx --channel 1 --gain 6 --load fixture.csv -f 915M"
+        " -i 900M --wave fs4 ";
+    for (const std::string mode : { "default", "packed", "packed-odd", "old" }) {
+        SCOPED_TRACE(mode);
+        std::string args = "-d " + mode;
+        args += (mode == "packed-odd") ? " -s 1M" : " -s 2M";
+        if (mode != "default") {
+            args += " --packed";
+        }
+        FILE *child = popen((command + args + " </dev/null 2>&1").c_str(), "r");
+        ASSERT_NE(nullptr, child);
+        char line[512];
+        std::string output;
+        while (fgets(line, sizeof(line), child)) {
+            output += line;
+        }
+        int status   = pclose(child);
+        int expected = 0;
+        if (mode == "old") {
+            expected = static_cast<unsigned char>(BLADERF_ERR_UNSUPPORTED);
+            EXPECT_NE(output.npos,
+                      output.find("Packed streaming requires FPGA"));
+        }
+        ASSERT_NE(-1, status);
+        ASSERT_TRUE(WIFEXITED(status)) << output;
+        EXPECT_EQ(expected, WEXITSTATUS(status)) << output;
+        EXPECT_NE(output.npos, output.find("Power stream checks complete"))
+            << output;
+    }
+}
+#endif
 
 #ifdef BLADERF_TEST_POWER
 TEST(TEST_CLI, power_verbosity_option)
