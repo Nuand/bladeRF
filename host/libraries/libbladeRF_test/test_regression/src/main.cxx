@@ -3743,6 +3743,12 @@ TEST(TEST_LIBBLADERF, rx_startup_order) {
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_STREAM_EVENTS
                               "\" --rx-startup-progress-release"));
 }
+TEST(TEST_LIBBLADERF, rx_cancel_timeout)
+{
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_STREAM_EVENTS
+                             "\" --rx-cancel-timeout"));
+}
+
 TEST(TEST_LIBBLADERF, duplex_rx_stop) {
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_STREAM_EVENTS
                               "\" --rx-duplex-stop"));
