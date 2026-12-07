@@ -45,7 +45,7 @@ if(BUILD_AD936X AND UNIX AND NOT APPLE)
         ${libbladeRF_SOURCE_DIR}/src ${libbladeRF_BINARY_DIR}/src
         ${BLADERF_FPGA_COMMON_INCLUDE_DIR})
     target_link_libraries(libbladeRF_test_device_cleanup bladerf_test_cleanup)
-    foreach(symbol calloc free file_read_buffer backend_open
+    foreach(symbol calloc malloc free file_read_buffer backend_open
             bladerf_alloc_image bladerf_free_image dc_cal_tbl_image_load
             config_load_options_file file_find
             spi_flash_read_flash_id spi_flash_decode_flash_architecture

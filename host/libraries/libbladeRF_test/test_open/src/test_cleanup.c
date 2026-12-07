@@ -28,19 +28,23 @@
 #include <sys/wait.h>
 #include <sys/resource.h>
 
-#include "libbladeRF.h"
-#include "bladeRF2.h"
-#include "bladeRF1.h"
 #include "backend/backend.h"
 #include "backend/backend_config.h"
 #include "backend/usb/usb.h"
 #include "bladeRF.h"
-#include "board/board.h"
-#include "board/bladerf2/common.h"
-#include "board/bladerf1/flash.h"
+#include "bladeRF1.h"
+#include "bladeRF2.h"
 #include "board/bladerf1/calibration.h"
+#include "board/bladerf1/flash.h"
+#include "board/bladerf2/common.h"
+#include "board/board.h"
+#include "device_calibration.h"
+#include "libbladeRF.h"
 #include "streaming/async.h"
 
+
+static char gain_path[] = "/tmp/bladerf-gain-XXXXXX.csv";
+static bool fail_gain_path_copy, fail_next_malloc;
 
 static int load_error, read_error;
 static int reset_error;
@@ -194,6 +198,16 @@ static const struct backend_fns backend = {
     .set_agc_dc_correction = agc_correction,
 };
 
+void *__real_malloc(size_t size);
+void *__wrap_malloc(size_t size)
+{
+    if (fail_next_malloc) {
+        fail_next_malloc = false;
+        return NULL;
+    }
+    return __real_malloc(size);
+}
+
 void *__real_calloc(size_t count, size_t size);
 void *__wrap_calloc(size_t count, size_t size)
 {
@@ -206,6 +220,11 @@ int __wrap_config_load_options_file(struct bladerf *dev)
 { return fail_config; }
 char *__wrap_file_find(const char *name)
 {
+    if (strcmp(name, gain_path) == 0) {
+        char *path       = strdup(name);
+        fail_next_malloc = fail_gain_path_copy;
+        return path;
+    }
     if (calibration && (strstr(name, "_dc_rx.tbl") ||
                         strstr(name, "_dc_tx.tbl"))) {
         return strdup(calibration_path);
@@ -343,8 +362,67 @@ static const struct usb_fns usb_driver = {
 extern const struct backend_fns backend_fns_usb, backend_fns_usb_legacy;
 #endif
 
+static int gain_frequency(struct bladerf *dev,
+                          bladerf_channel ch,
+                          bladerf_frequency *frequency)
+{
+    *frequency = 1000000000;
+    return 0;
+}
+
+static int gain_write(struct bladerf *dev, bladerf_channel ch, int gain)
+{
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
+    if (argc == 2 && strcmp(argv[1], "--gain-path") == 0) {
+        const struct board_fns board = {
+            .name          = "bladerf2",
+            .get_frequency = gain_frequency,
+            .set_gain      = gain_write,
+        };
+        struct bladerf_flash_arch flash = { .psize_bytes = 256,
+                                            .tsize_bytes = 1 << 20 };
+        struct bladerf dev       = { .board = &board, .flash_arch = &flash };
+        const bladerf_channel ch = BLADERF_CHANNEL_TX(0);
+        char boundary[PATH_MAX + 1];
+        int fd = mkstemps(gain_path, 4);
+        assert(fd >= 0);
+        FILE *file = fdopen(fd, "w");
+        assert(file);
+        fputs("Serial: fixture\n"
+              "TX Chain,TX Gain,Frequency of Signal (Hz),Frequency of "
+              "bladeRF+PXI (Hz),VSA Measured Power (dBm)\n"
+              "0,60,1000000000,1000000000,3\n",
+              file);
+        assert(fclose(file) == 0);
+        strcpy(dev.ident.serial, "fixture");
+        MUTEX_INIT(&dev.lock);
+        memset(boundary, 'x', PATH_MAX);
+        boundary[PATH_MAX] = '\0';
+        int at_limit       = bladerf_load_gain_calibration(&dev, ch, boundary);
+        boundary[PATH_MAX - 1] = '\0';
+        int below_limit     = bladerf_load_gain_calibration(&dev, ch, boundary);
+        fail_gain_path_copy = true;
+        int no_memory = bladerf_load_gain_calibration(&dev, ch, gain_path);
+        fail_gain_path_copy = false;
+        int recovered = bladerf_load_gain_calibration(&dev, ch, gain_path);
+        bool passed   = at_limit == BLADERF_ERR_INVAL &&
+                      below_limit == BLADERF_ERR_NO_FILE &&
+                      no_memory == BLADERF_ERR_MEM && recovered == 0 &&
+                      dev.gain_tbls[ch].n_entries == 1 &&
+                      dev.gain_tbls[ch].entries[0].gain_corr == 3;
+        printf("gain path: at limit=%d below limit=%d allocation=%d retry=%d\n",
+               at_limit, below_limit, no_memory, recovered);
+        gain_cal_tbl_free(&dev.gain_tbls[ch]);
+        MUTEX_DESTROY(&dev.lock);
+        assert(unlink(gain_path) == 0);
+        strcpy(strrchr(gain_path, '.'), ".tbl");
+        assert(unlink(gain_path) == 0);
+        return !passed;
+    }
     if (argc == 2 && strcmp(argv[1], "--async-init") == 0) {
         const struct board_fns board = {
             .init_stream = initialize_stream, .get_sample_rate = stream_rate,
