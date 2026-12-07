@@ -28,6 +28,21 @@ fi
 TEST_DIR=$(mktemp -d /tmp/bladerf-comments-XXXXXX)
 trap 'pwd >/dev/null; rm -rf -- "$TEST_DIR"' EXIT
 
+if [[ $1 == --error-lines ]]; then
+    shift
+    for line in 1 4; do
+        : > "$TEST_DIR/script"
+        for ((i=1; i<line; i++)); do echo '# comment' >> "$TEST_DIR/script"; done
+        echo invalid-command >> "$TEST_DIR/script"
+        (cd "$TEST_DIR" && "$@" script script) >"$TEST_DIR/stdout" 2>"$TEST_DIR/stderr"
+        grep -F "Unrecognized command (script:$line): invalid-command" "$TEST_DIR/stderr"
+        printf 'run script\nquit\n' | (cd "$TEST_DIR" && "$@" stdin) \
+            >"$TEST_DIR/stdout" 2>"$TEST_DIR/stderr"
+        grep -F "Unrecognized command (script:$line): invalid-command" "$TEST_DIR/stderr"
+    done
+    exit 0
+fi
+
 cat > "$TEST_DIR/input" <<'EOF'
 echo inline # ; issue1106_invalid
 # ; issue1106_invalid " '
