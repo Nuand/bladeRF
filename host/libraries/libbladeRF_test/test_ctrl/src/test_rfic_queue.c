@@ -190,9 +190,12 @@ static int write_rffe(struct bladerf *dev, uint32_t value)
     return frontend_error;
 }
 
+static unsigned int frequency_reads, frequency_writes;
+
 static int read_frequency(struct bladerf *dev, bladerf_channel ch,
                           bladerf_frequency *frequency)
 {
+    ++frequency_reads;
     *frequency = 915000000;
     return 0;
 }
@@ -200,6 +203,7 @@ static int read_frequency(struct bladerf *dev, bladerf_channel ch,
 static int write_frequency(struct bladerf *dev, bladerf_channel ch,
                            bladerf_frequency frequency)
 {
+    ++frequency_writes;
     return 0;
 }
 
@@ -336,7 +340,8 @@ int main(int argc, char **argv)
     }
 
     if (argc == 2 && (strcmp(argv[1], "--rx-enable-retry") == 0 ||
-                      strcmp(argv[1], "--rx-enable-frontend-retry") == 0)) {
+                      strcmp(argv[1], "--rx-enable-frontend-retry") == 0 ||
+                      strcmp(argv[1], "--mimo-frequency") == 0)) {
         frontend_retry = strcmp(argv[1], "--rx-enable-frontend-retry") == 0;
         const struct backend_fns backend = {
             .rffe_control_read = read_rffe,
@@ -360,6 +365,25 @@ int main(int argc, char **argv)
             last_step = 2;
         }
         enable_retry = true;
+        if (strcmp(argv[1], "--mimo-frequency") == 0) {
+            struct bladerf2_board_data data            = { .rfic = &rfic };
+            struct bladerf dev                         = { .backend    = &backend,
+                                                           .board      = &board,
+                                                           .board_data = &data };
+            data.sync[BLADERF_RX].initialized          = true;
+            data.sync[BLADERF_RX].stream_config.layout = BLADERF_RX_X2;
+            for (unsigned int lane = 0; lane < 2; ++lane) {
+                int status = _rfic_host_enable_module(
+                    &dev, BLADERF_CHANNEL_RX(lane), true);
+                printf("MIMO RX%u: status=%d frequency reads=%u writes=%u\n",
+                       lane + 1, status, frequency_reads, frequency_writes);
+                if (status != 0 || frequency_reads != 1 ||
+                    frequency_writes != 1) {
+                    return 1;
+                }
+            }
+            return 0;
+        }
         pending_status = final_status =
             1ULL << BLADERF_RFIC_STATUS_WQSUCCESS_SHIFT;
         for (int mode = 0; mode < 2; ++mode) {
