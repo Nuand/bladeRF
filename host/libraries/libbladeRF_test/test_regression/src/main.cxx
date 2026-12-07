@@ -1586,7 +1586,7 @@ TEST_F(hil, rx_corrections) {
     }
 }
 
-TEST_F(hil, DISABLED_tx_gain_after_minimum)
+TEST_F(hil, tx_gain_after_minimum)
 {
     for (auto *device : devices) {
         ASSERT_EQ(0, bladerf_set_tuning_mode(device, BLADERF_TUNING_MODE_HOST));
