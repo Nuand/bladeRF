@@ -212,7 +212,8 @@ static enum libusb_transfer_status startup_terminal_status;
 static bool startup_progress, startup_owner_hold;
 static bool startup_owner_ready, startup_lock_waiting;
 static bool startup_completion_ready, startup_consumer_done;
-static bool duplex_stop, transfers_retired, receiver_done, stopped_while_held;
+static bool cancel_timeout, duplex_stop, transfers_retired, receiver_done,
+    stopped_while_held;
 static bool retry_pending_rx;
 static pthread_mutex_t startup_gate = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t startup_changed = PTHREAD_COND_INITIALIZER;
@@ -496,6 +497,9 @@ static void *finish_stream(void *unused)
                 transfer = data->transfers[i];
                 assert(data->transfer_status[i] == TRANSFER_CANCEL_PENDING);
                 transfer->status = LIBUSB_TRANSFER_CANCELLED;
+                if (cancel_timeout && i == 0) {
+                    transfer->status = LIBUSB_TRANSFER_TIMED_OUT;
+                }
                 transfer->actual_length = 0;
                 transfer->callback(transfer);
             }
@@ -1659,8 +1663,9 @@ int main(int argc, char **argv)
         return failures != 0;
     }
     if (argc == 2 && (strcmp(argv[1], "--rx-startup-progress") == 0 ||
-                     strcmp(argv[1], "--rx-startup-progress-release") == 0 ||
-                     strcmp(argv[1], "--rx-duplex-stop") == 0)) {
+                      strcmp(argv[1], "--rx-startup-progress-release") == 0 ||
+                      strcmp(argv[1], "--rx-duplex-stop") == 0 ||
+                      strcmp(argv[1], "--rx-cancel-timeout") == 0)) {
         sync_buffer_status buffers[] = {
             SYNC_BUFFER_IN_FLIGHT, SYNC_BUFFER_IN_FLIGHT,
             SYNC_BUFFER_EMPTY, SYNC_BUFFER_EMPTY,
@@ -1692,7 +1697,9 @@ int main(int argc, char **argv)
         COND_INIT(&sync.buf_mgmt.buf_ready);
         sync_reset_sequence_tracking(&sync.buf_mgmt, 2);
         startup_progress = true;
-        duplex_stop = strcmp(argv[1], "--rx-duplex-stop") == 0;
+        cancel_timeout   = strcmp(argv[1], "--rx-cancel-timeout") == 0;
+        duplex_stop =
+            cancel_timeout || strcmp(argv[1], "--rx-duplex-stop") == 0;
         startup_owner_hold = strcmp(argv[1], "--rx-startup-progress-release") != 0;
         startup_samples[0][0] = 0x123;
         startup_samples[0][1] = 0x456;
