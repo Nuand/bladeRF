@@ -152,6 +152,14 @@ TEST(TEST_CLI, stream_errors) {
 
 
 #ifndef _WIN32
+#if defined(__linux__)
+TEST(TEST_CLI, trigger_timeout)
+{
+    ASSERT_EQ(0,
+              std::system("\"" BLADERF_CLI_TEST_WAIT "\" --trigger-timeout"));
+}
+#endif
+
 TEST(TEST_CLI, idle_requests) {
     ASSERT_EQ(0, std::system("\"" BLADERF_CLI_TEST_WAIT "\" --idle-requests"));
 }
