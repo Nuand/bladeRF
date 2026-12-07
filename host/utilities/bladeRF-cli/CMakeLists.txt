@@ -301,6 +301,11 @@ add_executable(bladeRF-cli_test_rxtx_wait EXCLUDE_FROM_ALL
     test/test_rxtx_wait.c ${BLADERF_CLI_TEST_SOURCE}
 )
 target_link_libraries(bladeRF-cli_test_rxtx_wait ${CLI_LINK_LIBRARIES})
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_compile_definitions(bladeRF-cli_test_rxtx_wait PRIVATE TEST_TRIGGER_TIMEOUT)
+    target_link_libraries(bladeRF-cli_test_rxtx_wait
+        "-Wl,--wrap=bladerf_trigger_init" "-Wl,--wrap=bladerf_trigger_state")
+endif()
 add_dependencies(bladeRF-cli_test_rxtx_wait bladeRF-cli)
 
 if(LIBEDIT_FOUND)

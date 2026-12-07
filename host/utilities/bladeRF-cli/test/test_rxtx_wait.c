@@ -28,6 +28,34 @@
 #include "rxtx.h"
 #include "rxtx_impl.h"
 
+#ifdef TEST_TRIGGER_TIMEOUT
+static bool armed;
+
+int __wrap_bladerf_trigger_init(struct bladerf *dev,
+                                bladerf_channel ch,
+                                bladerf_trigger_signal signal,
+                                struct bladerf_trigger *trigger)
+{
+    trigger->channel = ch;
+    trigger->signal  = signal;
+    return 0;
+}
+
+int __wrap_bladerf_trigger_state(struct bladerf *dev,
+                                 const struct bladerf_trigger *trigger,
+                                 bool *is_armed,
+                                 bool *fired,
+                                 bool *requested,
+                                 uint64_t *reserved1,
+                                 uint64_t *reserved2)
+{
+    *is_armed  = armed;
+    *fired     = false;
+    *requested = false;
+    return 0;
+}
+#endif
+
 int main(int argc, char **args)
 {
     struct cli_state state = { 0 };
@@ -41,6 +69,35 @@ int main(int argc, char **args)
     if (rxtx == NULL) {
         return 1;
     }
+
+#ifdef TEST_TRIGGER_TIMEOUT
+    if (argc == 2 && strcmp(args[1], "--trigger-timeout") == 0) {
+        const unsigned int expected[] = { 1000, 10000, 1000, 257, 257 };
+        char setting[]                = "timeout=257";
+        char *value;
+        status = 1;
+        rxtx_set_state(rxtx, RXTX_STATE_IDLE);
+        if (rxtx_set_file_path(rxtx, "fixture") != 0) {
+            goto out;
+        }
+        memset(rxtx->channel_enable, 0, sizeof(rxtx->channel_enable));
+        for (size_t i = 0; i < sizeof(expected) / sizeof(expected[0]); ++i) {
+            armed = i % 2 != 0;
+            if (i == 3 && rxtx_handle_config_param(&state, rxtx, "rx", setting,
+                                                   &value) != 1) {
+                goto out;
+            }
+            if (rxtx_cmd_start_check(&state, rxtx, "rx") != 0 ||
+                rxtx->data_mgmt.timeout_ms != expected[i]) {
+                fprintf(stderr, "case %zu: timeout %u, expected %u\n", i,
+                        rxtx->data_mgmt.timeout_ms, expected[i]);
+                goto out;
+            }
+        }
+        status = 0;
+        goto out;
+    }
+#endif
 
 #ifndef _WIN32
     if (argc == 2 && strcmp(args[1], "--idle-requests") == 0) {
