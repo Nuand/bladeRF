@@ -3673,6 +3673,12 @@ TEST(TEST_LIBBLADERF, late_nios_reply) {
 TEST(TEST_LIBBLADERF, rx_enable_idempotent) {
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_RFIC_QUEUE "\" --rx-enable"));
 }
+TEST(TEST_LIBBLADERF, mimo_frequency)
+{
+    ASSERT_EQ(0,
+              std::system("\"" BLADERF_TEST_RFIC_QUEUE "\" --mimo-frequency"));
+}
+
 TEST(TEST_LIBBLADERF, rx_enable_retry) {
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_RFIC_QUEUE
                               "\" --rx-enable-retry"));
