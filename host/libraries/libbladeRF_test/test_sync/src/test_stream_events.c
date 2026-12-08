@@ -226,10 +226,17 @@ static void *startup_buffers[] = {
 };
 static unsigned int startup_order[3], startup_callbacks;
 static unsigned int startup_callback_order[3];
+static unsigned int restart_inline, restart_callbacks;
+static bool restart_ordered;
 
 static int lock_events_mock(libusb_context *context, bool wait)
 {
     (void)context;
+    if (!wait && restart_inline == 3 && restart_callbacks == 0) {
+        pending->status = LIBUSB_TRANSFER_COMPLETED;
+        pending->actual_length = pending->length;
+        pending->callback(pending);
+    }
     if (wait && startup_progress) {
         pthread_mutex_lock(&startup_gate);
         startup_lock_waiting = true;
@@ -426,6 +433,11 @@ static int LIBUSB_CALL submit_transfer_mock(struct libusb_transfer *transfer)
 {
     pending = transfer;
     ++submissions;
+    if (restart_inline && submissions <= restart_inline) {
+        transfer->status = LIBUSB_TRANSFER_COMPLETED;
+        transfer->actual_length = transfer->length;
+        transfer->callback(transfer);
+    }
     if (submit_cancel_race) {
         bladerf_submit_stream_buffer(active_stream, BLADERF_STREAM_SHUTDOWN, 0);
         return submit_error;
@@ -719,6 +731,17 @@ static void *callback(struct bladerf *dev, struct bladerf_stream *stream,
     (void)meta;
     (void)num_samples;
     (void)user_data;
+    if (restart_inline) {
+        unsigned int index = restart_callbacks++ % ARRAY_SIZE(startup_buffers);
+        if (buffer != startup_buffers[index]) {
+            fprintf(stderr, "Restart callback %u delivered the wrong buffer\n",
+                    restart_callbacks);
+            restart_ordered = false;
+        }
+        if (restart_callbacks == 1) return buffer;
+        if (restart_callbacks == 5) return BLADERF_STREAM_SHUTDOWN;
+        return BLADERF_STREAM_NO_DATA;
+    }
     if (submit_stop) {
         return BLADERF_STREAM_NO_DATA;
     }
@@ -767,6 +790,32 @@ int main(int argc, char **argv)
     MUTEX_INIT(&stream.lock);
     COND_INIT(&stream.can_submit_buffer);
     unsigned int failures = 0;
+    if (argc == 2 && strcmp(argv[1], "--rx-restart-order") == 0) {
+        struct libusb_transfer third = { .dev_handle = NULL };
+        struct libusb_transfer fourth = { .dev_handle = NULL };
+        struct libusb_transfer *ring[] = { &transfer, &second, &third, &fourth };
+        transfer_status states[] = { TRANSFER_AVAIL, TRANSFER_AVAIL,
+                                     TRANSFER_AVAIL, TRANSFER_AVAIL };
+        data.transfers = ring;
+        data.transfer_status = states;
+        data.num_transfers = data.num_avail = ARRAY_SIZE(ring);
+        stream.layout = BLADERF_RX_X1;
+        stream.buffers = startup_buffers;
+        restart_ordered = true;
+        for (unsigned int run = 0; run < 3; ++run) {
+            restart_inline = run == 2 ? 3 : 4;
+            submissions = restart_callbacks = 0;
+            stream.state = STREAM_RUNNING;
+            if (lusb_stream(&backend, &stream, stream.layout) != 0 ||
+                stream.error_code || restart_callbacks != 5 ||
+                data.num_avail != ARRAY_SIZE(ring)) {
+                ++failures;
+            }
+        }
+        COND_DESTROY(&stream.can_submit_buffer);
+        MUTEX_DESTROY(&stream.lock);
+        return failures || !restart_ordered;
+    }
     if (argc == 2 && strcmp(argv[1], "--rx-startup-pending-errors") == 0) {
         char *options[] = {
             "--rx-startup-pending-nodev", "--rx-startup-pending-io",
