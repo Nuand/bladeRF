@@ -69,6 +69,9 @@
 /******************************************************************************/
 
 static int bladerf2_read_flash_vctcxo_trim(struct bladerf *dev, uint16_t *trim);
+static int bladerf2_set_pll_refclk_locked(struct bladerf *dev,
+                                          bladerf_frequency frequency);
+static int bladerf2_set_pll_enable_locked(struct bladerf *dev, bool enable);
 
 
 /******************************************************************************/
@@ -218,7 +221,7 @@ static int _bladerf2_initialize(struct bladerf *dev)
     board_data->trim_source = TRIM_SOURCE_TRIM_DAC;
 
     /* Configure PLL */
-    CHECK_STATUS(bladerf_set_pll_refclk(dev, BLADERF_REFIN_DEFAULT));
+    CHECK_STATUS(bladerf2_set_pll_refclk_locked(dev, BLADERF_REFIN_DEFAULT));
 
     /* Reset current quick tune profile number */
     dev->latest_rx_retune             = 0;
@@ -509,7 +512,7 @@ static int bladerf2_open(struct bladerf *dev, struct bladerf_devinfo *devinfo)
     }
 
     /* Initialize the board */
-    CHECK_STATUS(_bladerf2_initialize(dev));
+    WITH_MUTEX(&dev->lock, { CHECK_STATUS_LOCKED(_bladerf2_initialize(dev)); });
 
     if (have_cap(board_data->capabilities, BLADERF_CAP_SCHEDULED_RETUNE)) {
         /* Cancel any pending re-tunes that may have been left over as the
@@ -2664,9 +2667,9 @@ static int bladerf2_get_stream_counters(
 /* FPGA/Firmware Loading/Flashing */
 /******************************************************************************/
 
-static int bladerf2_load_fpga(struct bladerf *dev,
-                              uint8_t const *buf,
-                              size_t length)
+static int bladerf2_load_fpga_locked(struct bladerf *dev,
+                                     uint8_t const *buf,
+                                     size_t length)
 {
     CHECK_BOARD_STATE(STATE_FIRMWARE_LOADED);
     NULL_CHECK(buf);
@@ -2675,6 +2678,11 @@ static int bladerf2_load_fpga(struct bladerf *dev,
 
     if (!is_valid_fpga_size(dev, board_data->fpga_size, length)) {
         RETURN_INVAL("fpga file", "incorrect file size");
+    }
+
+    if (board_data->module_format[BLADERF_RX] != (bladerf_format)-1 ||
+        board_data->module_format[BLADERF_TX] != (bladerf_format)-1) {
+        return BLADERF_ERR_INVAL;
     }
 
     /* Release the current controller while the old image can still service it.
@@ -2696,6 +2704,17 @@ static int bladerf2_load_fpga(struct bladerf *dev,
     CHECK_STATUS(_bladerf2_initialize(dev));
 
     return 0;
+}
+
+static int bladerf2_load_fpga(struct bladerf *dev,
+                              uint8_t const *buf,
+                              size_t length)
+{
+    int status;
+    MUTEX_LOCK(&dev->lock);
+    status = bladerf2_load_fpga_locked(dev, buf, length);
+    MUTEX_UNLOCK(&dev->lock);
+    return status;
 }
 
 static int bladerf2_flash_fpga(struct bladerf *dev,
@@ -3696,7 +3715,7 @@ static int bladerf_pll_configure(struct bladerf *dev, uint16_t R, uint16_t N)
     CHECK_BOARD_STATE(STATE_FPGA_LOADED);
 
     uint32_t init_array[3];
-    bool is_enabled;
+    uint32_t gpio;
     uint8_t i;
 
     if (R < 1 || R > 16383) {
@@ -3708,11 +3727,12 @@ static int bladerf_pll_configure(struct bladerf *dev, uint16_t R, uint16_t N)
     }
 
     /* Get the present state... */
-    CHECK_STATUS(bladerf_get_pll_enable(dev, &is_enabled));
+    CHECK_STATUS(dev->backend->config_gpio_read(dev, &gpio));
+    bool is_enabled = (gpio & (1u << CFG_GPIO_PLL_EN)) != 0;
 
     /* Enable the chip if applicable */
     if (!is_enabled) {
-        CHECK_STATUS(bladerf_set_pll_enable(dev, true));
+        CHECK_STATUS(bladerf2_set_pll_enable_locked(dev, true));
     }
 
     /* Register 0: Reference Counter Latch */
@@ -3749,12 +3769,12 @@ static int bladerf_pll_configure(struct bladerf *dev, uint16_t R, uint16_t N)
 
     /* Write the values to the chip */
     for (i = 0; i < ARRAY_SIZE(init_array); ++i) {
-        CHECK_STATUS(bladerf_set_pll_register(dev, i, init_array[i]));
+        CHECK_STATUS(dev->backend->adf400x_write(dev, i, init_array[i]));
     }
 
     /* Re-disable the chip if applicable */
     if (!is_enabled) {
-        CHECK_STATUS(bladerf_set_pll_enable(dev, false));
+        CHECK_STATUS(bladerf2_set_pll_enable_locked(dev, false));
     }
 
     return 0;
@@ -3846,40 +3866,45 @@ int bladerf_get_pll_enable(struct bladerf *dev, bool *enabled)
     return 0;
 }
 
+static int bladerf2_set_pll_enable_locked(struct bladerf *dev, bool enable)
+{
+    CHECK_BOARD_STATE(STATE_FPGA_LOADED);
+
+    struct bladerf2_board_data *board_data = dev->board_data;
+    uint32_t data;
+
+    // Disable the trim DAC when we're using the PLL
+    if (enable) {
+        CHECK_STATUS(_bladerf2_set_trim_dac_enable(dev, false));
+    }
+
+    // Read current config GPIO value
+    CHECK_STATUS(dev->backend->config_gpio_read(dev, &data));
+
+    // Set the PLL enable bit accordingly
+    data &= ~(1 << CFG_GPIO_PLL_EN);
+    data |= ((enable ? 1 : 0) << CFG_GPIO_PLL_EN);
+
+    // Write back the config GPIO
+    CHECK_STATUS(dev->backend->config_gpio_write(dev, data));
+
+    // Update our state flag
+    board_data->trim_source = enable ? TRIM_SOURCE_PLL : TRIM_SOURCE_NONE;
+
+    // Enable the trim DAC if we're done with the
+    // PLL
+    if (!enable) {
+        CHECK_STATUS(_bladerf2_set_trim_dac_enable(dev, true));
+    }
+    return 0;
+}
+
 int bladerf_set_pll_enable(struct bladerf *dev, bool enable)
 {
     CHECK_BOARD_IS_BLADERF2(dev);
-    CHECK_BOARD_STATE(STATE_FPGA_LOADED);
-
     WITH_MUTEX(&dev->lock, {
-        struct bladerf2_board_data *board_data = dev->board_data;
-        uint32_t data;
-
-        // Disable the trim DAC when we're using the PLL
-        if (enable) {
-            CHECK_STATUS_LOCKED(_bladerf2_set_trim_dac_enable(dev, false));
-        }
-
-        // Read current config GPIO value
-        CHECK_STATUS_LOCKED(dev->backend->config_gpio_read(dev, &data));
-
-        // Set the PLL enable bit accordingly
-        data &= ~(1 << CFG_GPIO_PLL_EN);
-        data |= ((enable ? 1 : 0) << CFG_GPIO_PLL_EN);
-
-        // Write back the config GPIO
-        CHECK_STATUS_LOCKED(dev->backend->config_gpio_write(dev, data));
-
-        // Update our state flag
-        board_data->trim_source = enable ? TRIM_SOURCE_PLL : TRIM_SOURCE_NONE;
-
-        // Enable the trim DAC if we're done with the
-        // PLL
-        if (!enable) {
-            CHECK_STATUS_LOCKED(_bladerf2_set_trim_dac_enable(dev, true));
-        }
+        CHECK_STATUS_LOCKED(bladerf2_set_pll_enable_locked(dev, enable));
     });
-
     return 0;
 }
 
@@ -3924,9 +3949,9 @@ int bladerf_get_pll_refclk(struct bladerf *dev, bladerf_frequency *frequency)
     return 0;
 }
 
-int bladerf_set_pll_refclk(struct bladerf *dev, bladerf_frequency frequency)
+static int bladerf2_set_pll_refclk_locked(struct bladerf *dev,
+                                          bladerf_frequency frequency)
 {
-    CHECK_BOARD_IS_BLADERF2(dev);
     CHECK_BOARD_STATE(STATE_FPGA_LOADED);
 
     uint16_t R, N;
@@ -3939,6 +3964,15 @@ int bladerf_set_pll_refclk(struct bladerf *dev, bladerf_frequency frequency)
 
     CHECK_STATUS(bladerf_pll_configure(dev, R, N));
 
+    return 0;
+}
+
+int bladerf_set_pll_refclk(struct bladerf *dev, bladerf_frequency frequency)
+{
+    CHECK_BOARD_IS_BLADERF2(dev);
+    WITH_MUTEX(&dev->lock, {
+        CHECK_STATUS_LOCKED(bladerf2_set_pll_refclk_locked(dev, frequency));
+    });
     return 0;
 }
 
