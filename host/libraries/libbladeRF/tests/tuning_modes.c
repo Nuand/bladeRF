@@ -472,6 +472,94 @@ static int stop_after_discovery(struct bladerf *dev, uint8_t addr, uint16_t data
     return BLADERF_ERR_IO;
 }
 
+static uint32_t stream_gpio;
+static unsigned int stream_gpio_writes;
+
+static int read_stream_gpio(struct bladerf *dev, uint32_t *value)
+{
+    *value = stream_gpio;
+    return 0;
+}
+
+static int write_stream_gpio(struct bladerf *dev, uint32_t value)
+{
+    ++stream_gpio_writes;
+    stream_gpio = value;
+    return 0;
+}
+
+static int read_idle_rffe(struct bladerf *dev, uint32_t *value)
+{
+    *value = 0;
+    return 0;
+}
+
+static void test_rejected_sync_config(struct bladerf *dev)
+{
+    struct bladerf2_board_data *bd = dev->board_data;
+    struct backend_fns backend = backend_fns_usb;
+    const struct {
+        bladerf_format format;
+        unsigned int transfers;
+        int error;
+    } cases[] = {
+        { BLADERF_FORMAT_SC16_Q11, 4, BLADERF_ERR_INVAL },
+        { BLADERF_FORMAT_SC8_Q7, 2, BLADERF_ERR_UNSUPPORTED },
+        { BLADERF_FORMAT_PACKET_META, 2, BLADERF_ERR_UNSUPPORTED },
+    };
+    size_t length;
+    const uint8_t image = 0;
+    backend.config_gpio_read = read_stream_gpio;
+    backend.config_gpio_write = write_stream_gpio;
+    backend.rffe_control_read = read_idle_rffe;
+    backend.load_fpga = fake_load_fpga;
+    dev->backend = &backend;
+    bd->state = STATE_INITIALIZED;
+    bd->rfic = &rfic_fpga_control;
+    bd->tuning_mode = BLADERF_TUNING_MODE_FPGA;
+    bd->tuning_modes_state = TUNING_MODES_VALID;
+    bd->tuning_modes = BLADE_TUNING_MODE_HOST | BLADE_TUNING_MODE_FPGA;
+    bd->msg_size = USB_MSG_SIZE_SS;
+    bd->fpga_size = BLADERF_FPGA_A4;
+    REQUIRE(dev->board->get_fpga_bytes(dev, &length) == 0);
+    reset_controllers();
+    load_error = BLADERF_ERR_IO;
+    MUTEX_INIT(&dev->lock);
+    for (unsigned int dir = 0; dir < 2; ++dir) {
+        struct bladerf_sync *sync = &bd->sync[dir];
+        bladerf_channel_layout layout = BLADERF_RX_X1;
+        if (dir == BLADERF_TX) {
+            layout = BLADERF_TX_X1;
+        }
+        MUTEX_INIT(&bd->sync_admission[dir]);
+        sync->admission = &bd->sync_admission[dir];
+        COND_INIT(&sync->drained);
+        REQUIRE(bladerf_sync_config(dev, layout, BLADERF_FORMAT_SC16_Q11_META,
+                                    4, 2048, 2, 1000) == 0);
+        struct sync_worker *worker = sync->worker;
+        const uint32_t gpio = stream_gpio;
+        const unsigned int writes = stream_gpio_writes;
+        REQUIRE(sync->initialized && worker != NULL && gpio != 0);
+        for (size_t i = 0; i < ARRAY_SIZE(cases); ++i) {
+            REQUIRE(bladerf_sync_config(dev, layout, cases[i].format, 4, 2048,
+                                        cases[i].transfers, 1000) == cases[i].error);
+            REQUIRE(sync->initialized && sync->worker == worker);
+            const int mode = bladerf_set_tuning_mode(dev, BLADERF_TUNING_MODE_HOST);
+            const int reload = dev->board->load_fpga(dev, &image, length);
+            REQUIRE(mode == BLADERF_ERR_INVAL && reload == BLADERF_ERR_INVAL);
+            REQUIRE(host_calls == 0 && fpga_calls == 0 && load_phase == 0);
+            REQUIRE(bd->module_format[dir] == BLADERF_FORMAT_SC16_Q11_META);
+            REQUIRE(stream_gpio == gpio && stream_gpio_writes == writes);
+        }
+        sync_deinit(sync);
+        REQUIRE(perform_format_deconfig(dev, dir) == 0);
+        COND_DESTROY(&sync->drained);
+        MUTEX_DESTROY(&bd->sync_admission[dir]);
+    }
+    MUTEX_DESTROY(&dev->lock);
+    puts("PASS: rejected sync configurations preserve RX/TX workers, GPIO and reload guards");
+}
+
 static void test_reload(struct bladerf *dev, bool configured)
 {
     struct bladerf2_board_data *bd = dev->board_data;
@@ -604,6 +692,10 @@ int main(int argc, char **argv)
     unsetenv("BLADERF_DEFAULT_TUNING_MODE");
     unsetenv("BLADERF_MICRO2_RX_SWITCHOVER_FREQ");
     bladerf_log_set_verbosity(BLADERF_LOG_LEVEL_CRITICAL);
+    if (argc == 2 && strcmp(argv[1], "--rejected-sync-config") == 0) {
+        test_rejected_sync_config(&dev);
+        return 0;
+    }
     test_wire(&dev);
     test_advertised(&dev);
     test_readiness_and_legacy(&dev);
