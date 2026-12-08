@@ -42,6 +42,7 @@ endif()
 target_compile_definitions(${PROJECT_NAME} PRIVATE
     BLADERF_HIL_CAPTURE_DIR="${CMAKE_BINARY_DIR}/hil-captures"
     BLADERF_TEST_GTEST_SOURCE="${googletest_SOURCE_DIR}"
+    BLADERF_TEST_CMAKE="${CMAKE_COMMAND}"
 )
 
 if(TARGET libbladeRF_test_rx_switchover)
@@ -82,7 +83,7 @@ set(LIBBLADERF_REGRESSION_TARGETS
     libbladeRF_test_scheduled_retune libbladeRF_test_gain_calibration
     libbladeRF_test_flash_id)
 
-foreach(fixture sync_ts_remaining rfic_port lms_dc config_lock rfic_queue tuning_mode)
+foreach(fixture sync_ts_remaining rfic_port lms_dc config_lock rfic_queue tuning_mode stream_events)
     if(TARGET libbladeRF_test_${fixture})
         list(APPEND BLADERF_HIL_HOST_TARGETS libbladeRF_test_${fixture})
         string(TOUPPER "${fixture}" fixture_name)
@@ -96,6 +97,19 @@ find_program(BLADERF_TEST_VALGRIND NAMES valgrind)
 if(BLADERF_TEST_VALGRIND)
     target_compile_definitions(${PROJECT_NAME} PRIVATE
         BLADERF_TEST_VALGRIND="${BLADERF_TEST_VALGRIND}")
+endif()
+
+if(UNIX)
+    target_compile_definitions(${PROJECT_NAME} PRIVATE
+        BLADERF_TEST_COMPONENTS="${CMAKE_CURRENT_SOURCE_DIR}/../../../test_component_build.sh")
+    find_program(BLADERF_TEST_MINGW_CC NAMES x86_64-w64-mingw32-gcc)
+    find_program(BLADERF_TEST_MINGW_NM NAMES x86_64-w64-mingw32-nm)
+    if(BLADERF_TEST_MINGW_CC AND BLADERF_TEST_MINGW_NM AND TARGET ad936x)
+        target_compile_definitions(${PROJECT_NAME} PRIVATE
+            BLADERF_TEST_MINGW_CC="${BLADERF_TEST_MINGW_CC}"
+            BLADERF_TEST_MINGW_NM="${BLADERF_TEST_MINGW_NM}"
+            BLADERF_TEST_AD936X_DIR="$<TARGET_PROPERTY:ad936x,BINARY_DIR>")
+    endif()
 endif()
 
 find_program(BLADERF_TEST_PYTHON NAMES python3)
@@ -115,7 +129,6 @@ if(BLADERF_TEST_PYTHON AND UNIX)
             VERBATIM)
         target_compile_definitions(${PROJECT_NAME} PRIVATE
             BLADERF_TEST_PYTHON="${BLADERF_TEST_PYTHON}"
-            BLADERF_TEST_CMAKE="${CMAKE_COMMAND}"
             BLADERF_TEST_BINDINGS="${CMAKE_CURRENT_SOURCE_DIR}/../../libbladeRF_bindings/python"
             BLADERF_TEST_LIBRARY_DIR="$<TARGET_FILE_DIR:libbladerf_shared>")
     endif()
@@ -161,7 +174,9 @@ string(CONCAT BLADERF_HIL_FILTER
     "libbladeRF.rfic_port:libbladeRF.lms_dc:libbladeRF.python_formats:"
     "libbladeRF.configuration_ranges:libbladeRF.feature_assignments:"
     "libbladeRF.dc_calibration:libbladeRF.rfic_queue:libbladeRF.tuning_mode:"
-    "libbladeRF.loopback_modes:libbladeRF.rx_loss_status:libbladeRF.rx_hardware_status")
+    "libbladeRF.loopback_modes:libbladeRF.rx_loss_status:libbladeRF.rx_hardware_status:"
+    "libbladeRF.rfic_responses:libbladeRF.stream_events:"
+    "libbladeRF.windows_*")
 add_custom_target(test_hil
                   COMMAND ${CMAKE_COMMAND} -E env ${BLADERF_HIL_ENV}
                           $<TARGET_FILE:${PROJECT_NAME}>

@@ -1521,19 +1521,33 @@ TEST_F(hil, tx_now_continuity) {
 
 TEST_F(hil, scheduled_bursts) {
     const int16_t tone[8] = {2047, 0, 0, 2047, -2047, 0, 0, -2047};
-    const std::array<std::pair<bool, unsigned>, 4> profiles{{
-        {false, 50000}, {false, 10000}, {true, 50000}, {true, 10000}}};
+    const struct {
+        bool mimo;
+        unsigned period;
+        bladerf_format format;
+    } profiles[] = {
+        {false, 50000, BLADERF_FORMAT_SC16_Q11_META},
+        {false, 10000, BLADERF_FORMAT_SC16_Q11_META},
+        {true, 50000, BLADERF_FORMAT_SC16_Q11_META},
+        {true, 10000, BLADERF_FORMAT_SC16_Q11_META},
+        {false, 50000, BLADERF_FORMAT_SC8_Q7_META},
+        {false, 10000, BLADERF_FORMAT_SC8_Q7_META},
+        {true, 50000, BLADERF_FORMAT_SC8_Q7_META},
+        {true, 10000, BLADERF_FORMAT_SC8_Q7_META},
+    };
     for (size_t sender = 0; sender < devices.size(); ++sender) {
         const size_t receiver = 1 - sender;
         auto *tx = devices[sender];
         auto *rx = devices[receiver];
         for (const auto &profile : profiles) {
-            const bool mimo = profile.first;
-            const unsigned period = profile.second;
+            const bool mimo = profile.mimo;
+            const unsigned period = profile.period;
+            const auto format = profile.format;
             for (int lane = 0; lane < 2; ++lane) {
                 SCOPED_TRACE("sender=" + std::to_string(sender) +
                              " lane=" + std::to_string(lane) +
                              " mimo=" + std::to_string(mimo) +
+                             " format=" + std::to_string(format) +
                              " period=" + std::to_string(period));
                 configure(tx, 5000000);
                 ASSERT_FALSE(HasFatalFailure());
@@ -1548,7 +1562,7 @@ TEST_F(hil, scheduled_bursts) {
                     channels = 2;
                 }
                 ASSERT_EQ(0, bladerf_sync_config(tx, layout,
-                             BLADERF_FORMAT_SC16_Q11_META, 64, 8192, 8, 3000));
+                             format, 64, 8192, 8, 3000));
                 ASSERT_EQ(0, bladerf_enable_module(rx, BLADERF_CHANNEL_RX(0), true));
                 ASSERT_EQ(0, bladerf_enable_module(rx, BLADERF_CHANNEL_RX(1), true));
                 ASSERT_EQ(0, bladerf_enable_module(tx, BLADERF_CHANNEL_TX(lane), true));
@@ -1576,7 +1590,17 @@ TEST_F(hil, scheduled_bursts) {
                 ASSERT_EQ(0, bladerf_get_timestamp(tx, BLADERF_TX, &start));
                 start += 500000;
                 tx_status = 0;
-                transmitter = std::thread([this, tx, start, period] {
+                transmitter = std::thread([this, tx, start, period, format] {
+                    std::vector<int8_t> raw;
+                    const void *buffer = tx_samples.data();
+                    if (format == BLADERF_FORMAT_SC8_Q7_META) {
+                        raw.resize(tx_samples.size());
+                        std::transform(tx_samples.begin(), tx_samples.end(),
+                            raw.begin(), [](int16_t value) {
+                                return int8_t(value / 16);
+                            });
+                        buffer = raw.data();
+                    }
                     for (unsigned burst = 0; burst < 10; ++burst) {
                         bladerf_metadata meta{};
                         meta.timestamp = start + burst * period;
@@ -1592,7 +1616,7 @@ TEST_F(hil, scheduled_bursts) {
                                 meta.flags |= BLADERF_META_FLAG_TX_BURST_END;
                             }
                         }
-                        const int result = bladerf_sync_tx(tx, tx_samples.data(),
+                        const int result = bladerf_sync_tx(tx, buffer,
                                               tx_samples.size() / 2, &meta, 3000);
                         if (result != 0) {
                             tx_status = result;
@@ -2097,6 +2121,35 @@ TEST(TEST_LIBBLADERF, dc_calibration) {
 TEST(TEST_LIBBLADERF, rfic_queue) {
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_RFIC_QUEUE "\""));
 }
+TEST(TEST_LIBBLADERF, rfic_responses) {
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_RFIC_QUEUE "\" --responses"));
+}
+#endif
+
+#ifdef BLADERF_TEST_STREAM_EVENTS
+TEST(TEST_LIBBLADERF, stream_events) {
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_STREAM_EVENTS "\""));
+}
+#endif
+
+#ifdef BLADERF_TEST_COMPONENTS
+TEST(TEST_LIBBLADERF, windows_usb) {
+    ASSERT_EQ(0, std::system("sh \"" BLADERF_TEST_COMPONENTS "\" windows_usb"));
+}
+#ifdef BLADERF_TEST_MINGW_CC
+TEST(TEST_LIBBLADERF, windows_imports) {
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_CMAKE "\" -E env "
+        "\"BLADERF_TEST_MINGW_CC=" BLADERF_TEST_MINGW_CC "\" "
+        "\"BLADERF_TEST_MINGW_NM=" BLADERF_TEST_MINGW_NM "\" "
+        "sh \"" BLADERF_TEST_COMPONENTS "\" windows_imports"));
+}
+TEST(TEST_LIBBLADERF, windows_headers) {
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_CMAKE "\" -E env "
+        "\"BLADERF_TEST_MINGW_CC=" BLADERF_TEST_MINGW_CC "\" "
+        "\"BLADERF_TEST_AD936X_DIR=" BLADERF_TEST_AD936X_DIR "\" "
+        "sh \"" BLADERF_TEST_COMPONENTS "\" windows_headers"));
+}
+#endif
 #endif
 
 #ifdef BLADERF_TEST_TUNING_MODE
