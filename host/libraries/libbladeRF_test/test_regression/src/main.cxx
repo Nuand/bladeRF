@@ -4100,6 +4100,8 @@ TEST(TEST_LIBBLADERF, rate_admission_deadline)
 TEST(TEST_LIBBLADERF, armed_rate_idempotence) {
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_TUNING_MODE
                              "\" --armed-stable-rate"));
+    ASSERT_EQ(0,
+              std::system("\"" BLADERF_TEST_TUNING_MODE "\" --armed-controls"));
 }
 
 TEST(TEST_LIBBLADERF, rate_idempotence) {
