@@ -3927,6 +3927,12 @@ TEST(TEST_LIBBLADERF, quick_readback) {
 #endif
 
 #ifdef BLADERF_TEST_STREAM_EVENTS
+TEST(TEST_LIBBLADERF, async_submit_restart)
+{
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_STREAM_EVENTS
+                             "\" --submit-restart"));
+}
+
 TEST(TEST_LIBBLADERF, async_submission) {
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_STREAM_EVENTS
                               "\" --submit-stop"));
