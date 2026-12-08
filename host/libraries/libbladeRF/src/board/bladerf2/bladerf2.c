@@ -1157,6 +1157,11 @@ static int bladerf2_set_sample_rate(struct bladerf *dev,
     bool old_low, new_low;
     bladerf_rfic_rxfir rxfir;
     bladerf_rfic_txfir txfir;
+    const bladerf_direction dir =
+        BLADERF_CHANNEL_IS_TX(ch) ? BLADERF_TX : BLADERF_RX;
+    struct bladerf_sync *sync = &board_data->sync[dir];
+    bool sync_locked = false;
+    int status = 0;
 
     /* Range checking */
     CHECK_STATUS(dev->board->get_sample_rate_range(dev, ch, &range));
@@ -1190,11 +1195,15 @@ static int bladerf2_set_sample_rate(struct bladerf *dev,
             rfic->get_filter(dev, BLADERF_CHANNEL_TX(0), NULL, &txfir));
     }
 
+    if (sync->initialized) {
+        MUTEX_LOCK(&sync->lock);
+        sync_locked = true;
+    }
+
     /* If the requested sample rate is below the native range, we must implement
      * a 4x decimation/interpolation filter on the RFIC. */
     if (new_low) {
         bool fir_set_failed = false;
-        int status;
 
         if (rxfir != BLADERF_RFIC_RXFIR_DEC4 ||
             txfir != BLADERF_RFIC_TXFIR_INT4) {
@@ -1203,7 +1212,7 @@ static int bladerf2_set_sample_rate(struct bladerf *dev,
 
             /* Intermidiate sample rate assignment to circumvent rfic->set_filter error */
             if ((current > 40e6 && rate < 2083334) || (rate > 40e6 && current < 2083334)) {
-                CHECK_STATUS(rfic->set_sample_rate(dev, ch, 30e6));
+                CHECK_STATUS_GOTO(rfic->set_sample_rate(dev, ch, 30e6));
             }
 
             status = rfic->set_filter(dev, BLADERF_CHANNEL_RX(0),
@@ -1227,19 +1236,20 @@ static int bladerf2_set_sample_rate(struct bladerf *dev,
         if (fir_set_failed) {
             log_debug("%s: attempting to reset filters to default...\n",
                       __FUNCTION__);
-            CHECK_STATUS(rfic->set_filter(dev, BLADERF_CHANNEL_RX(0),
+            CHECK_STATUS_GOTO(rfic->set_filter(dev, BLADERF_CHANNEL_RX(0),
                                           BLADERF_RFIC_RXFIR_DEFAULT, 0));
-            CHECK_STATUS(rfic->set_filter(dev, BLADERF_CHANNEL_TX(0), 0,
+            CHECK_STATUS_GOTO(rfic->set_filter(dev, BLADERF_CHANNEL_TX(0), 0,
                                           BLADERF_RFIC_TXFIR_DEFAULT));
 
-            return BLADERF_ERR_UNEXPECTED;
+            status = BLADERF_ERR_UNEXPECTED;
+            goto error;
         }
     }
 
     if (dev->feature == BLADERF_FEATURE_DEFAULT) {
-        CHECK_STATUS(rfic->get_sample_rate(dev, ch, &rfic_rate));
+        CHECK_STATUS_GOTO(rfic->get_sample_rate(dev, ch, &rfic_rate));
         if (current != rfic_rate && rate == rfic_rate) {
-            CHECK_STATUS(rfic->set_sample_rate(dev, ch, rate - rate / 4));
+            CHECK_STATUS_GOTO(rfic->set_sample_rate(dev, ch, rate - rate / 4));
         }
     }
 
@@ -1250,7 +1260,7 @@ static int bladerf2_set_sample_rate(struct bladerf *dev,
     }
 
     /* Set the sample rate */
-    CHECK_STATUS(rfic->set_sample_rate(dev, ch, rate));
+    CHECK_STATUS_GOTO(rfic->set_sample_rate(dev, ch, rate));
 
     /* If the previous sample rate was below the native range, but the new one
      * isn't, switch back to the default filters. */
@@ -1260,20 +1270,20 @@ static int bladerf2_set_sample_rate(struct bladerf *dev,
             log_debug("%s: disabling 4x decimation/interpolation filters\n",
                       __FUNCTION__);
 
-            CHECK_STATUS(rfic->set_filter(dev, BLADERF_CHANNEL_RX(0),
+            CHECK_STATUS_GOTO(rfic->set_filter(dev, BLADERF_CHANNEL_RX(0),
                                           BLADERF_RFIC_RXFIR_DEFAULT, 0));
-            CHECK_STATUS(rfic->set_filter(dev, BLADERF_CHANNEL_TX(0), 0,
+            CHECK_STATUS_GOTO(rfic->set_filter(dev, BLADERF_CHANNEL_TX(0), 0,
                                           BLADERF_RFIC_TXFIR_DEFAULT));
         }
     }
 
     if (dev->feature == BLADERF_FEATURE_OVERSAMPLE) {
-        CHECK_STATUS(bladerf2_configure_oversample(dev));
+        CHECK_STATUS_GOTO(bladerf2_configure_oversample(dev));
     }
 
     /* If requested, fetch the new sample rate and return it. */
     if (actual != NULL) {
-        CHECK_STATUS(rfic->get_sample_rate(dev, ch, actual));
+        CHECK_STATUS_GOTO(rfic->get_sample_rate(dev, ch, actual));
         if (dev->feature == BLADERF_FEATURE_OVERSAMPLE) {
             *actual *= 2;
         }
@@ -1282,7 +1292,11 @@ static int bladerf2_set_sample_rate(struct bladerf *dev,
     /* Warn the user if this isn't achievable */
     check_total_sample_rate(dev);
 
-    return 0;
+error:
+    if (sync_locked) {
+        MUTEX_UNLOCK(&sync->lock);
+    }
+    return status;
 }
 
 
@@ -2341,7 +2355,11 @@ static int bladerf2_sync_tx(struct bladerf *dev,
 
     struct bladerf2_board_data *board_data = dev->board_data;
 
-    if (!board_data->sync[BLADERF_TX].initialized) {
+    bool initialized;
+    WITH_MUTEX(&dev->lock, {
+        initialized = board_data->sync[BLADERF_TX].initialized;
+    });
+    if (!initialized) {
         RETURN_INVAL("sync tx", "not initialized");
     }
 
@@ -2359,7 +2377,11 @@ static int bladerf2_sync_rx(struct bladerf *dev,
 
     struct bladerf2_board_data *board_data = dev->board_data;
 
-    if (!board_data->sync[BLADERF_RX].initialized) {
+    bool initialized;
+    WITH_MUTEX(&dev->lock, {
+        initialized = board_data->sync[BLADERF_RX].initialized;
+    });
+    if (!initialized) {
         RETURN_INVAL("sync rx", "not initialized");
     }
 
