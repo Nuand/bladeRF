@@ -3610,8 +3610,14 @@ TEST(TEST_LIBBLADERF, device_cleanup) {
 #endif
 
 #ifdef BLADERF_TEST_TUNING_MODES
+TEST(TEST_LIBBLADERF, reload_stream_config)
+{
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_TUNING_MODES
+                             "\" --reload-stream-config"));
+}
+
 TEST(TEST_LIBBLADERF, tuning_capabilities) {
-    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_TUNING_MODES "\""));
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_TUNING_MODES "\" --configured-reload"));
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_NIOS_TUNING_HOST "\""));
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_NIOS_TUNING_BOTH "\""));
 }
