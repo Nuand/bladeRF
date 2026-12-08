@@ -1640,7 +1640,7 @@ TEST_F(hil, rx_corrections) {
     }
 }
 
-TEST_F(hil, DISABLED_fpga_quick_tune_route)
+TEST_F(hil, fpga_quick_tune_route)
 {
     const auto rx = BLADERF_CHANNEL_RX(0);
     for (auto *device : devices) {
