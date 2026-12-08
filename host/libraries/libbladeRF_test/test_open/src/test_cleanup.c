@@ -489,6 +489,11 @@ static int gain_write(struct bladerf *dev, bladerf_channel ch, int gain)
     return 0;
 }
 
+static int lane_txmute(struct bladerf *dev, bladerf_channel ch, bool mute)
+{
+    return 0;
+}
+
 #ifdef ENABLE_BACKEND_LIBUSB
 static unsigned int frequency_writes;
 static int frequency_error;
@@ -508,11 +513,6 @@ static int lane_frequency(struct bladerf *dev, bladerf_channel ch,
     return __real_rfic_host_control.select_band(dev, ch, frequency);
 }
 
-static int lane_txmute(struct bladerf *dev, bladerf_channel ch, bool mute)
-{
-    return 0;
-}
-
 static int lane_backend_enable(struct bladerf *dev, bladerf_direction dir,
                                bool enabled)
 {
@@ -522,7 +522,6 @@ static int lane_backend_enable(struct bladerf *dev, bladerf_direction dir,
 
 int main(int argc, char **argv)
 {
-#ifdef ENABLE_BACKEND_LIBUSB
     if (argc == 2 && strcmp(argv[1], "--calibration-route-retry") == 0) {
         struct controller_fns host = __real_rfic_host_control;
         struct backend_fns be = backend;
@@ -540,7 +539,7 @@ int main(int argc, char **argv)
         host.set_txmute = lane_txmute;
         for (unsigned int setting = 0; setting < 3; ++setting) {
             for (unsigned int fault = 0; fault < 3; ++fault) {
-                for (unsigned int change = 0; change < 5; ++change) {
+                for (unsigned int change = 0; change < 6; ++change) {
                     struct bladerf *dev = NULL;
                     assert(bladerf_open_with_devinfo(&dev, NULL) == 0);
                     struct bladerf2_board_data *bd = dev->board_data;
@@ -576,6 +575,14 @@ int main(int argc, char **argv)
                     } else if (change == 4) {
                         rffe = active | (RFFE_CONTROL_SPDT_HIGHBAND << RFFE_CONTROL_TX_SPDT_1);
                         expected = rffe;
+                    } else if (change == 5) {
+                        struct bladerf_quick_tune profile = { .nios_profile = 0 };
+                        assert(bladerf_schedule_retune(dev, BLADERF_CHANNEL_TX(0),
+                                                       1000, 0, &profile) == 0);
+                        passed &= rffe == expected;
+                        /* The queued shutdown takes effect before the retry. */
+                        rffe &= ~tx_switches;
+                        expected = active;
                     }
                     rffe |= (1u << RFFE_CONTROL_ENABLE);
                     expected |= (1u << RFFE_CONTROL_ENABLE);
@@ -591,9 +598,10 @@ int main(int argc, char **argv)
                 }
             }
         }
-        printf("calibration route retry: %u/45 cases passed\n", 45 - failures);
+        printf("calibration route retry: %u/54 cases passed\n", 54 - failures);
         return failures != 0;
     }
+#ifdef ENABLE_BACKEND_LIBUSB
     if (argc == 2 && strcmp(argv[1], "--x2-enable-frequency") == 0) {
         struct controller_fns host = __real_rfic_host_control;
         struct backend_fns be = backend;

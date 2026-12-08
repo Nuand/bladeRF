@@ -3706,6 +3706,13 @@ TEST(TEST_LIBBLADERF, device_cleanup) {
 }
 #endif
 
+#ifdef BLADERF_TEST_DEVICE_CLEANUP
+TEST(TEST_LIBBLADERF, calibration_route_retry) {
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_DEVICE_CLEANUP
+                             "\" --calibration-route-retry"));
+}
+#endif
+
 #ifdef BLADERF_TEST_TUNING_MODES
 #ifdef BLADERF_TEST_DEVICE_CLEANUP
 TEST(TEST_LIBBLADERF, x2_enable_frequency) {
