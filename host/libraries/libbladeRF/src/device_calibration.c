@@ -110,8 +110,7 @@ int gain_cal_csv_to_bin(struct bladerf *dev, const char *csv_path, const char *b
     uint64_t signal_freq;
 
     FILE *csvFile = fopen(csv_path, "r");
-    FILE *binaryFile = fopen(binary_path, "wb");
-    if (!csvFile || !binaryFile) {
+    if (!csvFile) {
         status = BLADERF_ERR_NO_FILE;
         if (getcwd(current_dir, sizeof(current_dir)) != NULL) {
             log_error("Error opening calibration file: %s/%s\n", current_dir, csv_path);
@@ -135,6 +134,19 @@ int gain_cal_csv_to_bin(struct bladerf *dev, const char *csv_path, const char *b
         log_warning("Gain calibration file serial (%s) does not match device serial (%s)\n", csv_serial, device_serial);
     }
 
+    if (!fgets(line, sizeof(line), csvFile)) {
+        status = BLADERF_ERR_INVAL;
+        log_error("Error reading header from CSV file or file is empty.\n");
+        goto error;
+    }
+
+    strncpy(expected_header, (BLADERF_CHANNEL_IS_TX(ch)) ? GAIN_CAL_HEADER_TX : GAIN_CAL_HEADER_RX, sizeof(expected_header));
+    if (strncmp(line, expected_header, strlen(expected_header)) != 0) {
+        status = BLADERF_ERR_INVAL;
+        log_error("CSV format does not match expected %s headers\n", (BLADERF_CHANNEL_IS_TX(ch)) ? "TX" : "RX");
+        goto error;
+    }
+
     size_t num_entries = count_csv_entries(csv_path);
     if (num_entries == 0) {
         status = BLADERF_ERR_INVAL;
@@ -152,19 +164,6 @@ int gain_cal_csv_to_bin(struct bladerf *dev, const char *csv_path, const char *b
     if (image == NULL) {
         log_error("Failed to allocate image\n");
         status = BLADERF_ERR_MEM;
-        goto error;
-    }
-
-    if (!fgets(line, sizeof(line), csvFile)) {
-        status = BLADERF_ERR_INVAL;
-        log_error("Error reading header from CSV file or file is empty.\n");
-        goto error;
-    }
-
-    strncpy(expected_header, (BLADERF_CHANNEL_IS_TX(ch)) ? GAIN_CAL_HEADER_TX : GAIN_CAL_HEADER_RX, sizeof(expected_header));
-    if (strncmp(line, expected_header, strlen(expected_header)) != 0) {
-        status = BLADERF_ERR_INVAL;
-        log_error("CSV format does not match expected %s headers\n", (BLADERF_CHANNEL_IS_TX(ch)) ? "TX" : "RX");
         goto error;
     }
 
@@ -214,14 +213,12 @@ int gain_cal_csv_to_bin(struct bladerf *dev, const char *csv_path, const char *b
     }
 
     log_debug("Writing image to file: %s\n", binary_path);
-    bladerf_image_write(dev, image, binary_path);
+    status = bladerf_image_write(dev, image, binary_path);
     bladerf_free_image(image);
 
 error:
     if (csvFile)
         fclose(csvFile);
-    if (binaryFile)
-        fclose(binaryFile);
     return status;
 }
 

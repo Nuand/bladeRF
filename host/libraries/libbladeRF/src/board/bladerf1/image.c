@@ -404,8 +404,8 @@ int bladerf_image_write(struct bladerf *dev,
     rv = file_write(f, buf, buf_len);
 
 error:
-    if (f) {
-        fclose(f);
+    if (f && fclose(f) != 0 && rv == 0) {
+        rv = BLADERF_ERR_IO;
     }
     free(buf);
     return rv;
