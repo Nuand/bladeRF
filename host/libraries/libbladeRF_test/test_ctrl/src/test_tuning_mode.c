@@ -117,6 +117,15 @@ static int write_route(struct bladerf *dev, uint32_t value)
     route_register = value;
     return 0;
 }
+static unsigned int enable_calls;
+static int applied_gain;
+
+static int enable_channel(struct bladerf *dev, bladerf_channel ch, bool enable)
+{
+    ++enable_calls;
+    return enable ? 0 : BLADERF_ERR_INVAL;
+}
+
 static unsigned int frequency_writes;
 
 static int set_frequency(struct bladerf *dev, bladerf_channel ch,
@@ -180,25 +189,27 @@ static int read_filters(struct bladerf *dev, uint16_t address, uint64_t *value)
 }
 
 const struct controller_fns rfic_host_control = {
-    .get_init_state = get_init_state,
-    .deinitialize = deinitialize,
+    .enable_module   = enable_channel,
+    .get_init_state  = get_init_state,
+    .deinitialize    = deinitialize,
     .get_sample_rate = get_rate,
     .set_sample_rate = set_rate,
-    .set_bandwidth = set_bandwidth,
-    .set_frequency = set_frequency,
-    .get_filter = get_filters,
-    .set_filter = set_filters,
+    .set_bandwidth   = set_bandwidth,
+    .set_frequency   = set_frequency,
+    .get_filter      = get_filters,
+    .set_filter      = set_filters,
 };
 const struct controller_fns rfic_fpga_control = {
-    .is_present = is_present,
-    .get_init_state = get_init_state,
-    .deinitialize = deinitialize,
+    .is_present      = is_present,
+    .enable_module   = enable_channel,
+    .get_init_state  = get_init_state,
+    .deinitialize    = deinitialize,
     .get_sample_rate = get_rate,
     .set_sample_rate = set_rate,
-    .set_bandwidth = set_bandwidth,
-    .set_frequency = set_frequency,
-    .get_filter = get_filters,
-    .set_filter = set_filters,
+    .set_bandwidth   = set_bandwidth,
+    .set_frequency   = set_frequency,
+    .get_filter      = get_filters,
+    .set_filter      = set_filters,
 };
 
 struct stream_probe {
@@ -276,10 +287,33 @@ static void *stream_until_trigger(void *argument)
 }
 
 enum armed_rate_case {
-    SAME_RATE, SAME_SHARED_RATE, DIFFERENT_RATE, WAITING_RX_MASTER,
-    WAITING_RX_SLAVE, TRIGGER_READ_ERROR, REPAIR_FIR, REAPPLY_OVERSAMPLE, RESTORE_ROUTE,
-    CONCURRENT_RATE, CHANGE_FEATURE
+    SAME_RATE,
+    SAME_SHARED_RATE,
+    DIFFERENT_RATE,
+    WAITING_RX_MASTER,
+    WAITING_RX_SLAVE,
+    TRIGGER_READ_ERROR,
+    RETUNE_SELECTED,
+    RETUNE_APPLIED,
+    CALIBRATE_SELECTED,
+    CALIBRATE_APPLIED,
+    REPAIR_FIR,
+    REAPPLY_OVERSAMPLE,
+    RESTORE_ROUTE,
+    CONCURRENT_RATE,
+    CHANGE_FEATURE,
+    REENABLE_CHANNEL,
+    NO_GAIN_TABLE,
+    RETRY_ENABLE,
+    CONCURRENT_GAIN
 };
+
+static void *enable_rx_calibration(void *arg)
+{
+    struct bladerf_sync *sync = arg;
+    return (void *)(intptr_t)bladerf_enable_gain_calibration(
+        sync->dev, BLADERF_CHANNEL_RX(0), true);
+}
 
 static bool rate_while_armed(struct bladerf_sync *sync, bool rational,
                              enum armed_rate_case test_case)
@@ -303,8 +337,22 @@ static bool rate_while_armed(struct bladerf_sync *sync, bool rational,
         raw_rate = 61440000;
     }
     bladerf_sample_rate requested = raw_rate;
+    const bool calibrate = test_case == CALIBRATE_SELECTED ||
+                           test_case == CALIBRATE_APPLIED;
+    const bool applied = test_case == RETUNE_APPLIED ||
+                         test_case == CALIBRATE_APPLIED;
+    const bool retune = test_case == RETUNE_SELECTED || applied || calibrate;
     rx_trigger = 0;
-    if (test_case == WAITING_RX_MASTER || test_case == WAITING_RX_SLAVE) {
+    if (retune) {
+        frequency_writes = 0;
+        dev->feature = BLADERF_FEATURE_OVERSAMPLE;
+        rx_trigger = BLADERF_TRIGGER_REG_MASTER | BLADERF_TRIGGER_REG_ARM |
+                     BLADERF_TRIGGER_REG_LINE;
+        if (applied) {
+            correction_registers[AD936X_REG_RX_ENABLE_FILTER_CTRL] = 0xd4;
+            correction_registers[AD936X_REG_TX_ENABLE_FILTER_CTRL] = 0xc0;
+        }
+    } else if (test_case == WAITING_RX_MASTER || test_case == WAITING_RX_SLAVE) {
         requested = 5000000;
         rx_trigger = BLADERF_TRIGGER_REG_ARM | BLADERF_TRIGGER_REG_LINE;
         if (test_case == WAITING_RX_MASTER) {
@@ -352,7 +400,22 @@ static bool rate_while_armed(struct bladerf_sync *sync, bool rational,
         active = status == BLADERF_ERR_TIMEOUT;
     }
     rate_writes = 0;
-    if (test_case == CONCURRENT_RATE || test_case == CHANGE_FEATURE) {
+    struct bladerf_gain_cal_entry entry = { .freq      = 915000000,
+                                            .gain_corr = 1 };
+    if (calibrate || test_case == CONCURRENT_GAIN) {
+        dev->feature      = BLADERF_FEATURE_OVERSAMPLE;
+        dev->gain_tbls[0] = (struct bladerf_gain_cal_tbl){
+            .state         = BLADERF_GAIN_CAL_LOADED,
+            .entries       = &entry,
+            .n_entries     = 1,
+            .start_freq    = entry.freq,
+            .stop_freq     = entry.freq,
+            .version.major = 1,
+        };
+        frequency_writes = 0;
+    }
+    if (test_case == CONCURRENT_RATE || test_case == CHANGE_FEATURE ||
+        test_case == CONCURRENT_GAIN) {
         const bool change_feature = test_case == CHANGE_FEATURE;
         unsigned int count = 2;
         void *(*set)(void *) = change_rate;
@@ -360,6 +423,9 @@ static bool rate_while_armed(struct bladerf_sync *sync, bool rational,
             dev->feature = BLADERF_FEATURE_OVERSAMPLE;
             set = set_fractional_limit;
             count = 1;
+        } else if (test_case == CONCURRENT_GAIN) {
+            set              = enable_rx_calibration;
+            count            = 1;
         }
         THREAD setters[2];
         void *result;
@@ -382,6 +448,10 @@ static bool rate_while_armed(struct bladerf_sync *sync, bool rational,
         if (change_feature) {
             passed &= bladerf_enable_feature(dev, BLADERF_FEATURE_OVERSAMPLE, false) == 0;
         }
+        if (test_case == CONCURRENT_GAIN) {
+            passed &= bladerf_set_gain(dev, trigger.channel, 23) == 0 &&
+                      applied_gain == 23;
+        }
         passed &= bladerf_trigger_fire(dev, &trigger) == 0;
         for (unsigned int i = 0; i < started; ++i) {
             THREAD_JOIN(setters[i], &result);
@@ -389,14 +459,57 @@ static bool rate_while_armed(struct bladerf_sync *sync, bool rational,
         }
         THREAD_JOIN(stream, &stream_result);
         apply_rate = false;
+        if (test_case == CONCURRENT_GAIN) {
+            passed &= dev->gain_tbls[0].gain_target == 23 &&
+                      applied_gain == 22 && frequency_writes == 1;
+            dev->gain_tbls[0] = (struct bladerf_gain_cal_tbl){
+                .state = BLADERF_GAIN_CAL_UNINITIALIZED,
+            };
+            dev->feature      = BLADERF_FEATURE_DEFAULT;
+            return passed && (intptr_t)stream_result == 0;
+        }
         if (change_feature) {
             return passed && (intptr_t)stream_result == 0 && rate_writes == 0;
         }
         return passed && (intptr_t)stream_result == 0 &&
                rate_writes == 1 && raw_rate == 20000000;
     }
+    if (test_case >= REENABLE_CHANNEL) {
+        dev->feature                = BLADERF_FEATURE_OVERSAMPLE;
+        const bladerf_direction dir = trigger.channel & BLADERF_DIRECTION_MASK;
+        route_register = (1u << _get_rffe_control_bit_for_ch(trigger.channel)) |
+                         (1u << _get_rffe_control_bit_for_dir(dir));
+        data->backend_pending[dir] = test_case == RETRY_ENABLE;
+        enable_calls               = 0;
+        if (test_case == NO_GAIN_TABLE) {
+            status =
+                bladerf_enable_gain_calibration(dev, trigger.channel, true);
+        } else {
+            status = bladerf_enable_module(dev, trigger.channel, true);
+        }
+        int fired = bladerf_trigger_fire(dev, &trigger);
+        THREAD_JOIN(stream, &stream_result);
+        data->backend_pending[dir] = false;
+        dev->feature               = BLADERF_FEATURE_DEFAULT;
+        route_register             = 0;
+        const int expect_stream =
+            test_case == RETRY_ENABLE ? BLADERF_ERR_TIMEOUT : 0;
+        fprintf(
+            stderr,
+            "oversample control=%d dir=%d status=%d stream=%ld controller=%u\n",
+            test_case, trigger.channel, status, (long)(intptr_t)stream_result,
+            enable_calls);
+        return active && status == 0 && fired == 0 && rate_writes == 0 &&
+               (intptr_t)stream_result == expect_stream &&
+               enable_calls == (test_case != NO_GAIN_TABLE);
+    }
     apply_rate = rx_trigger != 0;
-    if (rational) {
+    if (calibrate) {
+        dev->gain_tbls[0].gain_target = 23;
+        status = bladerf_enable_gain_calibration(dev, rate_channel, true);
+    } else if (retune) {
+        status = bladerf_set_frequency(dev, rate_channel, 1100000000);
+    } else if (rational) {
         struct bladerf_rational_rate rate = { requested - 1, 3, 2 };
         struct bladerf_rational_rate result = { .integer = 0 };
         status = bladerf_set_rational_sample_rate(dev, rate_channel, &rate, &result);
@@ -416,7 +529,16 @@ static bool rate_while_armed(struct bladerf_sync *sync, bool rational,
     THREAD_JOIN(stream, &stream_result);
     bool valid = status == 0 && actual == requested && rate_writes == 0 &&
                  (intptr_t)stream_result == 0;
-    if (test_case == TRIGGER_READ_ERROR) {
+    if (retune) {
+        valid = status == 0 && frequency_writes == 1 &&
+                rate_writes == applied && (intptr_t)stream_result == 0;
+        if (calibrate) {
+            valid &= dev->gain_tbls[0].enabled && applied_gain == 22;
+            dev->gain_tbls[0] = (struct bladerf_gain_cal_tbl){
+                .state = BLADERF_GAIN_CAL_UNINITIALIZED,
+            };
+        }
+    } else if (test_case == TRIGGER_READ_ERROR) {
         valid = status == BLADERF_ERR_IO && rate_writes == 0 &&
                 (intptr_t)stream_result == 0;
     } else if (test_case == WAITING_RX_MASTER || test_case == WAITING_RX_SLAVE) {
@@ -470,6 +592,30 @@ static void *change_tuning_mode(void *argument)
     return NULL;
 }
 
+static int get_calibration_frequency(struct bladerf *dev,
+                                     bladerf_channel ch,
+                                     bladerf_frequency *frequency)
+{
+    *frequency = 915000000;
+    return 0;
+}
+
+static int get_calibration_gain_mode(struct bladerf *dev,
+                                     bladerf_channel ch,
+                                     bladerf_gain_mode *mode)
+{
+    *mode = BLADERF_GAIN_MGC;
+    return 0;
+}
+
+static int apply_calibration_gain(struct bladerf *dev,
+                                  bladerf_channel ch,
+                                  int gain)
+{
+    applied_gain = gain;
+    return 0;
+}
+
 static int unavailable_frequency(struct bladerf *dev,
                                  bladerf_channel ch,
                                  bladerf_frequency *frequency)
@@ -483,6 +629,11 @@ int main(int argc, char **argv)
         .name                     = "bladerf2",
         .sync_tx                  = bladerf2_sync_tx,
         .sync_rx                  = bladerf2_sync_rx,
+        .enable_module            = bladerf2_enable_module,
+        .get_gain_mode            = get_calibration_gain_mode,
+        .set_gain                 = apply_calibration_gain,
+        .get_frequency            = get_calibration_frequency,
+        .set_frequency            = bladerf2_set_frequency,
         .read_trigger             = read_rate_trigger,
         .trigger_arm              = arm_rate_trigger,
         .trigger_fire             = fire_rate_trigger,
@@ -986,7 +1137,11 @@ int main(int argc, char **argv)
         MUTEX_DESTROY(&dev.lock);
         return failures != 0;
     }
-    const bool armed_rate = argc == 2 && strcmp(argv[1], "--armed-stable-rate") == 0;
+    const bool armed_controls =
+        argc == 2 && strcmp(argv[1], "--armed-controls") == 0;
+    const bool armed_rate =
+        armed_controls ||
+        (argc == 2 && strcmp(argv[1], "--armed-stable-rate") == 0);
     if (armed_rate || (argc == 2 && strcmp(argv[1], "--rate-admission-deadline") == 0)) {
         const unsigned int timeouts[] = { 40, 500, 0 };
         struct sync_worker worker     = { .state = SYNC_WORKER_STATE_RUNNING };
@@ -1023,7 +1178,18 @@ int main(int argc, char **argv)
             MUTEX_INIT(&sync->lock);
             MUTEX_INIT(&sync->buf_mgmt.lock);
             COND_INIT(&sync->buf_mgmt.buf_ready);
-            if (armed_rate) {
+            if (armed_controls) {
+                failures += !rate_while_armed(sync, false, REENABLE_CHANNEL);
+                failures += !rate_while_armed(sync, false, NO_GAIN_TABLE);
+                failures += !rate_while_armed(sync, false, RETRY_ENABLE);
+                if (dir == BLADERF_RX) {
+                    failures += !rate_while_armed(sync, false, RETUNE_SELECTED);
+                    failures += !rate_while_armed(sync, false, RETUNE_APPLIED);
+                    failures += !rate_while_armed(sync, false, CALIBRATE_SELECTED);
+                    failures += !rate_while_armed(sync, false, CALIBRATE_APPLIED);
+                    failures += !rate_while_armed(sync, false, CONCURRENT_GAIN);
+                }
+            } else if (armed_rate) {
                 for (int rational = 0; rational <= 1; ++rational) {
                     failures += !rate_while_armed(sync, rational, SAME_RATE);
                     failures += !rate_while_armed(sync, rational, SAME_SHARED_RATE);

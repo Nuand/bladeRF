@@ -174,7 +174,9 @@ if(BUILD_AD936X)
             ${BLADERF_HOST_COMMON_SOURCE_DIR}/range.c)
         target_compile_definitions(libbladeRF_test_tuning_mode PRIVATE
             BLADERF_TEST_STREAM_ADMISSION)
+        target_link_libraries(libbladeRF_test_tuning_mode m)
         target_sources(libbladeRF_test_tuning_mode PRIVATE
+            ${libbladeRF_SOURCE_DIR}/src/device_calibration.c
             ${libbladeRF_SOURCE_DIR}/src/streaming/sync.c
             ${libbladeRF_SOURCE_DIR}/src/streaming/sync_worker.c
             ${libbladeRF_SOURCE_DIR}/src/streaming/async.c
