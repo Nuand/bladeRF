@@ -125,6 +125,7 @@ int async_init_stream(struct bladerf_stream **stream,
     lstream->error_code = 0;
     lstream->drain_on_shutdown = false;
     lstream->retiring = false;
+    lstream->backend_start_pending = false;
     lstream->state = STREAM_IDLE;
     lstream->samples_per_buffer = samples_per_buffer;
     lstream->num_buffers = num_buffers;
@@ -241,7 +242,9 @@ int async_submit_stream_buffer(struct bladerf_stream *stream,
         if (timeout_ms != 0) {
             status = populate_abs_timeout(&deadline, timeout_ms);
         }
-        while (status == 0 && (stream->retiring || stream->state != STREAM_RUNNING)) {
+        while (status == 0 &&
+               (stream->retiring || stream->state != STREAM_RUNNING ||
+                (wait_for_start && stream->backend_start_pending))) {
             if (stream->retiring) {
                 status = BLADERF_ERR_INVAL;
                 goto error;

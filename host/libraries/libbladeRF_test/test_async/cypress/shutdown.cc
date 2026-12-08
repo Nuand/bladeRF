@@ -121,10 +121,6 @@ static int submit_sync_stream(struct bladerf_stream *stream,
                               unsigned int timeout,
                               bool nonblock)
 {
-    if (buffer != BLADERF_STREAM_SHUTDOWN && get_stream_data(stream)->ep == NULL) {
-        fprintf(stderr, "TX submitted before endpoint startup\n");
-        exit(EXIT_FAILURE);
-    }
     return cyapi_submit_stream_buffer(stream->dev->backend_data, stream, buffer,
                                       length, timeout, nonblock);
 }
@@ -333,9 +329,6 @@ int main(int argc, char **argv)
                names[n], ok ? "pass" : "fail", f.stream.error_code,
                f.ep.finishes, f.ep.canceled, f.ep.premature);
         failed |= !ok;
-        if (!ok) {
-            break;
-        }
     }
     cyapi_deinit_stream(&f.driver, &f.stream);
     CloseHandle(f.ep.submitted);

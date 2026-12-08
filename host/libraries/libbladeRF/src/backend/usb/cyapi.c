@@ -53,6 +53,7 @@ struct bladerf_cyapi {
 
 struct transfer {
     OVERLAPPED event;           /* Transfer completion event handle */
+    ULONGLONG submitted_ms;
     PUCHAR handle;              /* Handle for in-flight transfer */
     PUCHAR buffer;              /* Buffer associated with transfer */
 };
@@ -60,6 +61,7 @@ struct transfer {
 struct stream_data {
     CCyBulkEndPoint *ep;        /* Endpoint associated with the stream */
 
+    HANDLE stop;
     struct transfer *transfers; /* Transfer slots */
 
     size_t num_transfers;       /* Max # of in-flight transfers */
@@ -474,15 +476,21 @@ static int cyapi_deinit_stream(void *driver, struct bladerf_stream *stream)
     struct stream_data *data;
 
     assert(stream != NULL);
-    data =  get_stream_data(stream);
+    MUTEX_LOCK(&stream->lock);
+    data = get_stream_data(stream);
     assert(data != NULL);
 
     for (unsigned int i = 0; i < data->num_transfers; i++) {
         CloseHandle(data->transfers[i].event.hEvent);
     }
 
+    if (data->stop != NULL) {
+        CloseHandle(data->stop);
+    }
     free(data->transfers);
     free(data);
+    stream->backend_data = NULL;
+    MUTEX_UNLOCK(&stream->lock);
 
     return 0;
 }
@@ -491,7 +499,6 @@ static int cyapi_init_stream(void *driver, struct bladerf_stream *stream,
                             size_t num_transfers)
 {
     int status = BLADERF_ERR_MEM;
-    CCyUSBDevice *dev = get_device(driver);
     struct stream_data *data;
 
     data = (struct stream_data *) calloc(1, sizeof(data[0]));
@@ -508,26 +515,28 @@ static int cyapi_init_stream(void *driver, struct bladerf_stream *stream,
         goto out;
     }
 
-    for (unsigned int i = 0; i < num_transfers; i++) {
+    data->stop = CreateEvent(NULL, FALSE, FALSE, NULL);
+    if (data->stop == NULL) {
+        goto out;
+    }
+
+    for (size_t i = 0; i < num_transfers; i++) {
         data->transfers[i].event.hEvent = CreateEvent(NULL, TRUE, FALSE, NULL);
         if (data->transfers[i].event.hEvent == NULL) {
             log_debug("%s: Failed to create EventObject for transfer %u\n",
-                      (unsigned int) i);
+                      __FUNCTION__, (unsigned int)i);
             goto out;
         }
+        data->num_transfers++;
     }
 
-   data->num_transfers = num_transfers;
-   data->num_avail = num_transfers;
-   data->inflight_i = 0;
-   data->avail_i = 0;
-
-   status = 0;
+    data->num_avail = num_transfers;
+    stream->backend_start_pending = true;
+    status                        = 0;
 
 out:
     if (status != 0) {
         cyapi_deinit_stream(driver, stream);
-        stream->backend_data = NULL;
     }
 
     return status;
@@ -570,6 +579,8 @@ static int submit_transfer(struct bladerf_stream *stream, void *buffer, size_t l
     assert(data->transfers[data->avail_i].buffer == NULL);
     assert(data->num_avail != 0);
 
+    data->transfers[data->avail_i].submitted_ms = GetTickCount64();
+    ResetEvent(data->transfers[data->avail_i].event.hEvent);
     xfer = data->ep->BeginDataXfer((PUCHAR) buffer, buffer_size,
                                    &data->transfers[data->avail_i].event);
 
@@ -582,6 +593,9 @@ static int submit_transfer(struct bladerf_stream *stream, void *buffer, size_t l
 
         data->avail_i = next_idx(data, data->avail_i);
         data->num_avail--;
+        if (data->num_avail == data->num_transfers - 1) {
+            COND_BROADCAST(&stream->can_submit_buffer);
+        }
     } else {
         status = BLADERF_ERR_UNEXPECTED;
         log_debug("Failed to submit buffer %p in transfer slot %u.\n",
@@ -594,166 +608,144 @@ static int submit_transfer(struct bladerf_stream *stream, void *buffer, size_t l
 static int cyapi_stream(void *driver, struct bladerf_stream *stream,
                         bladerf_channel_layout layout)
 {
-    int status;
-    int idx = 0;
-    long len;
-    void *next_buffer;
-    ULONG timeout_ms;
-    bool success, done;
+    int status                   = 0;
     struct stream_data *data = get_stream_data(stream);
     struct bladerf_cyapi *cyapi = get_backend_data(driver);
-    struct bladerf_metadata meta;
-
-    assert(stream->transfer_timeout <= ULONG_MAX);
-    if (stream->transfer_timeout == 0) {
-        timeout_ms = INFINITE;
-    } else {
-        timeout_ms = stream->transfer_timeout;
-    }
-
-    switch (layout & BLADERF_DIRECTION_MASK) {
-        case BLADERF_RX:
-            data->ep = get_ep(cyapi->dev, SAMPLE_EP_IN);
-            break;
-
-        case BLADERF_TX:
-            data->ep = get_ep(cyapi->dev, SAMPLE_EP_OUT);
-            break;
-    }
-
-    if (data->ep == NULL) {
-        log_debug("Failed to get EP handle.\n");
-        return BLADERF_ERR_UNEXPECTED;
-    }
-
-    data->ep->XferMode = XMODE_DIRECT;
-    data->ep->Abort();
-    data->ep->Reset();
-
-    log_verbose("Starting stream...\n");
-    status = 0;
-    done = false;
-    memset(&meta, 0, sizeof(meta));
+    struct bladerf_metadata meta = {};
+    const bool tx = (layout & BLADERF_DIRECTION_MASK) == BLADERF_TX;
 
     MUTEX_LOCK(&stream->lock);
+    if (stream->state == STREAM_RUNNING) {
+        data->ep = get_ep(cyapi->dev, tx ? SAMPLE_EP_OUT : SAMPLE_EP_IN);
+        if (!data->ep) {
+            status = BLADERF_ERR_UNEXPECTED;
+        } else {
+            data->ep->XferMode = XMODE_DIRECT;
+            data->ep->Abort();
+            data->ep->Reset();
+        }
+    }
 
-    for (unsigned int i = 0; i < data->num_transfers && status == 0; i++) {
-        if ((layout & BLADERF_DIRECTION_MASK) == BLADERF_TX) {
-            next_buffer = stream->cb(stream->dev, stream, &meta, NULL,
-                                     stream->samples_per_buffer,
-                                     stream->user_data);
-
-            if (next_buffer == BLADERF_STREAM_SHUTDOWN) {
-                done = true;
+    for (size_t i = 0; i < data->num_transfers && status == 0 &&
+                       stream->state == STREAM_RUNNING;
+         ++i) {
+        void *buffer;
+        if (tx) {
+            buffer = stream->cb(stream->dev, stream, &meta, NULL,
+                                stream->samples_per_buffer, stream->user_data);
+            if (buffer == BLADERF_STREAM_SHUTDOWN) {
+                stream->state = STREAM_SHUTTING_DOWN;
                 break;
-            } else if (next_buffer == BLADERF_STREAM_NO_DATA) {
+            }
+            if (buffer == BLADERF_STREAM_NO_DATA) {
                 continue;
             }
         } else {
-            next_buffer = stream->buffers[i];
+            buffer = stream->buffers[i];
+        }
+        size_t length = async_stream_buf_bytes(stream);
+        if (tx && stream->format == BLADERF_FORMAT_PACKET_META) {
+            length = meta.actual_count * sizeof(uint32_t);
+        }
+        status = submit_transfer(stream, buffer, length);
+    }
+    stream->backend_start_pending = false;
+    COND_BROADCAST(&stream->stream_started);
+    COND_BROADCAST(&stream->can_submit_buffer);
+
+    while (status == 0) {
+        const bool pending = data->num_avail != data->num_transfers;
+        if (stream->state != STREAM_RUNNING &&
+            !(pending && tx && stream->drain_on_shutdown &&
+              stream->error_code == 0 && stream->transfer_timeout != 0)) {
+            break;
+        }
+        if (!pending) {
+            if (COND_WAIT(&stream->can_submit_buffer, &stream->lock) !=
+                THREAD_SUCCESS) {
+                status = BLADERF_ERR_UNEXPECTED;
+            }
+            continue;
         }
 
-        if ((stream->layout & BLADERF_DIRECTION_MASK) == BLADERF_TX
-                && stream->format == BLADERF_FORMAT_PACKET_META) {
-            status = submit_transfer(stream, next_buffer, meta.actual_count * sizeof(uint32_t));
-        } else {
-            status = submit_transfer(stream, next_buffer, async_stream_buf_bytes(stream));
+        struct transfer *xfer = &data->transfers[data->inflight_i];
+        HANDLE events[]       = { xfer->event.hEvent, data->stop };
+        DWORD timeout         = INFINITE;
+        if (stream->transfer_timeout != 0) {
+            ULONGLONG age = GetTickCount64() - xfer->submitted_ms;
+            timeout       = age >= stream->transfer_timeout
+                                ? 0
+                                : (DWORD)(stream->transfer_timeout - age);
+            if (timeout == INFINITE) {
+                --timeout;
+            }
         }
-    }
-
-    MUTEX_UNLOCK(&stream->lock);
-    if (status != 0) {
-        goto out;
-    }
-
-    while (!done) {
-        struct transfer *xfer;
-        size_t i;
-
-        i = data->inflight_i;
-        xfer = &data->transfers[i];
-        success = data->ep->WaitForXfer(&xfer->event, timeout_ms);
-
-        if (!success) {
-            status = BLADERF_ERR_TIMEOUT;
-            log_debug("Steam timed out.\n");
+        MUTEX_UNLOCK(&stream->lock);
+        DWORD result = WaitForMultipleObjects(2, events, FALSE, timeout);
+        MUTEX_LOCK(&stream->lock);
+        if (result == WAIT_OBJECT_0 + 1) {
+            continue;
+        }
+        if (result != WAIT_OBJECT_0) {
+            status =
+                result == WAIT_TIMEOUT ? BLADERF_ERR_TIMEOUT : BLADERF_ERR_IO;
             break;
         }
 
-        len = 0;
-        next_buffer = NULL;
-
-        log_verbose("Got transfer complete in slot %u (buffer %p)\n",
-                    i, data->transfers[i].buffer);
-
-        MUTEX_LOCK(&stream->lock);
-        success = data->ep->FinishDataXfer(data->transfers[i].buffer, (LONG &)len,
-                                           &data->transfers[i].event,
-                                           xfer->handle);
-
-        if (success) {
-            next_buffer = stream->cb(stream->dev, stream, &meta,
-                                     data->transfers[i].buffer,
-                                     bytes_to_samples(stream->format, (LONG &)len),
-                                     stream->user_data);
-
-        } else {
-            done = true;
+        LONG len     = 0;
+        void *buffer = xfer->buffer;
+        if (!data->ep->FinishDataXfer(xfer->buffer, len, &xfer->event,
+                                      xfer->handle)) {
             status = BLADERF_ERR_IO;
-            log_debug("Failed to finish transfer %u, buf=%p.\n",
-                      (unsigned int)i, &data->transfers[i].buffer);
         }
-
-        data->transfers[i].buffer = NULL;
-        data->transfers[i].handle = NULL;
+        xfer->buffer     = NULL;
+        xfer->handle     = NULL;
+        data->inflight_i = next_idx(data, data->inflight_i);
         data->num_avail++;
         COND_SIGNAL(&stream->can_submit_buffer);
 
-        if (next_buffer == BLADERF_STREAM_SHUTDOWN) {
-            done = true;
-        } else if (next_buffer != BLADERF_STREAM_NO_DATA) {
-            if ((layout & BLADERF_DIRECTION_MASK) == BLADERF_TX
-                    && stream->format == BLADERF_FORMAT_PACKET_META) {
-                status = submit_transfer(stream, next_buffer, meta.actual_count * sizeof(uint32_t));
-            } else {
-                status = submit_transfer(stream, next_buffer, async_stream_buf_bytes(stream));
+        if (status == 0 && stream->state == STREAM_RUNNING) {
+            buffer = stream->cb(stream->dev, stream, &meta, buffer,
+                                bytes_to_samples(stream->format, len),
+                                stream->user_data);
+            if (buffer == BLADERF_STREAM_SHUTDOWN) {
+                stream->state = STREAM_SHUTTING_DOWN;
+            } else if (buffer != BLADERF_STREAM_NO_DATA) {
+                size_t length = async_stream_buf_bytes(stream);
+                if (tx && stream->format == BLADERF_FORMAT_PACKET_META) {
+                    length = meta.actual_count * sizeof(uint32_t);
+                }
+                status = submit_transfer(stream, buffer, length);
             }
-
-            done = (status != 0);
-        }
-
-        data->inflight_i = next_idx(data, data->inflight_i);
-        MUTEX_UNLOCK(&stream->lock);
-    }
-
-out:
-
-    MUTEX_LOCK(&stream->lock);
-    stream->error_code = status;
-    stream->state = STREAM_SHUTTING_DOWN;
-
-    data->ep->Abort();
-    data->ep->Reset();
-
-
-    for (unsigned int i = 0; i < data->num_transfers; i++) {
-        LONG len = 0;
-        if (data->transfers[i].handle != NULL) {
-            data->ep->FinishDataXfer(data->transfers[i].buffer, (LONG &)len,
-                                     &data->transfers[i].event,
-                                     data->transfers[i].handle);
-
-
-            data->transfers[i].buffer = NULL;
-            data->transfers[i].handle = NULL;
-            data->num_avail++;
         }
     }
 
-    assert(data->num_avail == data->num_transfers);
+    if (data->num_avail != data->num_transfers) {
+        data->ep->Abort();
+        data->ep->Reset();
+        for (size_t i = 0; i < data->num_transfers; ++i) {
+            struct transfer *xfer = &data->transfers[i];
+            if (xfer->handle) {
+                LONG len = 0;
+                data->ep->WaitForXfer(&xfer->event, INFINITE);
+                data->ep->FinishDataXfer(xfer->buffer, len, &xfer->event,
+                                         xfer->handle);
+                xfer->handle = NULL;
+                xfer->buffer = NULL;
+            }
+        }
+    }
 
+    data->num_avail  = data->num_transfers;
+    data->inflight_i = data->avail_i;
+    data->ep         = NULL;
+    ResetEvent(data->stop);
+    if (stream->error_code == 0) {
+        stream->error_code = status;
+    }
+    stream->backend_start_pending = true;
     stream->state = STREAM_DONE;
-    log_verbose("Stream done (error_code = %d)\n", stream->error_code);
+    COND_BROADCAST(&stream->can_submit_buffer);
     MUTEX_UNLOCK(&stream->lock);
 
     return 0;
@@ -769,46 +761,39 @@ int cyapi_submit_stream_buffer(void *driver, struct bladerf_stream *stream,
     struct stream_data *data = get_stream_data(stream);
 
     if (buffer == BLADERF_STREAM_SHUTDOWN) {
-        if (data->num_avail == data->num_transfers) {
-            stream->state = STREAM_DONE;
-        } else {
+        if (stream->state == STREAM_RUNNING ||
+            stream->state == STREAM_SHUTTING_DOWN) {
             stream->state = STREAM_SHUTTING_DOWN;
+            SetEvent(data->stop);
+            COND_BROADCAST(&stream->can_submit_buffer);
         }
-
         return 0;
     }
 
-    if (data->num_avail == 0) {
+    if (timeout_ms && populate_abs_timeout(&timeout_abs, timeout_ms) != 0) {
+        return BLADERF_ERR_UNEXPECTED;
+    }
+    while (stream->state == STREAM_RUNNING && (!data->ep || !data->num_avail) &&
+           status == THREAD_SUCCESS) {
         if (nonblock) {
-            log_debug("Non-blocking buffer submission requested, but no "
-                      "transfers are currently available.");
-
             return BLADERF_ERR_WOULD_BLOCK;
         }
-
-        if (timeout_ms != 0) {
-            status = populate_abs_timeout(&timeout_abs, timeout_ms);
+        if (timeout_ms) {
+            unsigned int remaining_ms;
+            status = remaining_timeout_ms(&timeout_abs, &remaining_ms);
             if (status != 0) {
-                return BLADERF_ERR_UNEXPECTED;
+                return status;
             }
-
-            while (data->num_avail == 0 && status == THREAD_SUCCESS) {
-                unsigned int remaining_ms;
-                status = remaining_timeout_ms(&timeout_abs, &remaining_ms);
-                if (status != 0) {
-                    return status;
-                }
-                status = COND_TIMED_WAIT(&stream->can_submit_buffer,
-                                         &stream->lock, remaining_ms);
-            }
+            status = COND_TIMED_WAIT(&stream->can_submit_buffer, &stream->lock,
+                                     remaining_ms);
         } else {
-            while (data->num_avail == 0 && status == THREAD_SUCCESS) {
-                status = COND_WAIT(&stream->can_submit_buffer,
-                                           &stream->lock);
-            }
+            status = COND_WAIT(&stream->can_submit_buffer, &stream->lock);
         }
     }
 
+    if (stream->state != STREAM_RUNNING || stream->retiring) {
+        return stream->error_code ? stream->error_code : BLADERF_ERR_INVAL;
+    }
     if (status == THREAD_TIMEOUT) {
         return BLADERF_ERR_TIMEOUT;
     } else if (status != 0) {

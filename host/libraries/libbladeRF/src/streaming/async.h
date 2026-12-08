@@ -57,6 +57,7 @@ struct bladerf_stream {
     int error_code;
     bool drain_on_shutdown;
     bool retiring;
+    bool backend_start_pending;
     bladerf_stream_state state;
     COND can_submit_buffer;
     COND stream_started;
