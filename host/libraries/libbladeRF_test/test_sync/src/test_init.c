@@ -247,13 +247,15 @@ int async_run_stream(struct bladerf_stream *stream, bladerf_channel_layout layou
 }
 
 int async_submit_stream_buffer(struct bladerf_stream *stream, void *buffer,
-                               size_t *length, unsigned int timeout, bool nonblock)
+                               size_t *length, unsigned int timeout,
+                               bool nonblock, bool wait_for_start)
 {
     (void)stream;
     (void)buffer;
     (void)length;
     (void)timeout;
     (void)nonblock;
+    (void)wait_for_start;
     return 0;
 }
 

@@ -2821,7 +2821,8 @@ static int bladerf1_submit_stream_buffer(struct bladerf_stream *stream, void *bu
 {
     size_t len;
     len = async_stream_buf_bytes(stream);
-    return async_submit_stream_buffer(stream, buffer, &len, timeout_ms, nonblock);
+    return async_submit_stream_buffer(stream, buffer, &len, timeout_ms, nonblock,
+                                     false);
 }
 
 static void bladerf1_deinit_stream(struct bladerf_stream *stream)

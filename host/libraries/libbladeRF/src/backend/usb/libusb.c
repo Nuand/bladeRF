@@ -1165,6 +1165,7 @@ static void LIBUSB_CALL lusb_stream_cb(struct libusb_transfer *transfer)
     /* Check to see if all the transfers have been cancelled,
      * and if so, clean up the stream */
     if (stream->state == STREAM_SHUTTING_DOWN) {
+        COND_BROADCAST(&stream->can_submit_buffer);
         /* We know we're done when all of our transfers have returned to their
          * "available" states */
         if (stream_data->num_avail == stream_data->num_transfers) {
@@ -1487,17 +1488,26 @@ int lusb_submit_stream_buffer(void *driver, struct bladerf_stream *stream,
         }
 
         if (timeout_ms != 0) {
-            while (stream_data->num_avail == 0 && status == THREAD_SUCCESS) {
+            while (stream_data->num_avail == 0 &&
+                   stream->state == STREAM_RUNNING && status == THREAD_SUCCESS) {
                 status = COND_TIMED_WAIT(&stream->can_submit_buffer,
                         &stream->lock,
                         timeout_ms);
             }
         } else {
-            while (stream_data->num_avail == 0 && status == THREAD_SUCCESS) {
+            while (stream_data->num_avail == 0 &&
+                   stream->state == STREAM_RUNNING && status == THREAD_SUCCESS) {
                 status = COND_WAIT(&stream->can_submit_buffer,
                         &stream->lock);
             }
         }
+    }
+
+    if (stream->state != STREAM_RUNNING) {
+        if (stream->error_code != 0) {
+            return stream->error_code;
+        }
+        return BLADERF_ERR_UNEXPECTED;
     }
 
     if (status == THREAD_TIMEOUT) {

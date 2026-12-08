@@ -204,7 +204,7 @@ int async_run_stream(struct bladerf_stream *stream, bladerf_channel_layout layou
     MUTEX_LOCK(&stream->lock);
     stream->layout = layout;
     stream->state = STREAM_RUNNING;
-    COND_SIGNAL(&stream->stream_started);
+    COND_BROADCAST(&stream->stream_started);
     MUTEX_UNLOCK(&stream->lock);
 
     status = dev->backend->stream(stream, layout);
@@ -216,7 +216,7 @@ int async_run_stream(struct bladerf_stream *stream, bladerf_channel_layout layou
 int async_submit_stream_buffer(struct bladerf_stream *stream,
                                void *buffer, size_t *length,
                                unsigned int timeout_ms,
-                               bool nonblock)
+                               bool nonblock, bool wait_for_start)
 {
     int status = 0;
 
@@ -224,6 +224,17 @@ int async_submit_stream_buffer(struct bladerf_stream *stream,
 
     if (buffer != BLADERF_STREAM_SHUTDOWN) {
         while (stream->state != STREAM_RUNNING) {
+            if (!wait_for_start && stream->state != STREAM_IDLE) {
+                status = stream->error_code;
+                if (status == 0) {
+                    status = BLADERF_ERR_UNEXPECTED;
+                }
+                goto error;
+            }
+            if (nonblock && !wait_for_start) {
+                status = BLADERF_ERR_WOULD_BLOCK;
+                goto error;
+            }
             log_debug("Buffer submitted while stream's not running. "
                     "Waiting for stream to start.\n");
 
@@ -249,6 +260,11 @@ int async_submit_stream_buffer(struct bladerf_stream *stream,
 
     status = stream->dev->backend->submit_stream_buffer(stream, buffer,
                                            length, timeout_ms, nonblock);
+
+    if (buffer == BLADERF_STREAM_SHUTDOWN) {
+        COND_BROADCAST(&stream->stream_started);
+        COND_BROADCAST(&stream->can_submit_buffer);
+    }
 
 error:
     MUTEX_UNLOCK(&stream->lock);

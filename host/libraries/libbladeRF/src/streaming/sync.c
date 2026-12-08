@@ -365,7 +365,8 @@ void sync_deinit(struct bladerf_sync *sync)
 {
     if (sync->initialized) {
         async_submit_stream_buffer(sync->worker->stream,
-                                   BLADERF_STREAM_SHUTDOWN, NULL, 0, false);
+                                   BLADERF_STREAM_SHUTDOWN, NULL, 0, false,
+                                   false);
 
         sync_worker_deinit(sync->worker, &sync->buf_mgmt.lock,
                            &sync->buf_mgmt.buf_ready);
@@ -975,7 +976,7 @@ static int advance_tx_buffer(struct bladerf_sync *s, struct buffer_mgmt *b)
                                             b->buffers[idx],
                                             &len,
                                             s->stream_config.timeout_ms,
-                                            true);
+                                            true, true);
         MUTEX_LOCK(&b->lock);
 
         if (status == 0) {

@@ -146,7 +146,7 @@ static int submit_board(struct bladerf_stream *stream, void *buffer,
                         unsigned int timeout, bool nonblock)
 {
     return async_submit_stream_buffer(stream, buffer, &submit_length, timeout,
-                                      nonblock);
+                                      nonblock, false);
 }
 
 static void *submit_buffers(void *opaque)

@@ -58,13 +58,14 @@ static int buffer_wait(COND *condition, MUTEX *lock, unsigned int timeout_ms)
 
 int async_submit_stream_buffer(struct bladerf_stream *stream, void *buffer,
                                size_t *length, unsigned int timeout_ms,
-                               bool nonblock)
+                               bool nonblock, bool wait_for_start)
 {
     (void)stream;
     (void)buffer;
     (void)length;
     (void)timeout_ms;
     (void)nonblock;
+    (void)wait_for_start;
     ++unexpected_submissions;
     return BLADERF_ERR_UNEXPECTED;
 }

@@ -95,12 +95,13 @@ int async_run_stream(struct bladerf_stream *stream,
  *
  * If nonblock=true and no transfers are available, this function shall return
  * BLADERF_ERR_WOULD_BLOCK.
+ * wait_for_start allows a synchronous worker to finish starting first.
  */
 int async_submit_stream_buffer(struct bladerf_stream *stream,
                                void *buffer,
                                size_t *length,
                                unsigned int timeout_ms,
-                               bool nonblock);
+                               bool nonblock, bool wait_for_start);
 
 
 void async_deinit_stream(struct bladerf_stream *stream);
