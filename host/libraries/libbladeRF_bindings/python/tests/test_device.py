@@ -64,6 +64,76 @@ class DeviceTest(unittest.TestCase):
                 self.assertEqual(self.device.get_channel_count(direction), expected)
                 self.assertEqual(self.device.get_channel_count(direction.value), expected)
 
+    def check_gain_calibration_snapshot(self):
+        ffi = api.ffi
+        entered, resume, writer = Event(), Event(), Event()
+
+        old = ffi.new("struct bladerf_gain_cal_tbl *")
+        new = ffi.new("struct bladerf_gain_cal_tbl *")
+        slot = ffi.new("struct bladerf_gain_cal_tbl *")
+        entries = [ffi.new("struct bladerf_gain_cal_entry[]", 1) for _ in range(2)]
+        for number, table, entry in zip((1, 2), (old, new), entries):
+            entry[0].freq = number
+            table.entries = entry
+            table.n_entries = 1
+            table.gain_target = number
+
+        def lookup(handle, channel, result):
+            result[0] = slot
+            return 0
+
+        version_from_struct = api.Version.from_struct
+
+        def pause_copy(version):
+            entered.set()
+            self.assertTrue(resume.wait(3))
+            return version_from_struct(version)
+
+        def replace(handle, *args):
+            if handle == self.handle:
+                slot[0] = new[0]
+                writer.set()
+            return 0
+
+        def open_device(pointer, identifier):
+            pointer[0] = ffi.cast("struct bladerf *", int(identifier))
+            return 0
+
+        with patch.object(api, "RLock", lambda: ObservedLock(writer)), \
+                patch.object(api, "libbladeRF", wraps=api.libbladeRF) as lib, \
+                patch.object(api.Version, "from_struct", side_effect=pause_copy), \
+                ThreadPoolExecutor(3) as pool:
+            lib.bladerf_open = open_device
+            lib.bladerf_get_gain_calibration = lookup
+            lib.bladerf_load_gain_calibration = replace
+            lib.bladerf_enable_gain_calibration = replace
+            lib.bladerf_set_gain = replace
+            lib.bladerf_close = replace
+            other = api.BladeRF("2")
+            for method, args in (("load_gain_calibration", (0, "new.tbl")),
+                                 ("enable_gain_calibration", (0, True)),
+                                 ("set_gain", (0, 2)), ("close", ()),
+                                 ("open", ("1",))):
+                with self.subTest(method=method):
+                    device = api.BladeRF("1")
+                    slot[0] = old[0]
+                    entered.clear()
+                    resume.clear()
+                    writer.clear()
+                    reader = pool.submit(device.get_gain_calibration, 0)
+                    try:
+                        self.assertTrue(entered.wait(3))
+                        pool.submit(other.set_gain, 0, 2).result(3)
+                        change = pool.submit(getattr(device, method), *args)
+                        self.assertTrue(writer.wait(3))
+                    finally:
+                        resume.set()
+                    snapshot = reader.result(3)
+                    change.result(3)
+                    self.assertEqual((snapshot.entries[0].frequency,
+                                      snapshot.gain_target), (1, 1))
+                    self.assertEqual(slot.gain_target, 2)
+
     def test_concurrent_sync_config_uses_last_native_format(self):
         entered, resume = Event(), Event()
         formats = []
