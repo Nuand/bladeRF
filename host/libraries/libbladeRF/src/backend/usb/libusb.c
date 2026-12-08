@@ -73,6 +73,7 @@ struct lusb_stream_data {
     * libusb 1.0.19 for Windows. Further investigation required...
     */
     bool out_of_order_event;
+    int completed;
 };
 
 static inline struct bladerf_lusb * lusb_backend(struct bladerf *dev)
@@ -1152,6 +1153,7 @@ static void LIBUSB_CALL lusb_stream_cb(struct libusb_transfer *transfer)
          * "available" states */
         if (stream_data->num_avail == stream_data->num_transfers) {
             stream->state = STREAM_DONE;
+            stream_data->completed = 1;
         } else {
             cancel_all_transfers(stream);
         }
@@ -1348,6 +1350,7 @@ static int lusb_stream(void *driver, struct bladerf_stream *stream,
     MUTEX_LOCK(&stream->lock);
 
     /* Set up initial set of buffers */
+    stream_data->completed = 0;
     for (i = 0; i < stream_data->num_transfers; i++) {
         if ((layout & BLADERF_DIRECTION_MASK) == BLADERF_TX) {
             buffer = stream->cb(dev,
@@ -1396,8 +1399,15 @@ static int lusb_stream(void *driver, struct bladerf_stream *stream,
     MUTEX_UNLOCK(&stream->lock);
 
     /* This loop is required so libusb can do callbacks and whatnot */
-    while (stream->state != STREAM_DONE) {
-        status = libusb_handle_events_timeout(lusb->context, &tv);
+    while (true) {
+        MUTEX_LOCK(&stream->lock);
+        const bool done = stream->state == STREAM_DONE;
+        MUTEX_UNLOCK(&stream->lock);
+        if (done) {
+            break;
+        }
+        status = libusb_handle_events_timeout_completed(
+            lusb->context, &tv, &stream_data->completed);
 
         if (status < 0 && status != LIBUSB_ERROR_INTERRUPTED) {
             log_warning("unexpected value from events processing: "
