@@ -43,12 +43,19 @@ controller is active at a time.
 
 ## Lifecycle and compatibility
 
-Before FPGA replacement, the active RFIC controller is released through the old
-image and its host context is discarded. Cleanup failure aborts the replacement.
-Capabilities are then invalidated before programming and queried again during
-initialization of the loaded image. Failed loads and failed queries leave them
-unknown. Opening without a loaded FPGA remains available for maintenance; unknown
-capabilities do not mean a valid zero mask or permission to use HOST.
+A configured stream blocks FPGA replacement and tuning-mode changes. A rejected
+transfer count or unsupported sync format preserves the existing stream and its
+sample format.
+
+Before FPGA replacement, the host asks the old image to release its RFIC
+controller. If that request times out, the host discards the old PHY context
+and proceeds through the FX3 programming interface. A device disconnect stops
+the operation. Other cleanup errors return to the caller before programming.
+The host invalidates tuning permissions before programming and queries them
+again during initialization of the new image. Failed loads and failed queries
+leave permissions unknown. A device opened without a loaded FPGA remains
+available for maintenance. Host RF control requires permission from the loaded
+image or the recognized legacy fallback.
 
 Only an exact, matching failure response with zero data is recognized as the
 legacy unknown-target rejection. This immutable metadata read has no RFIC
