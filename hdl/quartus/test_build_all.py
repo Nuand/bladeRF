@@ -179,7 +179,7 @@ class BuildAll(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertEqual(len(list(self.directory.glob('*.done'))), 4)
 
-    def check_image_submodules(self):
+    def test_image_submodules(self):
         source = Path(__file__).resolve().parent
         repo = self.directory / 'checkout'
         quartus = repo / 'hdl/quartus'
@@ -193,7 +193,8 @@ class BuildAll(unittest.TestCase):
             shutil.copy(source.parent / conf, repo / 'hdl' / conf)
 
         env = dict(GIT_ALLOW_PROTOCOL='file', GIT_CONFIG_NOSYSTEM='1',
-                   GIT_CONFIG_GLOBAL=os.devnull, BLADERF_BATCH_WORKER='',
+                   GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_COUNT='0',
+                   GIT_CONFIG_PARAMETERS='', BLADERF_BATCH_WORKER='',
                    QUARTUS_ROOTDIR=str(self.directory))
         for tool in ('quartus_sh', 'qsys-generate', 'nios2-bsp-create-settings'):
             (self.directory / tool).symlink_to(shutil.which('true'))
