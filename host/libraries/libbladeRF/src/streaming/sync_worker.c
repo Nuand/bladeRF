@@ -409,14 +409,13 @@ worker_init_out:
     return status;
 }
 
-void sync_worker_deinit(struct sync_worker *w,
-                        MUTEX *lock, COND *cond)
+int sync_worker_deinit(struct sync_worker *w, MUTEX *lock, COND *cond)
 {
     int status;
 
     if (w == NULL) {
         log_debug("%s called with NULL ptr\n", __FUNCTION__);
-        return;
+        return 0;
     }
 
     unsigned int stop_timeout = 3000;
@@ -448,6 +447,12 @@ void sync_worker_deinit(struct sync_worker *w,
     THREAD_JOIN(w->thread, NULL);
     log_verbose("%s: Worker joined.\n", __FUNCTION__);
 
+    if (status == 0) {
+        status = w->err_code;
+        if (status == 0) {
+            status = w->stream->error_code;
+        }
+    }
     async_deinit_stream(w->stream);
 
     COND_DESTROY(&w->requests_pending);
@@ -455,6 +460,7 @@ void sync_worker_deinit(struct sync_worker *w,
     MUTEX_DESTROY(&w->request_lock);
     MUTEX_DESTROY(&w->state_lock);
     free(w);
+    return status;
 }
 
 void sync_worker_submit_request(struct sync_worker *w, unsigned int request)

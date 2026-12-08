@@ -2689,10 +2689,15 @@ static inline int requires_timestamps(bladerf_format format, bool *required)
  * @param[in]       dir     Direction that is currently being configured
  * @param[in]       format  Format the channel is being configured for
  *
+ * @param[in]       reconfigure_tx  Retire a synchronous TX worker before
+ *                                  changing its format.
+ *
  * @return 0 on success, BLADERF_ERR_* on failure
  */
-static int perform_format_config(struct bladerf *dev, bladerf_direction dir,
-                                 bladerf_format format)
+static int perform_format_config(struct bladerf *dev,
+                                 bladerf_direction dir,
+                                 bladerf_format format,
+                                 bool reconfigure_tx)
 {
     struct bladerf1_board_data *board_data = dev->board_data;
 
@@ -2753,6 +2758,15 @@ static int perform_format_config(struct bladerf *dev, bladerf_direction dir,
         gpio_val &= ~(BLADERF_GPIO_TIMESTAMP | BLADERF_GPIO_TIMESTAMP_DIV2);
     }
 
+    if (reconfigure_tx && board_data->sync[dir].initialized &&
+        board_data->sync[dir].stream_config.format != format) {
+        board_data->module_format[dir] = (bladerf_format)-1;
+        status                         = sync_retire_tx(&board_data->sync[dir]);
+        if (status != 0) {
+            return status;
+        }
+    }
+
     status = dev->backend->config_gpio_write(dev, gpio_val);
     if (status == 0) {
         board_data->module_format[dir] = format;
@@ -2808,7 +2822,7 @@ static int bladerf1_stream(struct bladerf_stream *stream, bladerf_channel_layout
     }
 
     MUTEX_LOCK(&stream->dev->lock);
-    fmt_status = perform_format_config(stream->dev, dir, stream->format);
+    fmt_status = perform_format_config(stream->dev, dir, stream->format, false);
     MUTEX_UNLOCK(&stream->dev->lock);
     if (fmt_status != 0) {
         return fmt_status;
@@ -2878,7 +2892,7 @@ static int bladerf1_sync_config(struct bladerf *dev, bladerf_channel_layout layo
         return status;
     }
 
-    status = perform_format_config(dev, dir, format);
+    status = perform_format_config(dev, dir, format, dir == BLADERF_TX);
     if (status == 0) {
         status = sync_init(&board_data->sync[dir], dev, layout,
                            format, num_buffers, buffer_size,

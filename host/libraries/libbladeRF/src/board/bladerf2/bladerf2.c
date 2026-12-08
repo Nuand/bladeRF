@@ -2505,7 +2505,7 @@ static int bladerf2_stream(struct bladerf_stream *stream,
 
     WITH_MUTEX(&stream->dev->lock, {
         CHECK_STATUS_LOCKED(
-            perform_format_config(stream->dev, dir, stream->format));
+            perform_format_config(stream->dev, dir, stream->format, false));
     });
 
     rv = async_run_stream(stream, layout);
@@ -2603,7 +2603,7 @@ static int bladerf2_sync_config(struct bladerf *dev,
     CHECK_STATUS(sync_validate_config(dev, format, num_buffers, num_transfers));
 
     MUTEX_LOCK(&board_data->sync_admission[dir]);
-    status = perform_format_config(dev, dir, format);
+    status = perform_format_config(dev, dir, format, dir == BLADERF_TX);
     if (0 == status) {
         status = sync_init(&board_data->sync[dir], dev, layout, format,
                            num_buffers, buffer_size, board_data->msg_size,

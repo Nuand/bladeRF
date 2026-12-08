@@ -72,7 +72,8 @@ static inline int requires_timestamps(bladerf_format format, bool *required)
 
 int perform_format_config(struct bladerf *dev,
                           bladerf_direction dir,
-                          bladerf_format format)
+                          bladerf_format format,
+                          bool reconfigure_tx)
 {
     CHECK_BOARD_STATE(STATE_INITIALIZED);
 
@@ -143,6 +144,15 @@ int perform_format_config(struct bladerf *dev,
        gpio_val |= BLADERF_GPIO_HIGHLY_PACKED_MODE;
     } else {
        gpio_val &= ~BLADERF_GPIO_HIGHLY_PACKED_MODE;
+    }
+
+    if (reconfigure_tx && board_data->sync[dir].initialized &&
+        board_data->sync[dir].stream_config.format != format) {
+        board_data->module_format[dir] = (bladerf_format)-1;
+        status                         = sync_retire_tx(&board_data->sync[dir]);
+        if (status != 0) {
+            return status;
+        }
     }
 
     CHECK_STATUS(dev->backend->config_gpio_write(dev, gpio_val));

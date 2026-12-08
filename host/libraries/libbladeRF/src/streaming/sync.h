@@ -210,6 +210,7 @@ struct bladerf_sync {
     COND drained;
     unsigned int active_calls;
     unsigned int waiting_calls;
+    uint64_t generation;
     unsigned int rate_controls;
     bool stopping;
     struct bladerf *dev;
@@ -248,8 +249,12 @@ int sync_init(struct bladerf_sync *sync,
  * asynchronous stream.
  *
  * @param[inout]    sync    Handle to deinitialize.
+ * @return 0 on success or the stop/stream error.
  */
-void sync_deinit(struct bladerf_sync *sync);
+int sync_deinit(struct bladerf_sync *sync);
+
+/* Finish queued TX transfers, reporting failures during an active drain. */
+int sync_retire_tx(struct bladerf_sync *sync);
 
 int sync_rx(struct bladerf_sync *sync,
             void *samples,

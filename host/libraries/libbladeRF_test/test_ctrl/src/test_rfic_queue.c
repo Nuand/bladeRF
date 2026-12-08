@@ -224,10 +224,11 @@ static int enable_backend(struct bladerf *dev, bladerf_direction dir, bool enabl
     return 0;
 }
 
-void sync_deinit(struct bladerf_sync *sync)
+int sync_deinit(struct bladerf_sync *sync)
 {
     sync->initialized = false;
     ++sync_deinits;
+    return 0;
 }
 
 int sync_prime_stream(struct bladerf_sync *sync, unsigned int timeout_ms)

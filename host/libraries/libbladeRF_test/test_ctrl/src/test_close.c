@@ -576,7 +576,7 @@ int main(int argc, char **argv)
                     }
                     rffe_reads = rffe_writes = 0;
                     const int status = perform_format_config(
-                        &dev, (bladerf_direction)direction, formats[next]);
+                        &dev, (bladerf_direction)direction, formats[next], false);
                     ++cases;
                     if (status != expected || rffe_reads != compatible ||
                         rffe_writes != compatible ||

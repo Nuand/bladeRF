@@ -88,10 +88,9 @@ int sync_worker_init(struct bladerf_sync *s);
  * @param[in]   cond    If non-NULL, this is signaled after requesting the
  *                      worker to shut down, waking a potentially blocked
  *                      workers.
+ * @return 0 on success or the stop/stream error.
  */
-void sync_worker_deinit(struct sync_worker *w,
-                        MUTEX *lock,
-                        COND *cond);
+int sync_worker_deinit(struct sync_worker *w, MUTEX *lock, COND *cond);
 
 /**
  * Wait for state change with optional timeout

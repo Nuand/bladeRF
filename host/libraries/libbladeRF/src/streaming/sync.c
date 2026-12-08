@@ -217,14 +217,14 @@ int sync_init(struct bladerf_sync *sync,
         bytes_per_buffer = samples_to_bytes(format, buffer_size);
     }
 
-    /* Deinitialize sync handle if it's initialized */
-    if (sync->initialized &&
-        (layout & BLADERF_DIRECTION_MASK) == BLADERF_TX) {
-        MUTEX_LOCK(&sync->worker->stream->lock);
-        sync->worker->stream->drain_on_shutdown = true;
-        MUTEX_UNLOCK(&sync->worker->stream->lock);
+    if ((layout & BLADERF_DIRECTION_MASK) == BLADERF_TX) {
+        status = sync_retire_tx(sync);
+        if (status != 0) {
+            return status;
+        }
+    } else {
+        sync_deinit(sync);
     }
-    sync_deinit(sync);
 
     MUTEX_INIT(&sync->lock);
 
@@ -367,8 +367,28 @@ destroy_locks:
     return status;
 }
 
-void sync_deinit(struct bladerf_sync *sync)
+int sync_retire_tx(struct bladerf_sync *sync)
 {
+    if (!sync->initialized) {
+        return 0;
+    }
+
+    struct bladerf_stream *stream = sync->worker->stream;
+    MUTEX_LOCK(&stream->lock);
+    bool running = stream->state == STREAM_RUNNING && stream->error_code == 0;
+    stream->drain_on_shutdown = true;
+    MUTEX_UNLOCK(&stream->lock);
+
+    int status = sync_deinit(sync);
+    if (running) {
+        return status;
+    }
+    return 0;
+}
+
+int sync_deinit(struct bladerf_sync *sync)
+{
+    int status = 0;
     if (sync->initialized) {
         if (sync->active_calls) {
             MUTEX_LOCK(&sync->buf_mgmt.lock);
@@ -380,16 +400,19 @@ void sync_deinit(struct bladerf_sync *sync)
             sync->worker->stream->retiring = true;
             MUTEX_UNLOCK(&sync->worker->stream->lock);
         }
-        async_submit_stream_buffer(sync->worker->stream,
-                                   BLADERF_STREAM_SHUTDOWN, NULL, 0, false,
-                                   false);
+        status = async_submit_stream_buffer(sync->worker->stream,
+                                            BLADERF_STREAM_SHUTDOWN, NULL, 0,
+                                            false, false);
 
         while (sync->active_calls) {
             COND_WAIT(&sync->drained, sync->admission);
         }
 
-        sync_worker_deinit(sync->worker, &sync->buf_mgmt.lock,
-                           &sync->buf_mgmt.buf_ready);
+        int result = sync_worker_deinit(sync->worker, &sync->buf_mgmt.lock,
+                                        &sync->buf_mgmt.buf_ready);
+        if (status == 0) {
+            status = result;
+        }
         sync->worker = NULL;
         COND_DESTROY(&sync->buf_mgmt.buf_ready);
 
@@ -414,7 +437,12 @@ void sync_deinit(struct bladerf_sync *sync)
 
         sync->initialized = false;
         sync->stopping = false;
+        ++sync->generation;
+        if (sync->waiting_calls) {
+            COND_BROADCAST(&sync->drained);
+        }
     }
+    return status;
 }
 
 static int wait_for_buffer(struct bladerf_sync *s,
@@ -560,9 +588,11 @@ static int lock_sync_call(struct bladerf_sync *sync,
     if (sync->admission != NULL) {
         MUTEX_LOCK(sync->admission);
         if (sync->rate_controls) {
+            const uint64_t generation = sync->generation;
             ++sync->waiting_calls;
             while (sync->initialized && !sync->stopping &&
-                   sync->rate_controls && status == 0) {
+                   generation == sync->generation && sync->rate_controls &&
+                   status == 0) {
                 if (deadline == NULL) {
                     status = COND_WAIT(&sync->drained, sync->admission);
                 } else {
@@ -572,6 +602,9 @@ static int lock_sync_call(struct bladerf_sync *sync,
                                                  sync->admission, timeout_ms);
                     }
                 }
+            }
+            if (status == 0 && generation != sync->generation) {
+                status = BLADERF_ERR_INVAL;
             }
             if (--sync->waiting_calls == 0) {
                 COND_BROADCAST(&sync->drained);

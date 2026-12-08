@@ -738,7 +738,7 @@ static void test_waiting_reconfiguration(struct bladerf *dev)
             REQUIRE(zero_sample_call(&probe) == NULL);
         }
         MUTEX_LOCK(sync->admission);
-        sync_deinit(sync);
+        REQUIRE(sync_deinit(sync) == 0);
         MUTEX_UNLOCK(sync->admission);
         REQUIRE(perform_format_deconfig(dev, dir) == 0);
         COND_DESTROY(&sync->drained);
