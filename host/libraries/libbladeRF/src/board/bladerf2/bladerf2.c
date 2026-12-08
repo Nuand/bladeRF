@@ -295,6 +295,8 @@ static int bladerf2_open(struct bladerf *dev, struct bladerf_devinfo *devinfo)
     board_data->rfic_init_params = (void *)&bladerf2_rfic_init_params;
     for (i = 0; i < ARRAY_SIZE(board_data->sync_admission); ++i) {
         MUTEX_INIT(&board_data->sync_admission[i]);
+        board_data->sync[i].admission = &board_data->sync_admission[i];
+        COND_INIT(&board_data->sync[i].drained);
     }
 
     /* Allocate flash architecture */
@@ -621,6 +623,7 @@ static void bladerf2_close(struct bladerf *dev)
 
             FOR_EACH_DIRECTION(dir)
             {
+                COND_DESTROY(&board_data->sync[dir].drained);
                 MUTEX_DESTROY(&board_data->sync_admission[dir]);
             }
             free(board_data);
@@ -2582,16 +2585,23 @@ static int bladerf2_sync_tx(struct bladerf *dev,
 
     struct bladerf2_board_data *board_data = dev->board_data;
 
-    bool initialized;
-    WITH_MUTEX(&board_data->sync_admission[BLADERF_TX], {
-        initialized = board_data->sync[BLADERF_TX].initialized;
-    });
-    if (!initialized) {
+    struct bladerf_sync *sync = &board_data->sync[BLADERF_TX];
+    MUTEX *gate = &board_data->sync_admission[BLADERF_TX];
+    MUTEX_LOCK(gate);
+    if (!sync->initialized || sync->stopping) {
+        MUTEX_UNLOCK(gate);
         RETURN_INVAL("sync tx", "not initialized");
     }
+    ++sync->active_calls;
+    MUTEX_UNLOCK(gate);
 
-    return sync_tx(&board_data->sync[BLADERF_TX], samples, num_samples,
-                   metadata, timeout_ms);
+    int status = sync_tx(sync, samples, num_samples, metadata, timeout_ms);
+    MUTEX_LOCK(gate);
+    if (--sync->active_calls == 0 && sync->stopping) {
+        COND_SIGNAL(&sync->drained);
+    }
+    MUTEX_UNLOCK(gate);
+    return status;
 }
 
 static int bladerf2_sync_rx(struct bladerf *dev,
@@ -2604,16 +2614,23 @@ static int bladerf2_sync_rx(struct bladerf *dev,
 
     struct bladerf2_board_data *board_data = dev->board_data;
 
-    bool initialized;
-    WITH_MUTEX(&board_data->sync_admission[BLADERF_RX], {
-        initialized = board_data->sync[BLADERF_RX].initialized;
-    });
-    if (!initialized) {
+    struct bladerf_sync *sync = &board_data->sync[BLADERF_RX];
+    MUTEX *gate = &board_data->sync_admission[BLADERF_RX];
+    MUTEX_LOCK(gate);
+    if (!sync->initialized || sync->stopping) {
+        MUTEX_UNLOCK(gate);
         RETURN_INVAL("sync rx", "not initialized");
     }
+    ++sync->active_calls;
+    MUTEX_UNLOCK(gate);
 
-    return sync_rx(&board_data->sync[BLADERF_RX], samples, num_samples,
-                   metadata, timeout_ms);
+    int status = sync_rx(sync, samples, num_samples, metadata, timeout_ms);
+    MUTEX_LOCK(gate);
+    if (--sync->active_calls == 0 && sync->stopping) {
+        COND_SIGNAL(&sync->drained);
+    }
+    MUTEX_UNLOCK(gate);
+    return status;
 }
 
 static int bladerf2_get_timestamp(struct bladerf *dev,

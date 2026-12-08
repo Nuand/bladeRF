@@ -206,6 +206,10 @@ struct sync_meta {
 
 struct bladerf_sync {
     MUTEX lock;
+    MUTEX *admission;
+    COND drained;
+    unsigned int active_calls;
+    bool stopping;
     struct bladerf *dev;
     bool initialized;
     sync_state state;

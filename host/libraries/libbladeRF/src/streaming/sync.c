@@ -364,9 +364,23 @@ destroy_locks:
 void sync_deinit(struct bladerf_sync *sync)
 {
     if (sync->initialized) {
+        if (sync->active_calls) {
+            MUTEX_LOCK(&sync->buf_mgmt.lock);
+            sync->stopping = true;
+            COND_BROADCAST(&sync->buf_mgmt.buf_ready);
+            MUTEX_UNLOCK(&sync->buf_mgmt.lock);
+
+            MUTEX_LOCK(&sync->worker->stream->lock);
+            sync->worker->stream->retiring = true;
+            MUTEX_UNLOCK(&sync->worker->stream->lock);
+        }
         async_submit_stream_buffer(sync->worker->stream,
                                    BLADERF_STREAM_SHUTDOWN, NULL, 0, false,
                                    false);
+
+        while (sync->active_calls) {
+            COND_WAIT(&sync->drained, sync->admission);
+        }
 
         sync_worker_deinit(sync->worker, &sync->buf_mgmt.lock,
                            &sync->buf_mgmt.buf_ready);
@@ -393,6 +407,7 @@ void sync_deinit(struct bladerf_sync *sync)
         MUTEX_DESTROY(&sync->lock);
 
         sync->initialized = false;
+        sync->stopping = false;
     }
 }
 
@@ -407,6 +422,9 @@ static int wait_for_buffer(struct bladerf_sync *s,
     sync_worker_state worker_state;
     struct buffer_mgmt *b = &s->buf_mgmt;
 
+    if (s->stopping) {
+        return BLADERF_ERR_INVAL;
+    }
     worker_state = sync_worker_get_state(s->worker, &stream_error);
     if (stream_error != 0 || worker_state == SYNC_WORKER_STATE_IDLE) {
         s->state = SYNC_STATE_CHECK_WORKER;
@@ -426,6 +444,9 @@ static int wait_for_buffer(struct bladerf_sync *s,
         }
     }
 
+    if (s->stopping) {
+        return BLADERF_ERR_INVAL;
+    }
     worker_state = sync_worker_get_state(s->worker, &stream_error);
     if (stream_error != 0 || worker_state == SYNC_WORKER_STATE_IDLE) {
         s->state = SYNC_STATE_CHECK_WORKER;

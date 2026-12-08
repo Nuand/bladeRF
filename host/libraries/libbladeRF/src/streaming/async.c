@@ -124,6 +124,7 @@ int async_init_stream(struct bladerf_stream **stream,
     lstream->dev = dev;
     lstream->error_code = 0;
     lstream->drain_on_shutdown = false;
+    lstream->retiring = false;
     lstream->state = STREAM_IDLE;
     lstream->samples_per_buffer = samples_per_buffer;
     lstream->num_buffers = num_buffers;
@@ -209,6 +210,10 @@ int async_run_stream(struct bladerf_stream *stream, bladerf_channel_layout layou
     struct bladerf *dev = stream->dev;
 
     MUTEX_LOCK(&stream->lock);
+    if (stream->retiring) {
+        MUTEX_UNLOCK(&stream->lock);
+        return BLADERF_ERR_INVAL;
+    }
     stream->layout = layout;
     stream->error_code = 0;
     stream->state = STREAM_RUNNING;
@@ -236,7 +241,11 @@ int async_submit_stream_buffer(struct bladerf_stream *stream,
         if (timeout_ms != 0) {
             status = populate_abs_timeout(&deadline, timeout_ms);
         }
-        while (status == 0 && stream->state != STREAM_RUNNING) {
+        while (status == 0 && (stream->retiring || stream->state != STREAM_RUNNING)) {
+            if (stream->retiring) {
+                status = BLADERF_ERR_INVAL;
+                goto error;
+            }
             if (stream->error_code != 0) {
                 status = stream->error_code;
                 goto error;
