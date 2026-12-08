@@ -26,6 +26,7 @@ import os
 
 import cffi
 
+from functools import wraps
 from sys import platform
 from threading import RLock
 from time import monotonic
@@ -723,6 +724,14 @@ BLADERF_SERIAL_LENGTH = 33
 ###############################################################################
 
 
+def _with_gain_calibration_lock(method):
+    @wraps(method)
+    def locked(self, *args, **kwargs):
+        with self._gain_calibration_lock:
+            return method(self, *args, **kwargs)
+    return locked
+
+
 class BladeRF:
     """Python class for interacting with bladeRF boards.
 
@@ -734,6 +743,7 @@ class BladeRF:
     """
 
     def __init__(self, device_identifier=None, devinfo=None):
+        self._gain_calibration_lock = RLock()
         self._sync_config_locks = (RLock(), RLock())
         self._sync_configs = {}
         self._sync_active_lock = RLock()
@@ -753,6 +763,7 @@ class BladeRF:
 
     # Open, close, devinfo
 
+    @_with_gain_calibration_lock
     def open(self, device_identifier=None, devinfo=None):
         if self.is_open:
             self.close()
@@ -765,6 +776,7 @@ class BladeRF:
             ret = libbladeRF.bladerf_open(self.dev, ffi.NULL)
         _check_error(ret)
 
+    @_with_gain_calibration_lock
     def close(self):
         if self.is_open:
             libbladeRF.bladerf_close(self.dev[0])
@@ -904,6 +916,7 @@ class BladeRF:
 
     # Gain
 
+    @_with_gain_calibration_lock
     def set_gain(self, ch, gain):
         ret = libbladeRF.bladerf_set_gain(self._handle, ch, gain)
         _check_error(ret)
@@ -968,21 +981,25 @@ class BladeRF:
         _check_error(ret)
         return [ffi.string(stages_arr[i]).decode() for i in range(ret)]
 
+    @_with_gain_calibration_lock
     def load_gain_calibration(self, ch, cal_file_loc):
         ret = libbladeRF.bladerf_load_gain_calibration(
             self._handle, ch, os.fsencode(cal_file_loc))
         _check_error(ret)
 
+    @_with_gain_calibration_lock
     def print_gain_calibration(self, ch, with_entries=False):
         ret = libbladeRF.bladerf_print_gain_calibration(
             self._handle, ch, bool(with_entries))
         _check_error(ret)
 
+    @_with_gain_calibration_lock
     def enable_gain_calibration(self, ch, enable=True):
         ret = libbladeRF.bladerf_enable_gain_calibration(
             self._handle, ch, bool(enable))
         _check_error(ret)
 
+    @_with_gain_calibration_lock
     def get_gain_calibration(self, ch):
         table = ffi.new("const struct bladerf_gain_cal_tbl **")
         ret = libbladeRF.bladerf_get_gain_calibration(self._handle, ch, table)
