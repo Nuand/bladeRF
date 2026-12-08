@@ -1631,7 +1631,7 @@ TEST_F(hil, scheduled_bursts) {
     }
 }
 
-TEST_F(hil, DISABLED_signed_rx_gain) {
+TEST_F(hil, signed_rx_gain) {
     for (auto *device : devices) {
         for (auto mode : {BLADERF_TUNING_MODE_HOST, BLADERF_TUNING_MODE_FPGA}) {
             ASSERT_EQ(0, bladerf_set_tuning_mode(device, mode));
@@ -1653,7 +1653,7 @@ TEST_F(hil, DISABLED_signed_rx_gain) {
     }
 }
 
-TEST_F(hil, DISABLED_tx_metadata_flags) {
+TEST_F(hil, tx_metadata_flags) {
     std::array<int16_t, 8192> zeros{};
     for (auto *device : devices) {
         for (const auto format : {BLADERF_FORMAT_SC16_Q11_META,
@@ -2069,6 +2069,13 @@ TEST(TEST_LIBBLADERF, interleaver) {
 TEST(TEST_LIBBLADERF, sync_timestamp_steps) {
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_SYNC_TS_REMAINING "\""));
 }
+TEST(TEST_LIBBLADERF, rx_loss_status) {
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_SYNC_TS_REMAINING "\" --rx-status"));
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_SYNC_TS_REMAINING "\" --rx-seek"));
+}
+TEST(TEST_LIBBLADERF, rx_hardware_status) {
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_SYNC_TS_REMAINING "\" --rx-hardware"));
+}
 #endif
 
 #ifdef BLADERF_TEST_RFIC_PORT
@@ -2080,6 +2087,24 @@ TEST(TEST_LIBBLADERF, rfic_port) {
 #ifdef BLADERF_TEST_LMS_DC
 TEST(TEST_LIBBLADERF, lms_dc) {
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_LMS_DC "\""));
+}
+TEST(TEST_LIBBLADERF, dc_calibration) {
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_LMS_DC "\" --calibration"));
+}
+#endif
+
+#ifdef BLADERF_TEST_RFIC_QUEUE
+TEST(TEST_LIBBLADERF, rfic_queue) {
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_RFIC_QUEUE "\""));
+}
+#endif
+
+#ifdef BLADERF_TEST_TUNING_MODE
+TEST(TEST_LIBBLADERF, tuning_mode) {
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_TUNING_MODE "\""));
+}
+TEST(TEST_LIBBLADERF, loopback_modes) {
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_TUNING_MODE "\" --loopbacks"));
 }
 #endif
 
