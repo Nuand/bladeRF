@@ -3736,6 +3736,12 @@ TEST(TEST_LIBBLADERF, calibration_route_retry) {
 
 #ifdef BLADERF_TEST_TUNING_MODES
 #ifdef BLADERF_TEST_DEVICE_CLEANUP
+TEST(TEST_LIBBLADERF, stream_timeout_lifetime)
+{
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_DEVICE_CLEANUP
+                             "\" --timeout-lifetime"));
+}
+
 TEST(TEST_LIBBLADERF, x2_enable_frequency) {
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_DEVICE_CLEANUP
                              "\" --x2-enable-frequency"));
