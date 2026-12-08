@@ -195,7 +195,7 @@ std::vector<std::pair<size_t, size_t>> burst_edges(
     return edges;
 }
 
-TEST(hil_capture, DISABLED_burst_fault_controls) {
+TEST(hil_capture, burst_fault_controls) {
     std::vector<int16_t> samples(2048 * 4);
     const int16_t tone[8] = {200, 0, 0, 200, -200, 0, 0, -200};
     for (size_t frame = 0; frame < 2048; ++frame) {
@@ -1293,7 +1293,7 @@ TEST_F(hil, active_rate_changes)
     }
 }
 
-TEST_F(hil, DISABLED_x2_flush_timestamps) {
+TEST_F(hil, x2_flush_timestamps) {
     std::array<int16_t, 128> zeros{};
     for (auto *device : devices) {
         ASSERT_EQ(0, bladerf_sync_config(device, BLADERF_TX_X2,
@@ -1313,7 +1313,7 @@ TEST_F(hil, DISABLED_x2_flush_timestamps) {
     }
 }
 
-TEST_F(hil, DISABLED_direction_isolation) {
+TEST_F(hil, direction_isolation) {
     for (size_t sender = 0; sender < devices.size(); ++sender) {
         const size_t receiver = 1 - sender;
         auto *rx = devices[receiver];
@@ -1707,6 +1707,49 @@ TEST_HDL_VERIFY(fx3_gpif_meta_tb, 16b00, -gENABLE_CHANNEL_0='0' -gENABLE_CHANNEL
 TEST_HDL_VERIFY(fx3_gpif_meta_tb, 16b01, -gENABLE_CHANNEL_0='0' -gENABLE_CHANNEL_1='1', 1000);
 TEST_HDL_VERIFY(fx3_gpif_meta_tb, 16b10, -gENABLE_CHANNEL_0='1' -gENABLE_CHANNEL_1='0', 1000);
 TEST_HDL_VERIFY(fx3_gpif_meta_tb, 16b11, -gENABLE_CHANNEL_0='1' -gENABLE_CHANNEL_1='1', 1000);
+
+TEST_HDL_VERIFY(fx3_gpif_meta_tb, queued10,
+    -gENABLE_CHANNEL_0='1' -gENABLE_CHANNEL_1='0'
+    -gTX_ZERO_TAIL=6 -gTX_TIMESTAMP_STEP=5000, 3000);
+TEST_HDL_VERIFY(fx3_gpif_meta_tb, queued01,
+    -gENABLE_CHANNEL_0='0' -gENABLE_CHANNEL_1='1'
+    -gTX_ZERO_TAIL=6 -gTX_TIMESTAMP_STEP=5000, 3000);
+TEST_HDL_VERIFY(fx3_gpif_meta_tb, queued11,
+    -gENABLE_CHANNEL_0='1' -gENABLE_CHANNEL_1='1'
+    -gTX_ZERO_TAIL=6 -gTX_TIMESTAMP_STEP=5000, 3000);
+
+TEST_HDL_VERIFY(fx3_gpif_meta_tb, contiguous10,
+    -gTX_ZERO_TAIL=1024 -gTX_TIMESTAMP_STEP=5000
+    -gTX_BLOCK_TIMESTAMP_STEP=2044 -gTX_ITERATION_PAUSE_US=100, 8000);
+TEST_HDL_VERIFY(fx3_gpif_meta_tb, contiguous01,
+    -gENABLE_CHANNEL_0=0 -gENABLE_CHANNEL_1=1 -gTX_ZERO_TAIL=1024
+    -gTX_TIMESTAMP_STEP=5000 -gTX_BLOCK_TIMESTAMP_STEP=2044
+    -gTX_ITERATION_PAUSE_US=100, 8000);
+TEST_HDL_VERIFY(fx3_gpif_meta_tb, contiguous11,
+    -gENABLE_CHANNEL_1=1 -gTX_ZERO_TAIL=1024 -gTX_TIMESTAMP_STEP=5000
+    -gTX_BLOCK_TIMESTAMP_STEP=1022 -gTX_ITERATION_PAUSE_US=100, 6000);
+TEST_HDL_VERIFY(fx3_gpif_meta_tb, contiguous11_period4,
+    -gENABLE_CHANNEL_1=1 -gTX_ZERO_TAIL=1024 -gTX_TIMESTAMP_STEP=5000
+    -gTX_BLOCK_TIMESTAMP_STEP=2044 -gTX_ITERATION_PAUSE_US=100
+    -gDAC_REQUEST_PERIOD=4, 8000);
+TEST_HDL_VERIFY(fx3_gpif_meta_tb, drained11,
+    -gENABLE_CHANNEL_1=1 -gTX_ZERO_TAIL=1024 -gTX_TIMESTAMP_STEP=5000
+    -gTX_BLOCK_TIMESTAMP_STEP=1022, 8000);
+TEST_HDL_VERIFY(fx3_gpif_meta_tb, drained11_period4,
+    -gENABLE_CHANNEL_1=1 -gTX_ZERO_TAIL=1024 -gTX_TIMESTAMP_STEP=5000
+    -gTX_BLOCK_TIMESTAMP_STEP=2044 -gDAC_REQUEST_PERIOD=4, 8000);
+TEST_HDL_VERIFY(fx3_gpif_meta_tb, prime11,
+    -gENABLE_CHANNEL_1=1 -gTX_ZERO_TAIL=6 -gTX_TIMESTAMP_STEP=5000
+    -gTX_START_TIMESTAMP=0, 4000);
+TEST_HDL_VERIFY(fx3_gpif_meta_tb, prime11_period4,
+    -gENABLE_CHANNEL_1=1 -gTX_ZERO_TAIL=6 -gTX_TIMESTAMP_STEP=5000
+    -gTX_START_TIMESTAMP=0 -gDAC_REQUEST_PERIOD=4, 6000);
+TEST_HDL_VERIFY(fx3_gpif_meta_tb, odd11,
+    -gENABLE_CHANNEL_1=1 -gTX_ZERO_TAIL=6 -gTX_TIMESTAMP_STEP=5000
+    -gTX_START_TIMESTAMP=401, 3000);
+TEST_HDL_VERIFY(fx3_gpif_meta_tb, odd11_period4,
+    -gENABLE_CHANNEL_1=1 -gTX_ZERO_TAIL=6 -gTX_TIMESTAMP_STEP=5000
+    -gTX_START_TIMESTAMP=401 -gDAC_REQUEST_PERIOD=4, 6000);
 
 TEST_HDL_VERIFY(loopback_tb, 16b00, -gENABLE_CHANNEL_0='0' -gENABLE_CHANNEL_1='0', 1300);
 TEST_HDL_VERIFY(loopback_tb, 16b01, -gENABLE_CHANNEL_0='0' -gENABLE_CHANNEL_1='1', 1300);
