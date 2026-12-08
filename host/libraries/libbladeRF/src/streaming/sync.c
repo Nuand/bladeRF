@@ -444,7 +444,8 @@ int sync_prime_stream(struct bladerf_sync *sync, unsigned int timeout_ms)
 /* Returns # of timestamps (or time steps) left in a message */
 static inline unsigned int ts_remaining(struct bladerf_sync *s)
 {
-    size_t ret = s->meta.samples_per_msg / s->meta.samples_per_ts - s->meta.curr_msg_off;
+    size_t ret = (s->meta.samples_per_msg - s->meta.curr_msg_off) /
+                 s->meta.samples_per_ts;
     assert(ret <= UINT_MAX);
 
     return (unsigned int) ret;
