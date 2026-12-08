@@ -182,7 +182,7 @@ begin
         constant BLOCK_SIZE     : natural := GPIF_BUF_SIZE_SS;
         variable count          : natural := START_COUNT;
         variable cycle          : natural := 0;
-        variable timestamp_cntr : natural := 400;
+        variable timestamp_cntr : natural := tx_start_timestamp;
         variable header_len     : natural := 0;
         variable data_out       : std_logic_vector(31 downto 0);
         variable req_time       : time;
@@ -226,7 +226,16 @@ begin
                                 data_out := x"00000000";
                             when 2 =>
                                 data_out(31 downto 0) := std_logic_vector(to_signed(timestamp_cntr, 32));
-                                if (j = BLOCKS_PER_ITERATION) then
+                                if tx_timestamp_step > 0 then
+                                    if tx_block_timestamp_step > 0 and
+                                       j < BLOCKS_PER_ITERATION then
+                                        timestamp_cntr := timestamp_cntr +
+                                                          tx_block_timestamp_step;
+                                    else
+                                        timestamp_cntr := timestamp_cntr +
+                                                          tx_timestamp_step;
+                                    end if;
+                                elsif (j = BLOCKS_PER_ITERATION) then
                                    timestamp_cntr := timestamp_cntr + TIME_BETWEEN_ITERATIONS;
                                 else
                                    timestamp_cntr := timestamp_cntr + 254;
@@ -262,6 +271,17 @@ begin
                         fx3_gpif <= std_logic_vector(to_unsigned(j, 8)) & data_out(23 downto 0);
                         tx_data  <= std_logic_vector(to_unsigned(j, 8)) & data_out(23 downto 0);
                     end if;
+                    if tx_zero_tail > 0 and
+                       (tx_block_timestamp_step = 0 or
+                        j = BLOCKS_PER_ITERATION) and
+                       i > BLOCK_SIZE - header_len - tx_zero_tail then
+                        fx3_gpif <= (others => '0');
+                        tx_data <= (others => '0');
+                    end if;
+                    if tx_start_timestamp = 0 and k = 1 and j = 1 then
+                        fx3_gpif <= (others => '0');
+                        tx_data <= (others => '0');
+                    end if;
                     wait until rising_edge( fx3_pclk );
 
                     cycle := cycle + 1;
@@ -273,11 +293,16 @@ begin
 
                 fx3_gpif <= (others =>'Z');
                 nop(fx3_pclk, 10);
+                if tx_start_timestamp = 0 and k = 1 and j = 1 then
+                    wait for 800 us;
+                end if;
             end loop;
 
-            wait for 1.5 ms;
-            dma_tx_enable <= '0';
-            wait for 10 us;
+            wait for tx_iteration_pause_us * 1 us;
+            if tx_timestamp_step = 0 then
+                dma_tx_enable <= '0';
+                wait for 10 us;
+            end if;
         end loop;
 
        report "Done with TX sample stream";

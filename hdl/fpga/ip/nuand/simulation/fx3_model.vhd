@@ -43,6 +43,11 @@ entity fx3_model is
     fx3_tx_meta_en      :   in      std_logic;
     eight_bit_mode_en   :   in      std_logic := '0';
     packed_mode_en      :   in      std_logic := '0';
+    tx_zero_tail        :   in      natural := 0;
+    tx_timestamp_step   :   in      natural := 0;
+    tx_block_timestamp_step : in    natural := 0;
+    tx_iteration_pause_us : in      natural := 1500;
+    tx_start_timestamp  :   in      natural := 400;
     done                :   out     boolean
   );
 end entity ; -- fx3_model

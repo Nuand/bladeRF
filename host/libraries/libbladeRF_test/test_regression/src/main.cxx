@@ -158,6 +158,72 @@ size_t phase_slips(const std::vector<int16_t> &samples, int lane) {
     return errors;
 }
 
+std::vector<std::pair<size_t, size_t>> burst_edges(
+    const std::vector<int16_t> &samples, int lane) {
+    const size_t frames = samples.size() / 4;
+    std::vector<double> envelope(frames);
+    double total = 0;
+    for (size_t frame = 0; frame < frames; ++frame) {
+        const double i = samples[frame * 4 + lane * 2];
+        const double q = samples[frame * 4 + lane * 2 + 1];
+        total += i * i + q * q;
+        if (frame >= 16) {
+            const double old_i = samples[(frame - 16) * 4 + lane * 2];
+            const double old_q = samples[(frame - 16) * 4 + lane * 2 + 1];
+            total -= old_i * old_i + old_q * old_q;
+        }
+        envelope[frame] = total / 16;
+    }
+    auto sorted = envelope;
+    const size_t quantile = frames * 999 / 1000;
+    std::nth_element(sorted.begin(), sorted.begin() + quantile, sorted.end());
+    const double threshold = std::max(sorted[quantile] / 2,
+                                      2048.0 * 2048 * 1e-6 / 2);
+    std::vector<std::pair<size_t, size_t>> edges;
+    size_t start = 0;
+    bool active = false;
+    for (size_t frame = 0; frame <= frames; ++frame) {
+        const bool on = frame < frames && envelope[frame] > threshold;
+        if (on && !active) {
+            start = frame;
+        }
+        if (!on && active && frame - start >= 32) {
+            edges.emplace_back(start, frame);
+        }
+        active = on;
+    }
+    return edges;
+}
+
+TEST(hil_capture, DISABLED_burst_fault_controls) {
+    std::vector<int16_t> samples(2048 * 4);
+    const int16_t tone[8] = {200, 0, 0, 200, -200, 0, 0, -200};
+    for (size_t frame = 0; frame < 2048; ++frame) {
+        if (frame >= 256 && frame < 1344 && (frame - 256) % 512 < 64) {
+            samples[frame * 4] = tone[(frame % 4) * 2];
+            samples[frame * 4 + 1] = tone[(frame % 4) * 2 + 1];
+        }
+    }
+    const auto edges = burst_edges(samples, 0);
+    ASSERT_EQ(3u, edges.size());
+    for (const auto &edge : edges) {
+        EXPECT_NEAR(64, edge.second - edge.first, 1);
+    }
+    std::fill(samples.begin() + 768 * 4, samples.begin() + 832 * 4, 0);
+    EXPECT_EQ(2u, burst_edges(samples, 0).size());
+    std::copy(samples.begin() + 256 * 4, samples.begin() + 320 * 4,
+              samples.begin() + 1536 * 4);
+    const auto displaced = burst_edges(samples, 0);
+    ASSERT_EQ(3u, displaced.size());
+    EXPECT_NE(512u, displaced[1].first - displaced[0].first);
+    EXPECT_NE(512u, displaced[2].first - displaced[1].first);
+    std::copy(samples.begin() + 256 * 4, samples.begin() + 320 * 4,
+              samples.begin() + 320 * 4);
+    const auto widened = burst_edges(samples, 0);
+    ASSERT_EQ(3u, widened.size());
+    EXPECT_NEAR(128, widened[0].second - widened[0].first, 1);
+}
+
 TEST(hil_capture, phase_fault_controls) {
     std::vector<int16_t> samples(4096 * 4);
     const int16_t tone[8] = {200, 0, 0, 200, -200, 0, 0, -200};
@@ -953,6 +1019,103 @@ TEST_F(hil, tx_now_continuity) {
     }
 }
 
+TEST_F(hil, DISABLED_scheduled_bursts) {
+    const int16_t tone[8] = {2047, 0, 0, 2047, -2047, 0, 0, -2047};
+    for (size_t sender = 0; sender < devices.size(); ++sender) {
+        const size_t receiver = 1 - sender;
+        auto *tx = devices[sender];
+        auto *rx = devices[receiver];
+        for (bool mimo : {false, true}) {
+            for (int lane = 0; lane < 2; ++lane) {
+                SCOPED_TRACE("sender=" + std::to_string(sender) +
+                             " lane=" + std::to_string(lane) +
+                             " mimo=" + std::to_string(mimo));
+                configure(tx, 5000000);
+                ASSERT_FALSE(HasFatalFailure());
+                configure(rx, 5000000);
+                ASSERT_FALSE(HasFatalFailure());
+                ASSERT_EQ(0, bladerf_sync_config(rx, BLADERF_RX_X2,
+                             BLADERF_FORMAT_SC16_Q11_META, 64, 8192, 8, 3000));
+                bladerf_channel_layout layout = BLADERF_TX_X1;
+                unsigned channels = 1;
+                if (mimo) {
+                    layout = BLADERF_TX_X2;
+                    channels = 2;
+                }
+                ASSERT_EQ(0, bladerf_sync_config(tx, layout,
+                             BLADERF_FORMAT_SC16_Q11_META, 64, 8192, 8, 3000));
+                ASSERT_EQ(0, bladerf_enable_module(rx, BLADERF_CHANNEL_RX(0), true));
+                ASSERT_EQ(0, bladerf_enable_module(rx, BLADERF_CHANNEL_RX(1), true));
+                ASSERT_EQ(0, bladerf_enable_module(tx, BLADERF_CHANNEL_TX(lane), true));
+                if (mimo) {
+                    ASSERT_EQ(0, bladerf_enable_module(tx,
+                                 BLADERF_CHANNEL_TX(1 - lane), true));
+                }
+                tx_samples.assign((8192 + 2) * channels * 2, 0);
+                unsigned tx_lane = 0;
+                if (mimo) {
+                    tx_lane = lane;
+                }
+                for (size_t frame = 0; frame < 8192; ++frame) {
+                    tx_samples[(frame * channels + tx_lane) * 2] = tone[(frame % 4) * 2];
+                    tx_samples[(frame * channels + tx_lane) * 2 + 1] = tone[(frame % 4) * 2 + 1];
+                }
+                std::array<int16_t, 8> zeros{};
+                bladerf_metadata idle{};
+                idle.flags = BLADERF_META_FLAG_TX_NOW |
+                             BLADERF_META_FLAG_TX_BURST_START |
+                             BLADERF_META_FLAG_TX_BURST_END;
+                ASSERT_EQ(0, bladerf_sync_tx(tx, zeros.data(), channels * 2,
+                                             &idle, 3000));
+                uint64_t start;
+                ASSERT_EQ(0, bladerf_get_timestamp(tx, BLADERF_TX, &start));
+                start += 500000;
+                tx_status = 0;
+                transmitter = std::thread([this, tx, start] {
+                    for (unsigned burst = 0; burst < 10; ++burst) {
+                        bladerf_metadata meta{};
+                        meta.timestamp = start + burst * 50000;
+                        meta.flags = BLADERF_META_FLAG_TX_BURST_START |
+                                     BLADERF_META_FLAG_TX_BURST_END;
+                        const int result = bladerf_sync_tx(tx, tx_samples.data(),
+                                              tx_samples.size() / 2, &meta, 3000);
+                        if (result != 0) {
+                            tx_status = result;
+                            break;
+                        }
+                    }
+                });
+                std::vector<int16_t> samples;
+                uint64_t next = 0;
+                for (unsigned block = 0; block < 16; ++block) {
+                    bladerf_metadata meta{};
+                    meta.flags = BLADERF_META_FLAG_RX_NOW;
+                    const auto data = capture(receiver, 65536, &meta);
+                    ASSERT_FALSE(data.empty());
+                    if (block > 0) {
+                        EXPECT_EQ(next, meta.timestamp);
+                    }
+                    next = meta.timestamp + 65536;
+                    samples.insert(samples.end(), data.begin(), data.end());
+                }
+                stop_tx();
+                const auto edges = burst_edges(samples, lane);
+                ASSERT_EQ(10u, edges.size()) << "sender=" << sender
+                                             << " lane=" << lane
+                                             << " mimo=" << mimo;
+                for (size_t index = 0; index < edges.size(); ++index) {
+                    EXPECT_NEAR(8192, edges[index].second - edges[index].first, 16);
+                    EXPECT_NEAR(index * 50000,
+                                edges[index].first - edges[0].first, 16);
+                }
+                ASSERT_GT(edges[0].second - edges[0].first, 128u);
+                EXPECT_GT(power(samples, lane, edges[0].first + 64,
+                                edges[0].second - edges[0].first - 128), -60);
+            }
+        }
+    }
+}
+
 TEST_F(hil, stream_reuse) {
     std::array<int16_t, 8192> zeros{};
     for (auto *device : devices) {
@@ -1126,6 +1289,59 @@ TEST_F(hil, active_rate_changes)
         }
         EXPECT_GT(power(recovered, 0), -60);
         EXPECT_GT(power(recovered, 1), -60);
+        stop_tx();
+    }
+}
+
+TEST_F(hil, DISABLED_x2_flush_timestamps) {
+    std::array<int16_t, 128> zeros{};
+    for (auto *device : devices) {
+        ASSERT_EQ(0, bladerf_sync_config(device, BLADERF_TX_X2,
+                     BLADERF_FORMAT_SC16_Q11_META, 16, 8192, 8, 3000));
+        ASSERT_EQ(0, bladerf_enable_module(device, BLADERF_CHANNEL_TX(0), true));
+        ASSERT_EQ(0, bladerf_enable_module(device, BLADERF_CHANNEL_TX(1), true));
+        bladerf_metadata meta{};
+        ASSERT_EQ(0, bladerf_get_timestamp(device, BLADERF_TX, &meta.timestamp));
+        meta.timestamp += 1000000;
+        meta.flags = BLADERF_META_FLAG_TX_BURST_START |
+                     BLADERF_META_FLAG_TX_BURST_END;
+        ASSERT_EQ(0, bladerf_sync_tx(device, zeros.data(), 64, &meta, 3000));
+        meta.timestamp += 6000;
+        EXPECT_EQ(0, bladerf_sync_tx(device, zeros.data(), 64, &meta, 3000));
+        ASSERT_EQ(0, bladerf_enable_module(device, BLADERF_CHANNEL_TX(0), false));
+        ASSERT_EQ(0, bladerf_enable_module(device, BLADERF_CHANNEL_TX(1), false));
+    }
+}
+
+TEST_F(hil, DISABLED_direction_isolation) {
+    for (size_t sender = 0; sender < devices.size(); ++sender) {
+        const size_t receiver = 1 - sender;
+        auto *rx = devices[receiver];
+        configure(devices[sender], 2000000);
+        ASSERT_FALSE(HasFatalFailure());
+        configure(rx, 2000000);
+        ASSERT_FALSE(HasFatalFailure());
+        ASSERT_EQ(0, bladerf_sync_config(rx, BLADERF_RX_X2,
+                     BLADERF_FORMAT_SC16_Q11_META, 32, 8192, 8, 3000));
+        start_tx(sender, -1);
+        ASSERT_FALSE(HasFatalFailure());
+        ASSERT_EQ(0, bladerf_enable_module(rx, BLADERF_CHANNEL_RX(0), true));
+        ASSERT_EQ(0, bladerf_enable_module(rx, BLADERF_CHANNEL_RX(1), true));
+        bladerf_metadata meta{};
+        meta.flags = BLADERF_META_FLAG_RX_NOW;
+        ASSERT_FALSE(capture(receiver, 32768, &meta).empty());
+        ASSERT_EQ(0, bladerf_sync_config(rx, BLADERF_TX_X1,
+                     BLADERF_FORMAT_SC16_Q11_META, 16, 8192, 8, 3000));
+        ASSERT_EQ(0, bladerf_enable_module(rx, BLADERF_CHANNEL_TX(0), true));
+        ASSERT_EQ(0, bladerf_enable_module(rx, BLADERF_CHANNEL_TX(0), false));
+        for (unsigned block = 0; block < 8; ++block) {
+            meta = {};
+            meta.flags = BLADERF_META_FLAG_RX_NOW;
+            const auto samples = capture(receiver, 32768, &meta);
+            ASSERT_FALSE(samples.empty());
+            EXPECT_GT(power(samples, 0), -60);
+            EXPECT_GT(power(samples, 1), -60);
+        }
         stop_tx();
     }
 }
@@ -1307,6 +1523,7 @@ TEST(TEST_LIBBLADERF, digital_loopback) {
             command = "./output/libbladeRF_test_digital_loopback -c 20000000";
             command += " -b " + sample_formats[i];
             command += " -l " + loopback_modes[j];
+
             std::cout << command << std::endl;
             status = std::system(command.c_str());
             ASSERT_EQ(0, status);

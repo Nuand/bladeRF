@@ -41,7 +41,13 @@ entity fx3_gpif_meta_tb is
         FIFO_READER_READ_THROTTLE   : natural := 0;
 
         ENABLE_CHANNEL_0            : std_logic := '1';
-        ENABLE_CHANNEL_1            : std_logic := '0'
+        ENABLE_CHANNEL_1            : std_logic := '0';
+        TX_ZERO_TAIL                : natural := 0;
+        TX_TIMESTAMP_STEP           : natural := 0;
+        TX_BLOCK_TIMESTAMP_STEP     : natural := 0;
+        TX_ITERATION_PAUSE_US        : natural := 1500;
+        DAC_REQUEST_PERIOD          : positive := 2;
+        TX_START_TIMESTAMP          : natural := 400
     );
 end entity;
 
@@ -238,6 +244,8 @@ begin
     fx3_control.usb_speed   <= '0';
     fx3_control.meta_enable <= '1';
     fx3_control.packet      <= '0';
+    fx3_control.tx_enable   <= dma_tx_enable;
+    fx3_control.rx_enable   <= dma_rx_enable;
 
     U_pkt_gen : entity nuand.rx_packet_generator
         port map(
@@ -293,6 +301,11 @@ begin
             fx3_rx_meta_en      => meta_en_rx,
             fx3_tx_en           => '1',
             fx3_tx_meta_en      => meta_en_tx,
+            tx_zero_tail        => TX_ZERO_TAIL,
+            tx_timestamp_step   => TX_TIMESTAMP_STEP,
+            tx_block_timestamp_step => TX_BLOCK_TIMESTAMP_STEP,
+            tx_iteration_pause_us => TX_ITERATION_PAUSE_US,
+            tx_start_timestamp  => TX_START_TIMESTAMP,
             done                => done
         );
 
@@ -450,20 +463,23 @@ begin
 
     gen_dac_controls : if( NUM_MIMO_STREAMS > 1 ) generate
         -- The TX side of the AD9361 HDL is a FIFO pull interface
-        -- that expects a readahead FIFO. It toggles the data request
-        -- signal every other cycle. This behavior is mimicked here.
+        -- that expects a readahead FIFO.
         process( tx_clock, sys_rst )
+            variable request_count : natural := 0;
         begin
             if( sys_rst = '1' ) then
+                request_count := 0;
                 dac_controls <= (
                     0 => (enable => ENABLE_CHANNEL_0, data_req => '1'),
                     1 => (enable => ENABLE_CHANNEL_1, data_req => '1')
                 );
             elsif( rising_edge(tx_clock) ) then
+                request_count := (request_count + 1) mod DAC_REQUEST_PERIOD;
                 for i in dac_controls'range loop
-                    dac_controls(i) <= (
-                        enable   =>     dac_controls(i).enable,
-                        data_req => not dac_controls(i).data_req );
+                    dac_controls(i).data_req <= '0';
+                    if request_count = 0 then
+                        dac_controls(i).data_req <= '1';
+                    end if;
                 end loop;
             end if;
         end process;
@@ -636,6 +652,7 @@ begin
     --
     -- Tx Sample Check
     --
+    tx_sample_start_check_legacy : if TX_TIMESTAMP_STEP = 0 generate
     tx_sample_start_check: process
         type time_state_t is (
             WAIT_FOR_HEADER_TIMESTAMP,
@@ -682,6 +699,7 @@ begin
                 state := WAIT_FOR_HEADER_TIMESTAMP;
         end case;
     end process tx_sample_start_check;
+    end generate;
 
     look_for_dropped_tx_samples : process(tx_clock) is
         constant HEADER_LEN               : integer := 4; -- In clk cycles
@@ -701,6 +719,18 @@ begin
                 valid_sample_count := valid_sample_count + 1;
                 expected_sample_i := iq_value;
                 expected_sample_q := to_signed(current_message_count, 8) & (iq_value(7 downto 0) + 1);
+
+                if (TX_ZERO_TAIL > 0 and
+                    (TX_BLOCK_TIMESTAMP_STEP = 0 or
+                     current_message_count = MESSAGES_PER_ITERATION) and
+                    (valid_sample_count - 1) mod
+                        (GPIF_BUF_SIZE_SS - HEADER_LEN) >=
+                        GPIF_BUF_SIZE_SS - HEADER_LEN - TX_ZERO_TAIL) or
+                   (TX_START_TIMESTAMP = 0 and
+                    valid_sample_count <= GPIF_BUF_SIZE_SS - HEADER_LEN) then
+                    expected_sample_i := (others => '0');
+                    expected_sample_q := (others => '0');
+                end if;
 
                 assert(dac_streams(i).data_i = expected_sample_i)
                     report "dac_streams("&to_string(i)&").data_i: " & to_hstring(dac_streams(i).data_i) & " | " &
@@ -726,6 +756,144 @@ begin
             end if;
         end loop;
     end process look_for_dropped_tx_samples;
+
+    quiet_dac_check : if TX_ZERO_TAIL > 0 generate
+        process(tx_clock)
+            constant MESSAGES_PER_ITERATION : natural := 3;
+            variable held : sample_streams_t(dac_streams'range) := (others => ZERO_SAMPLE);
+            variable quiet_requests : natural := 0;
+            variable samples_seen : natural := 0;
+            variable queued_gaps : natural := 0;
+            variable drained_gaps : natural := 0;
+            variable first_timestamp : unsigned(tx_timestamp'range);
+            variable sample_valid : std_logic;
+            variable primed_empty : boolean := false;
+            variable message_count : natural;
+            variable expected_timestamp : unsigned(tx_timestamp'range);
+        begin
+            if rising_edge(tx_clock) then
+                sample_valid := '0';
+                for i in dac_streams'range loop
+                    sample_valid := sample_valid or dac_streams(i).data_v;
+                end loop;
+                if sample_valid = '1' then
+                    quiet_requests := 0;
+                    if TX_TIMESTAMP_STEP > 0 and
+                       samples_seen mod (GPIF_BUF_SIZE_SS - 4) = 0 then
+                        if samples_seen = 0 and TX_START_TIMESTAMP /= 0 then
+                            first_timestamp := tx_timestamp;
+                            assert tx_timestamp >= TX_START_TIMESTAMP and
+                                   tx_timestamp <= TX_START_TIMESTAMP + 1
+                                report "Scheduled payload started at the wrong timestamp"
+                                severity failure;
+                        end if;
+                        if TX_START_TIMESTAMP = 0 and
+                           samples_seen = GPIF_BUF_SIZE_SS - 4 then
+                            assert primed_empty
+                                report "NOW prime did not drain both FIFOs"
+                                severity failure;
+                            first_timestamp := tx_timestamp - TX_TIMESTAMP_STEP;
+                            assert tx_timestamp >= TX_TIMESTAMP_STEP and
+                                   tx_timestamp <= TX_TIMESTAMP_STEP + 1
+                                report "First payload after NOW prime started early"
+                                severity failure;
+                        end if;
+                        if samples_seen > 0 or TX_START_TIMESTAMP /= 0 then
+                            message_count := samples_seen /
+                                             (GPIF_BUF_SIZE_SS - 4);
+                            expected_timestamp := first_timestamp +
+                                message_count * TX_TIMESTAMP_STEP;
+                            if TX_BLOCK_TIMESTAMP_STEP > 0 then
+                                expected_timestamp := first_timestamp +
+                                    (message_count / MESSAGES_PER_ITERATION) *
+                                    ((MESSAGES_PER_ITERATION - 1) *
+                                        TX_BLOCK_TIMESTAMP_STEP +
+                                        TX_TIMESTAMP_STEP) +
+                                    (message_count mod MESSAGES_PER_ITERATION) *
+                                        TX_BLOCK_TIMESTAMP_STEP;
+                            end if;
+                            assert tx_timestamp = expected_timestamp
+                                report "Scheduled payload timestamp " &
+                                    to_string(to_integer(tx_timestamp)) &
+                                    " differs from " &
+                                    to_string(to_integer(expected_timestamp))
+                                severity failure;
+                        end if;
+                        report "Scheduled payload at timestamp " &
+                               to_string(to_integer(tx_timestamp)) &
+                               ", samples completed=" & to_string(samples_seen);
+                    end if;
+                    for i in dac_streams'range loop
+                        if dac_streams(i).data_v = '1' then
+                            held(i) := dac_streams(i);
+                            samples_seen := samples_seen + 1;
+                        end if;
+                    end loop;
+                elsif dac_controls(0).data_req = '1' then
+                    quiet_requests := quiet_requests + 1;
+                    if quiet_requests = 8 and samples_seen > 0 and
+                       tx_sample_fifo.wempty = '0' and
+                       fx3_control.tx_enable = '1' then
+                        queued_gaps := queued_gaps + 1;
+                        report "Queued scheduled gap at timestamp " &
+                               to_string(to_integer(tx_timestamp)) &
+                               ", samples completed=" & to_string(samples_seen) &
+                               ", held I=" & to_string(to_integer(held(0).data_i)) &
+                               " Q=" & to_string(to_integer(held(0).data_q));
+                    end if;
+                    if quiet_requests = 8 and samples_seen > 0 and
+                       tx_sample_fifo.wempty = '1' and
+                       tx_meta_fifo.wempty = '1' then
+                        drained_gaps := drained_gaps + 1;
+                        report "Drained scheduled gap at timestamp " &
+                               to_string(to_integer(tx_timestamp));
+                    end if;
+                end if;
+                if TX_START_TIMESTAMP = 0 and
+                   samples_seen = GPIF_BUF_SIZE_SS - 4 and
+                   tx_sample_fifo.wempty = '1' and
+                   tx_meta_fifo.wempty = '1' then
+                    primed_empty := true;
+                end if;
+                if now > DAC_REQUEST_PERIOD * 1 ms and
+                   (TX_START_TIMESTAMP /= 0 or now > 3 ms) and
+                   (TX_BLOCK_TIMESTAMP_STEP = 0 or now > 5 ms) then
+                    assert samples_seen > 0
+                        report "No scheduled DAC samples were exercised"
+                        severity failure;
+                    if TX_TIMESTAMP_STEP > 0 then
+                        if TX_BLOCK_TIMESTAMP_STEP > 0 and
+                           TX_ITERATION_PAUSE_US >= 1500 then
+                            assert drained_gaps > 0 and
+                                   queued_gaps + drained_gaps >= 2
+                                report "No drained scheduled gap was exercised"
+                                severity failure;
+                        else
+                            assert queued_gaps >= 2
+                                report "No scheduled gap with queued " &
+                                       "payload was exercised"
+                                severity failure;
+                        end if;
+                        assert samples_seen >= 2 * (GPIF_BUF_SIZE_SS - 4)
+                            report "Scheduled payloads did not complete"
+                            severity failure;
+                    end if;
+                end if;
+                if quiet_requests >= 8 and fx3_control.tx_enable = '1' then
+                    for i in dac_streams'range loop
+                        assert held(i).data_i = 0 and held(i).data_q = 0
+                            report "DAC held a nonzero sample during a scheduled gap"
+                            severity failure;
+                    end loop;
+                    if TX_TIMESTAMP_STEP > 0 and samples_seen > 0 then
+                        assert samples_seen mod (GPIF_BUF_SIZE_SS - 4) = 0
+                            report "Scheduled payload sample count is incorrect"
+                            severity failure;
+                    end if;
+                end if;
+            end if;
+        end process;
+    end generate;
 
     --
     -- Rx Sample Check
