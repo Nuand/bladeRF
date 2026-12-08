@@ -90,11 +90,15 @@ EOF
     windows_headers)
         "${BLADERF_TEST_MINGW_CC:-x86_64-w64-mingw32-gcc}" \
             -Wall -Wextra -Werror -DNUAND_MODIFICATIONS=1 \
+            -I "$COMPONENT_ROOT/host/common/include" \
             -I "$COMPONENT_ROOT/host/libraries/libbladeRF/include" \
             -I "${BLADERF_TEST_AD936X_DIR:?Set the generated AD9361 header directory}" \
             -fsyntax-only -x c - <<'EOF'
 #include <libbladeRF.h>
 #include <ad9361.h>
+#include "thread.h"
+_Static_assert(THREAD_TIMEOUT == ERROR_TIMEOUT,
+               "SleepConditionVariableCS reports ERROR_TIMEOUT");
 int main(void) { return NUM_TX_CLOCKS == 0; }
 EOF
         exit
