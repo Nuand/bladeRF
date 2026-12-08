@@ -3703,7 +3703,7 @@ TEST(TEST_LIBBLADERF, device_cleanup) {
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_DEVICE_CLEANUP "\" --calibration-bounds"));
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_DEVICE_CLEANUP "\" --bootloader"));
 #ifdef BLADERF_TEST_USB_BOOTLOADER
-    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_DEVICE_CLEANUP "\" --bootloader-usb"));
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_DEVICE_CLEANUP "\" --bootloader-stage"));
 #endif
 #ifdef BLADERF_TEST_CLOSE
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_CLOSE "\" --fpga-reload-failure"));

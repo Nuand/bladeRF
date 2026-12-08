@@ -1069,8 +1069,8 @@ int main(int argc, char **argv)
         return failures != 0;
     }
 #ifdef ENABLE_BACKEND_USB
-    bool check_stage = argc == 2 && strcmp(argv[1], "--bootloader-stage") == 0;
-    if (check_stage || (argc == 2 && strcmp(argv[1], "--bootloader-usb") == 0)) {
+    if (argc == 2 && (strcmp(argv[1], "--bootloader-stage") == 0 ||
+                     strcmp(argv[1], "--bootloader-usb") == 0)) {
         const struct backend_fns *backends[] = {
             &backend_fns_usb, &backend_fns_usb_legacy};
         const struct {
@@ -1116,18 +1116,16 @@ int main(int argc, char **argv)
                 bool failed = status != expected || settings != 1 ||
                     jumps != (setting_error == 0) || wrong_order != 0;
                 bool invalidated = dev->invalidated;
-                if (check_stage && !cases[i].invalidate) {
+                if (!cases[i].invalidate) {
                     failed |= bladerf_device_speed(dev) != BLADERF_DEVICE_SPEED_SUPER;
                 }
                 setting_error = 0;
                 close_io = 0;
                 bladerf_close(dev);
                 failed |= departed_io != 0 || usb_closed != 1;
-                if (check_stage) {
-                    failed |= invalidated != cases[i].invalidate ||
-                              settings != (cases[i].invalidate ? 1u : 2u) ||
-                              (close_io == 0) != cases[i].invalidate;
-                }
+                failed |= invalidated != cases[i].invalidate ||
+                          settings != (cases[i].invalidate ? 1u : 2u) ||
+                          (close_io == 0) != cases[i].invalidate;
                 if (failed) {
                     fprintf(stderr, "bootloader USB backend=%u prepare=%d command=%d "
                             "status=%d invalidated=%d settings=%u jumps=%u close=%u\n",
