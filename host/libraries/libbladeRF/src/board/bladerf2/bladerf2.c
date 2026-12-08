@@ -1312,7 +1312,7 @@ static int bladerf2_get_sample_rate(struct bladerf *dev,
     return bladerf2_get_applied_sample_rate(dev, ch, rate, &oversample_applied);
 }
 
-static int bladerf2_restore_tx_spdt(struct bladerf *dev)
+int bladerf2_restore_tx_spdt(struct bladerf *dev)
 {
     struct bladerf2_board_data *board_data = dev->board_data;
     uint32_t reg;

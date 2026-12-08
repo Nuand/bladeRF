@@ -665,13 +665,23 @@ static int _rfic_host_set_bandwidth(struct bladerf *dev,
     struct ad9361_rf_phy *phy              = board_data->phy;
     struct controller_fns const *rfic      = board_data->rfic;
     struct bladerf_range const *range      = NULL;
+    bladerf_bandwidth current;
     uint32_t tx_spdt;
     int restore_status;
     int status;
 
     CHECK_STATUS(dev->board->get_bandwidth_range(dev, ch, &range));
 
-    bandwidth = (unsigned int)clamp_to_range(range, bandwidth);
+    bandwidth =
+        ad9361_validate_rf_bw(phy, (uint32_t)clamp_to_range(range, bandwidth));
+    CHECK_STATUS(rfic->get_bandwidth(dev, ch, &current));
+    if (bandwidth == current && !phy->bandwidth_dirty) {
+        CHECK_STATUS(bladerf2_restore_tx_spdt(dev));
+        if (actual != NULL) {
+            *actual = current;
+        }
+        return 0;
+    }
 
     CHECK_STATUS(_rfic_host_set_tx_spdt(dev, 0, &tx_spdt));
     if (BLADERF_CHANNEL_IS_TX(ch)) {

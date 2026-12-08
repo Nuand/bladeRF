@@ -516,6 +516,7 @@ bool is_valid_fpga_size(struct bladerf *dev,
 bool is_valid_fw_size(size_t len);
 
 int bladerf2_sync_peer_port(struct bladerf *dev, bladerf_channel ch);
+int bladerf2_restore_tx_spdt(struct bladerf *dev);
 
 int bladerf2_get_tuning_modes(struct bladerf *dev);
 void bladerf2_invalidate_tuning_modes(struct bladerf *dev);
