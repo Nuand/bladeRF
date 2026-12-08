@@ -492,6 +492,7 @@ int main(int argc, char **argv)
         };
         struct bladerf2_board_data data = {
             .state = STATE_FIRMWARE_LOADED, .fpga_size = BLADERF_FPGA_A4,
+            .module_format = { (bladerf_format)-1, (bladerf_format)-1 },
         };
         struct bladerf dev = {
             .board = &board, .board_data = &data, .backend = &backend,

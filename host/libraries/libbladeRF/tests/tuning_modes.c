@@ -22,9 +22,11 @@
 /* Hardware-free tests of the production NIOS query and board selection paths.
  * Only the libusb bulk transaction and RFIC controllers are replaced. No discovery,
  * device open, or physical RF operation is performed. */
+#include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #define libusb_bulk_transfer mock_bulk_transfer
 #include "../src/backend/usb/libusb.c"
@@ -344,6 +346,103 @@ static int fake_load_fpga(struct bladerf *dev, const uint8_t *buf, size_t length
     return load_error;
 }
 
+static int config_notice[2], config_status;
+static pthread_t config_thread;
+
+static void *configure_during_reload(void *arg)
+{
+    struct bladerf *dev = arg;
+    int lock            = pthread_mutex_trylock(&dev->lock);
+    if (lock == EBUSY) {
+        REQUIRE(write(config_notice[1], "b", 1) == 1);
+    } else {
+        REQUIRE(lock == 0);
+        MUTEX_UNLOCK(&dev->lock);
+    }
+    config_status = bladerf_sync_config(
+        dev, BLADERF_RX_X1, BLADERF_FORMAT_SC16_Q11, 4, 4096, 2, 1000);
+    if (lock == 0) {
+        REQUIRE(write(config_notice[1], "d", 1) == 1);
+    }
+    return NULL;
+}
+
+static int pause_outgoing_controller(struct bladerf *dev)
+{
+    struct pollfd notice = { .fd = config_notice[0], .events = POLLIN };
+    REQUIRE(pthread_create(&config_thread, NULL, configure_during_reload,
+                           dev) == 0);
+    REQUIRE(poll(&notice, 1, 5000) == 1);
+    return 0;
+}
+
+static int read_zero(struct bladerf *dev, uint32_t *value)
+{
+    *value = 0;
+    return 0;
+}
+
+static int accept_format(struct bladerf *dev, uint32_t value)
+{
+    return 0;
+}
+
+static int init_idle_stream(struct bladerf_stream *stream, size_t transfers)
+{
+    return 0;
+}
+
+static void deinit_idle_stream(struct bladerf_stream *stream) {}
+
+static int stop_idle_stream(struct bladerf_stream *stream,
+                            void *buffer,
+                            size_t *length,
+                            unsigned int timeout,
+                            bool nonblock)
+{
+    REQUIRE(buffer == BLADERF_STREAM_SHUTDOWN);
+    return 0;
+}
+
+static void test_reload_stream_config(struct bladerf *dev)
+{
+    const struct controller_fns rfic = { .deinitialize =
+                                             pause_outgoing_controller };
+    const struct backend_fns backend = {
+        .load_fpga            = fake_load_fpga,
+        .config_gpio_read     = read_zero,
+        .config_gpio_write    = accept_format,
+        .rffe_control_read    = read_zero,
+        .init_stream          = init_idle_stream,
+        .deinit_stream        = deinit_idle_stream,
+        .submit_stream_buffer = stop_idle_stream,
+    };
+    struct bladerf2_board_data *bd = dev->board_data;
+    char image[]                   = "/tmp/bladerf-test-reload-XXXXXX";
+    size_t length;
+    bd->state     = STATE_INITIALIZED;
+    bd->fpga_size = BLADERF_FPGA_A9;
+    bd->rfic      = &rfic;
+    bd->msg_size  = USB_MSG_SIZE_SS;
+    dev->backend  = &backend;
+    REQUIRE(dev->board->get_fpga_bytes(dev, &length) == 0);
+    const int fd = mkstemp(image);
+    REQUIRE(fd >= 0 && ftruncate(fd, length) == 0 && close(fd) == 0);
+    REQUIRE(pipe(config_notice) == 0);
+    MUTEX_INIT(&bd->sync_admission[BLADERF_RX]);
+    load_error = BLADERF_ERR_TIMEOUT;
+    REQUIRE(bladerf_load_fpga(dev, image) == load_error && load_phase == 1);
+    REQUIRE(pthread_join(config_thread, NULL) == 0);
+    sync_deinit(&bd->sync[BLADERF_RX]);
+    MUTEX_DESTROY(&bd->sync_admission[BLADERF_RX]);
+    REQUIRE(unlink(image) == 0);
+    REQUIRE(close(config_notice[0]) == 0 && close(config_notice[1]) == 0);
+    printf("Programming callback reached, concurrent sync configuration "
+           "returned %d\n",
+           config_status);
+    REQUIRE(config_status == BLADERF_ERR_NOT_INIT);
+}
+
 static int fake_fpga_version(struct bladerf *dev, struct bladerf_version *version)
 {
     (void)dev;
@@ -373,7 +472,7 @@ static int stop_after_discovery(struct bladerf *dev, uint8_t addr, uint16_t data
     return BLADERF_ERR_IO;
 }
 
-static void test_reload(struct bladerf *dev)
+static void test_reload(struct bladerf *dev, bool configured)
 {
     struct bladerf2_board_data *bd = dev->board_data;
     struct backend_fns backend = backend_fns_usb;
@@ -399,6 +498,22 @@ static void test_reload(struct bladerf *dev)
     REQUIRE(dev->board->get_fpga_bytes(dev, &length) == 0);
     reply_success = true;
     reload_cleanup_expected = true;
+    if (configured) {
+        for (unsigned int dir = 0; dir < 2; ++dir) {
+            bd->module_format[dir] = BLADERF_FORMAT_SC16_Q11;
+            bd->state = STATE_INITIALIZED;
+            bd->rfic = &rfic_host_control;
+            bd->tuning_mode = BLADERF_TUNING_MODE_HOST;
+            bd->tuning_modes_state = TUNING_MODES_VALID;
+            reset_controllers();
+            int status = dev->board->load_fpga(dev, &image, length);
+            REQUIRE(load_phase == 0 && host_calls == 0 && fpga_calls == 0);
+            REQUIRE(status == BLADERF_ERR_INVAL && bd->state == STATE_INITIALIZED);
+            REQUIRE(bd->rfic == &rfic_host_control);
+            REQUIRE(bd->module_format[dir] == BLADERF_FORMAT_SC16_Q11);
+            bd->module_format[dir] = (bladerf_format)-1;
+        }
+    }
     for (owner = 0; owner < 2; ++owner) {
         for (i = 0; i < sizeof(masks) / sizeof(masks[0]); ++i) {
             /* Also cover a controller selected during partial initialization. */
@@ -470,7 +585,7 @@ static void test_reload(struct bladerf *dev)
     puts("PASS: FPGA reload releases the old controller before programming and refreshes support before new RFIC access; failed cleanup aborts replacement; failed loads/replies retain no permission");
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
     struct bladerf_lusb driver = {0};
     struct bladerf_usb usb = { .fn = &libusb_fns, .driver = &driver };
@@ -480,13 +595,20 @@ int main(void)
         .fpga_version = { .major = 0, .minor = 10, .patch = 1 } };
     struct bladerf dev = { .backend = &backend_fns_usb, .backend_data = &usb,
         .board = &bladerf2_board_fns, .board_data = &bd };
+    MUTEX_INIT(&dev.lock);
+    if (argc == 2 && strcmp(argv[1], "--reload-stream-config") == 0) {
+        test_reload_stream_config(&dev);
+        MUTEX_DESTROY(&dev.lock);
+        return 0;
+    }
     unsetenv("BLADERF_DEFAULT_TUNING_MODE");
     unsetenv("BLADERF_MICRO2_RX_SWITCHOVER_FREQ");
     bladerf_log_set_verbosity(BLADERF_LOG_LEVEL_CRITICAL);
     test_wire(&dev);
     test_advertised(&dev);
     test_readiness_and_legacy(&dev);
-    test_reload(&dev);
+    test_reload(&dev, argc == 2 && strcmp(argv[1], "--configured-reload") == 0);
+    MUTEX_DESTROY(&dev.lock);
     printf("PASS: %u simulated bulk transfers; no hardware accessed\n", transfers);
     return 0;
 }
