@@ -175,6 +175,7 @@ struct bladerf {
     /* Handle lock - to ensure atomic access to control and configuration
      * operations */
     MUTEX lock;
+    struct bladerf_sync *rate_streams;
 
     /* Identifying information */
     struct bladerf_devinfo ident;

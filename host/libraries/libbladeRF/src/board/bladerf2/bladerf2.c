@@ -293,6 +293,7 @@ static int bladerf2_open(struct bladerf *dev, struct bladerf_devinfo *devinfo)
     dev->board_data = board_data;
     board_data->phy = NULL;
     board_data->rfic_init_params = (void *)&bladerf2_rfic_init_params;
+    dev->rate_streams = board_data->sync;
     for (i = 0; i < ARRAY_SIZE(board_data->sync_admission); ++i) {
         MUTEX_INIT(&board_data->sync_admission[i]);
         board_data->sync[i].admission = &board_data->sync_admission[i];
@@ -2588,6 +2589,9 @@ static int bladerf2_sync_tx(struct bladerf *dev,
     struct bladerf_sync *sync = &board_data->sync[BLADERF_TX];
     MUTEX *gate = &board_data->sync_admission[BLADERF_TX];
     MUTEX_LOCK(gate);
+    while (sync->rate_controls) {
+        COND_WAIT(&sync->drained, gate);
+    }
     if (!sync->initialized || sync->stopping) {
         MUTEX_UNLOCK(gate);
         RETURN_INVAL("sync tx", "not initialized");
@@ -2597,8 +2601,8 @@ static int bladerf2_sync_tx(struct bladerf *dev,
 
     int status = sync_tx(sync, samples, num_samples, metadata, timeout_ms);
     MUTEX_LOCK(gate);
-    if (--sync->active_calls == 0 && sync->stopping) {
-        COND_SIGNAL(&sync->drained);
+    if (--sync->active_calls == 0 && (sync->stopping || sync->rate_controls)) {
+        COND_BROADCAST(&sync->drained);
     }
     MUTEX_UNLOCK(gate);
     return status;
@@ -2617,6 +2621,9 @@ static int bladerf2_sync_rx(struct bladerf *dev,
     struct bladerf_sync *sync = &board_data->sync[BLADERF_RX];
     MUTEX *gate = &board_data->sync_admission[BLADERF_RX];
     MUTEX_LOCK(gate);
+    while (sync->rate_controls) {
+        COND_WAIT(&sync->drained, gate);
+    }
     if (!sync->initialized || sync->stopping) {
         MUTEX_UNLOCK(gate);
         RETURN_INVAL("sync rx", "not initialized");
@@ -2626,8 +2633,8 @@ static int bladerf2_sync_rx(struct bladerf *dev,
 
     int status = sync_rx(sync, samples, num_samples, metadata, timeout_ms);
     MUTEX_LOCK(gate);
-    if (--sync->active_calls == 0 && sync->stopping) {
-        COND_SIGNAL(&sync->drained);
+    if (--sync->active_calls == 0 && (sync->stopping || sync->rate_controls)) {
+        COND_BROADCAST(&sync->drained);
     }
     MUTEX_UNLOCK(gate);
     return status;

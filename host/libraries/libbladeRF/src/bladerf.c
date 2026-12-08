@@ -46,6 +46,7 @@
 #include "driver/fx3_fw.h"
 #include "device_calibration.h"
 #include "streaming/async.h"
+#include "streaming/sync.h"
 #include "version.h"
 
 #include "expansion/xb100.h"
@@ -525,14 +526,59 @@ void bladerf_version(struct bladerf_version *version)
 /* Enable/disable */
 /******************************************************************************/
 
+/* Keep new calls out of this direction while the clock changes. An admitted
+ * call may need the device lock to become available for a software trigger. */
+static struct bladerf_sync *lock_rate_control(struct bladerf *dev,
+                                              bladerf_channel ch,
+                                              bool assigning_rate)
+{
+    MUTEX_LOCK(&dev->lock);
+    if (!dev->rate_streams ||
+        (!assigning_rate && dev->feature != BLADERF_FEATURE_OVERSAMPLE)) {
+        return NULL;
+    }
+
+    struct bladerf_sync *sync = &dev->rate_streams[ch & BLADERF_DIRECTION_MASK];
+    MUTEX_LOCK(sync->admission);
+    ++sync->rate_controls;
+    if (sync->active_calls) {
+        MUTEX_UNLOCK(&dev->lock);
+        do {
+            COND_WAIT(&sync->drained, sync->admission);
+        } while (sync->active_calls);
+        MUTEX_UNLOCK(sync->admission);
+        MUTEX_LOCK(&dev->lock);
+    } else {
+        MUTEX_UNLOCK(sync->admission);
+    }
+    return sync;
+}
+
+static void unlock_rate_control(struct bladerf *dev, struct bladerf_sync *sync)
+{
+    if (sync) {
+        MUTEX_LOCK(sync->admission);
+        if (--sync->rate_controls == 0) {
+            COND_BROADCAST(&sync->drained);
+        }
+        MUTEX_UNLOCK(sync->admission);
+    }
+    MUTEX_UNLOCK(&dev->lock);
+}
+
 int bladerf_enable_module(struct bladerf *dev, bladerf_channel ch, bool enable)
 {
     int status;
-    MUTEX_LOCK(&dev->lock);
+    struct bladerf_sync *gate = NULL;
+    if (enable) {
+        gate = lock_rate_control(dev, ch, false);
+    } else {
+        MUTEX_LOCK(&dev->lock);
+    }
 
     status = dev->board->enable_module(dev, ch, enable);
 
-    MUTEX_UNLOCK(&dev->lock);
+    unlock_rate_control(dev, gate);
     return status;
 }
 
@@ -704,9 +750,9 @@ int bladerf_set_sample_rate(struct bladerf *dev,
 {
     int status;
 
-    MUTEX_LOCK(&dev->lock);
+    struct bladerf_sync *gate = lock_rate_control(dev, ch, true);
     status = dev->board->set_sample_rate(dev, ch, rate, actual);
-    MUTEX_UNLOCK(&dev->lock);
+    unlock_rate_control(dev, gate);
 
     return status;
 }
@@ -742,9 +788,9 @@ int bladerf_set_rational_sample_rate(struct bladerf *dev,
 {
     int status;
 
-    MUTEX_LOCK(&dev->lock);
+    struct bladerf_sync *gate = lock_rate_control(dev, ch, true);
     status = dev->board->set_rational_sample_rate(dev, ch, rate, actual);
-    MUTEX_UNLOCK(&dev->lock);
+    unlock_rate_control(dev, gate);
 
     return status;
 }
@@ -809,7 +855,7 @@ int bladerf_set_frequency(struct bladerf *dev,
                           bladerf_frequency frequency)
 {
     int status;
-    MUTEX_LOCK(&dev->lock);
+    struct bladerf_sync *gate = lock_rate_control(dev, ch, false);
 
     CHECK_STATUS(dev->board->set_frequency(dev, ch, frequency));
     /* The bladeRF2 gain tables are per channel, but the LO is per direction. */
@@ -829,7 +875,7 @@ int bladerf_set_frequency(struct bladerf *dev,
     }
 
 error:
-    MUTEX_UNLOCK(&dev->lock);
+    unlock_rate_control(dev, gate);
     return status;
 }
 
@@ -2242,7 +2288,7 @@ int bladerf_load_gain_calibration(struct bladerf *dev, bladerf_channel ch, const
     CHECK_NULL(filename);
 
     log_debug("Loading gain calibration\n");
-    MUTEX_LOCK(&dev->lock);
+    struct bladerf_sync *gate = lock_rate_control(dev, ch, false);
 
     board_name = bladerf_get_board_name(dev);
     if (strcmp(board_name, "bladerf2") != 0) {
@@ -2314,7 +2360,7 @@ error:
     if (filename)
         free(filename);
 
-    MUTEX_UNLOCK(&dev->lock);
+    unlock_rate_control(dev, gate);
     return status;
 }
 
@@ -2323,7 +2369,7 @@ int bladerf_enable_gain_calibration(struct bladerf *dev, bladerf_channel ch, boo
     CHECK_NULL(dev);
     int status = 0;
 
-    MUTEX_LOCK(&dev->lock);
+    struct bladerf_sync *gate = lock_rate_control(dev, ch, false);
     if (dev->gain_tbls[ch].state == BLADERF_GAIN_CAL_UNINITIALIZED) {
         log_warning("%s: Gain calibration not loaded\n", __FUNCTION__);
     } else {
@@ -2331,7 +2377,7 @@ int bladerf_enable_gain_calibration(struct bladerf *dev, bladerf_channel ch, boo
         next.enabled                     = en;
         status = set_gain_calibration_locked(dev, ch, next, false);
     }
-    MUTEX_UNLOCK(&dev->lock);
+    unlock_rate_control(dev, gate);
     return status;
 }
 
