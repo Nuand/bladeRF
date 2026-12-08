@@ -2857,9 +2857,7 @@ static int bladerf1_set_stream_timeout(struct bladerf *dev, bladerf_direction di
 {
     struct bladerf1_board_data *board_data = dev->board_data;
 
-    MUTEX_LOCK(&board_data->sync[dir].lock);
-    board_data->sync[dir].stream_config.timeout_ms = timeout;
-    MUTEX_UNLOCK(&board_data->sync[dir].lock);
+    sync_set_stream_timeout(&board_data->sync[dir], timeout);
 
     return 0;
 }
@@ -2868,9 +2866,7 @@ static int bladerf1_get_stream_timeout(struct bladerf *dev, bladerf_direction di
 {
     struct bladerf1_board_data *board_data = dev->board_data;
 
-    MUTEX_LOCK(&board_data->sync[dir].lock);
     *timeout = board_data->sync[dir].stream_config.timeout_ms;
-    MUTEX_UNLOCK(&board_data->sync[dir].lock);
 
     return 0;
 }

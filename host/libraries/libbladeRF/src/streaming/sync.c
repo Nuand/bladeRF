@@ -161,6 +161,17 @@ int sync_validate_config(struct bladerf *dev, bladerf_format format,
     return 0;
 }
 
+void sync_set_stream_timeout(struct bladerf_sync *sync, unsigned int timeout_ms)
+{
+    if (sync->initialized) {
+        MUTEX_LOCK(&sync->buf_mgmt.lock);
+    }
+    sync->stream_config.timeout_ms = timeout_ms;
+    if (sync->initialized) {
+        MUTEX_UNLOCK(&sync->buf_mgmt.lock);
+    }
+}
+
 int sync_init(struct bladerf_sync *sync,
               struct bladerf *dev,
               bladerf_channel_layout layout,
@@ -250,7 +261,7 @@ int sync_init(struct bladerf_sync *sync,
     sync->stream_config.format = format;
     sync->stream_config.samples_per_buffer = (unsigned int)buffer_size;
     sync->stream_config.num_xfers = num_transfers;
-    sync->stream_config.timeout_ms = stream_timeout;
+    sync_set_stream_timeout(sync, stream_timeout);
     sync->stream_config.bytes_per_sample = bytes_per_sample;
 
     memset(&sync->meta, 0, sizeof(sync->meta));
@@ -1231,6 +1242,8 @@ static int advance_tx_buffer(struct bladerf_sync *s, struct buffer_mgmt *b,
          * completes, its state will be correct. */
         b->status[idx] = SYNC_BUFFER_IN_FLIGHT;
 
+        unsigned int submit_timeout_ms = s->stream_config.timeout_ms;
+
         /* This call may block and it results in a per-stream lock being held,
          * so the buffer lock must be dropped.
          *
@@ -1244,7 +1257,6 @@ static int advance_tx_buffer(struct bladerf_sync *s, struct buffer_mgmt *b,
         } else {
            len = async_stream_buf_bytes(s->worker->stream);
         }
-        unsigned int submit_timeout_ms = s->stream_config.timeout_ms;
         if (deadline != NULL) {
             unsigned int remaining_ms;
             status = remaining_timeout_ms(deadline, &remaining_ms);

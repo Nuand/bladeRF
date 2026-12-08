@@ -30,7 +30,8 @@
 #include "board/board.h"
 #include "thread.h"
 
-/* These parameters are only written during sync_init */
+/* Configuration remains fixed until the next sync_init, except for timeout_ms.
+ */
 struct stream_config {
     bladerf_format format;
     bladerf_channel_layout layout;
@@ -270,6 +271,11 @@ static inline int sync_wait_for_rate_control(struct bladerf_sync *sync,
     }
     return 0;
 }
+
+/* The device lock protects configuration and lifetime. A live TX submitter
+ * also reads the timeout under the buffer lock. */
+void sync_set_stream_timeout(struct bladerf_sync *sync,
+                             unsigned int timeout_ms);
 
 int sync_validate_config(struct bladerf *dev, bladerf_format format,
                          unsigned int num_buffers, unsigned int num_transfers);
