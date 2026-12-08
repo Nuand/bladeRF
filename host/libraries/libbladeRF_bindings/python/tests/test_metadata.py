@@ -25,7 +25,7 @@ from bladerf import _bladerf as api
 
 
 class MetadataTest(unittest.TestCase):
-    def check_composite_flags_round_trip(self):
+    def test_composite_flags_round_trip(self):
         flags = api.MetadataFlags.TX_BURST_START | api.MetadataFlags.TX_NOW
         status = api.MetadataStatus.OVERRUN | api.MetadataStatus.RX_HW_MINIEXP2
         native = api.ffi.new("struct bladerf_metadata *")
