@@ -19,6 +19,7 @@ find_package(Curses REQUIRED)
 include_directories(
     ${BLADERF_HOST_COMMON_INCLUDE_DIRS}
     ${BLADERF_HOST_LIB_INCLUDE_DIRS}
+    ${CURSES_INCLUDE_DIRS}
     ./include)
 
 add_executable(${PROJECT_NAME}
@@ -35,7 +36,6 @@ target_link_libraries(${PROJECT_NAME}
     ${BLADERF_HOST_LIB}
     m
     ${BLADERF_HOST_COMMON_LIBRARIES}
-    ${CURSES_LIBRARIES}
-    ncurses)
+    ${CURSES_LIBRARIES})
 
 install(TARGETS ${PROJECT_NAME} DESTINATION ${BIN_INSTALL_DIR})
