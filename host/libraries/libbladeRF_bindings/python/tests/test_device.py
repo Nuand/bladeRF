@@ -64,7 +64,7 @@ class DeviceTest(unittest.TestCase):
                 self.assertEqual(self.device.get_channel_count(direction), expected)
                 self.assertEqual(self.device.get_channel_count(direction.value), expected)
 
-    def check_gain_calibration_snapshot(self):
+    def test_gain_calibration_snapshot(self):
         ffi = api.ffi
         entered, resume, writer = Event(), Event(), Event()
 
