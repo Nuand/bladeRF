@@ -146,6 +146,7 @@ struct dc_cal_tbl * dc_cal_tbl_load(const uint8_t *buf, size_t buf_len)
     struct dc_cal_tbl *ret;
     uint32_t i;
     uint16_t magic;
+    size_t entry_size = DC_CAL_TBL_ENTRY_SIZE;
 
     if (buf_len < DC_CAL_TBL_MIN_SIZE) {
         return NULL;
@@ -173,8 +174,12 @@ struct dc_cal_tbl * dc_cal_tbl_load(const uint8_t *buf, size_t buf_len)
     ret->n_entries = LE32_TO_HOST(ret->n_entries);
     buf += sizeof(ret->n_entries);
 
-    if (buf_len <
-         (DC_CAL_TBL_META_SIZE + DC_CAL_TBL_ENTRY_SIZE * ret->n_entries) ) {
+    if (ret->version >= 2) {
+        entry_size += 6 * sizeof(int16_t);
+    }
+
+    if (ret->n_entries == 0 ||
+        ret->n_entries > (buf_len - DC_CAL_TBL_META_SIZE) / entry_size) {
 
         free(ret);
         return NULL;
@@ -256,13 +261,14 @@ int dc_cal_tbl_image_load(struct bladerf *dev,
 
     status = bladerf_image_read(img, img_file);
     if (status != 0) {
+        bladerf_free_image(img);
         return status;
     }
 
     if (img->type == BLADERF_IMAGE_TYPE_RX_DC_CAL ||
             img->type == BLADERF_IMAGE_TYPE_TX_DC_CAL) {
         *tbl = dc_cal_tbl_load(img->data, img->length);
-        status = 0;
+        status = *tbl == NULL ? BLADERF_ERR_INVAL : 0;
     } else {
         status = BLADERF_ERR_INVAL;
     }

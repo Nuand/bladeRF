@@ -1008,6 +1008,26 @@ static int bladerf1_open(struct bladerf *dev, struct bladerf_devinfo *devinfo)
         }
     }
 
+    /* Load any available calibration tables so that the LMS DC register
+     * configurations may be loaded in initialize() */
+    snprintf(filename, sizeof(filename), "%s_dc_rx.tbl", dev->ident.serial);
+    full_path = file_find(filename);
+    if (full_path != NULL) {
+        log_debug("Loading RX calibration image %s\n", full_path);
+        dc_cal_tbl_image_load(dev, &board_data->cal.dc_rx, full_path);
+    }
+    free(full_path);
+    full_path = NULL;
+
+    snprintf(filename, sizeof(filename), "%s_dc_tx.tbl", dev->ident.serial);
+    full_path = file_find(filename);
+    if (full_path != NULL) {
+        log_debug("Loading TX calibration image %s\n", full_path);
+        dc_cal_tbl_image_load(dev, &board_data->cal.dc_tx, full_path);
+    }
+    free(full_path);
+    full_path = NULL;
+
     /* Skip further work if BLADERF_FORCE_NO_FPGA_PRESENT is set */
     if (getenv("BLADERF_FORCE_NO_FPGA_PRESENT")) {
         log_debug("Skipping FPGA configuration and initialization - "
@@ -1048,26 +1068,6 @@ static int bladerf1_open(struct bladerf *dev, struct bladerf_devinfo *devinfo)
     /* This will be set in initialize() after we can determine which
      * methods the FPGA supports (based upon version number). */
     board_data->tuning_mode = BLADERF_TUNING_MODE_INVALID;
-
-    /* Load any available calibration tables so that the LMS DC register
-     * configurations may be loaded in initialize() */
-    snprintf(filename, sizeof(filename), "%s_dc_rx.tbl", dev->ident.serial);
-    full_path = file_find(filename);
-    if (full_path != NULL) {
-        log_debug("Loading RX calibration image %s\n", full_path);
-        dc_cal_tbl_image_load(dev, &board_data->cal.dc_rx, full_path);
-    }
-    free(full_path);
-    full_path = NULL;
-
-    snprintf(filename, sizeof(filename), "%s_dc_tx.tbl", dev->ident.serial);
-    full_path = file_find(filename);
-    if (full_path != NULL) {
-        log_debug("Loading TX calibration image %s\n", full_path);
-        dc_cal_tbl_image_load(dev, &board_data->cal.dc_tx, full_path);
-    }
-    free(full_path);
-    full_path = NULL;
 
     status = dev->backend->is_fpga_configured(dev);
     if (status < 0) {
