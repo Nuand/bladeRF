@@ -107,6 +107,8 @@ static size_t const num_count_suffixes =
 static bool do_shutdown    = false;
 static uint64_t good_count = 0;
 static uint64_t bad_count  = 0;
+static int tx_status = 0;
+static int rx_status = 0;
 
 /******************************************************************************
  * TX Sample Generation
@@ -201,6 +203,7 @@ void *tx_streamer(void *context)
     int status;
 
     status = bladerf_stream(tx_stream, BLADERF_TX_X1);
+    tx_status = status;
     if (status < 0) {
         log_error("tx bladerf_stream(): %s\n", bladerf_strerror(status));
         do_shutdown = true;
@@ -374,6 +377,7 @@ void *rx_streamer(void *context)
     int status;
 
     status = bladerf_stream(rx_stream, BLADERF_RX_X1);
+    rx_status = status;
     if (status < 0) {
         log_error("rx bladerf_stream(): %s\n", bladerf_strerror(status));
         do_shutdown = true;
@@ -441,6 +445,8 @@ int main(int argc, char *argv[])
     size_t max_count                      = 0;
 
     struct bladerf *dev;
+    bladerf_loopback loopback;
+    bladerf_rx_mux rx_mux;
     struct rx_buffer_state rx_state;
     struct tx_buffer_state tx_state;
     struct bladerf_stream *rx_stream, *tx_stream;
@@ -574,6 +580,9 @@ int main(int argc, char *argv[])
         log_error("bladerf_open(): %s\n", bladerf_strerror(status));
         return 1;
     }
+
+    CHECK_STATUS(bladerf_get_loopback(dev, &loopback));
+    CHECK_STATUS(bladerf_get_rx_mux(dev, &rx_mux));
 
     /******************************************************************************
     * RX init & config
@@ -748,8 +757,12 @@ int main(int argc, char *argv[])
         goto error;
     }
 
+    CHECK_STATUS(bladerf_set_loopback(dev, loopback));
+    CHECK_STATUS(bladerf_set_rx_mux(dev, rx_mux));
+    status = tx_status != 0 || rx_status != 0 || bad_count != 0 ||
+             good_count == 0 || (max_count > 0 && good_count < max_count);
     bladerf_close(dev);
-    return 0;
+    return status;
 
 error:
     bladerf_close(dev);
