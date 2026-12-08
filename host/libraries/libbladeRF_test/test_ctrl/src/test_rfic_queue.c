@@ -20,6 +20,7 @@
  */
 
 #include "board/bladerf2/rfic_fpga.c"
+#include "backend/usb/nios_access.c"
 
 static uint64_t pending_status, final_status;
 static unsigned int reads, writes;
@@ -49,8 +50,105 @@ static int write_command(struct bladerf *dev, uint16_t address, uint64_t value)
     return write_error;
 }
 
-int main(void)
+struct transport_state {
+    uint8_t request[NIOS_PKT_LEN];
+    unsigned int writes, reads, mismatch;
+    bool persistent, success;
+    int write_error, read_error;
+};
+
+static int bulk_transfer(void *driver, uint8_t endpoint, void *buffer,
+                         uint32_t length, uint32_t timeout_ms)
 {
+    struct transport_state *state = driver;
+    uint8_t *packet = buffer;
+    if (length != NIOS_PKT_LEN || timeout_ms == 0) {
+        return BLADERF_ERR_INVAL;
+    }
+    if (endpoint == PERIPHERAL_EP_OUT) {
+        ++state->writes;
+        memcpy(state->request, buffer, length);
+        return state->write_error;
+    }
+    if (endpoint != PERIPHERAL_EP_IN) {
+        return BLADERF_ERR_INVAL;
+    }
+    ++state->reads;
+    uint8_t target;
+    uint16_t address;
+    bool write;
+    nios_pkt_16x64_unpack(state->request, &target, &write, &address, NULL);
+    const bool mismatch = state->mismatch != 0 &&
+        (state->reads == 1 || state->persistent);
+    if (mismatch) {
+        switch (state->mismatch) {
+            case 1: address ^= 1; break;
+            case 2: target ^= 1; break;
+            case 3: write = !write; break;
+        }
+    }
+    uint64_t data = 0x22;
+    if (mismatch) {
+        data = 0x11;
+    }
+    nios_pkt_16x64_resp_pack(packet, target, write, address, data, state->success);
+    if (mismatch && state->mismatch == 4) {
+        packet[NIOS_PKT_16x64_IDX_MAGIC] ^= 1;
+    }
+    return state->read_error;
+}
+
+int main(int argc, char **argv)
+{
+    if (argc == 2 && strcmp(argv[1], "--responses") == 0) {
+        const struct {
+            unsigned int mismatch;
+            bool persistent, success;
+            int write_error, read_error, expected;
+            unsigned int reads;
+        } cases[] = {
+            { 0, false, true, 0, 0, 0, 1 },
+            { 1, false, true, 0, 0, 0, 2 },
+            { 2, false, true, 0, 0, 0, 2 },
+            { 3, false, true, 0, 0, 0, 2 },
+            { 4, false, true, 0, 0, 0, 2 },
+            { 1, true, true, 0, 0, BLADERF_ERR_UNEXPECTED, 2 },
+            { 0, false, false, 0, 0, BLADERF_ERR_FPGA_OP, 1 },
+            { 0, false, true, BLADERF_ERR_IO, 0, BLADERF_ERR_IO, 0 },
+            { 0, false, true, 0, BLADERF_ERR_TIMEOUT, BLADERF_ERR_TIMEOUT, 1 },
+        };
+        const struct usb_fns usb_fns = { .bulk_transfer = bulk_transfer };
+        unsigned int failures = 0;
+        for (unsigned int write = 0; write < 2; ++write) {
+            for (size_t i = 0; i < ARRAY_SIZE(cases); ++i) {
+                struct transport_state state = {
+                    .mismatch = cases[i].mismatch,
+                    .persistent = cases[i].persistent,
+                    .success = cases[i].success,
+                    .write_error = cases[i].write_error,
+                    .read_error = cases[i].read_error,
+                };
+                struct bladerf_usb usb = { .fn = &usb_fns, .driver = &state };
+                struct bladerf dev = { .backend_data = &usb };
+                uint64_t value = 0;
+                int status;
+                if (write) {
+                    status = nios_rfic_command_write(&dev, 0x102, 0x3344);
+                } else {
+                    status = nios_rfic_command_read(&dev, 0x102, &value);
+                }
+                if (status != cases[i].expected || state.writes != 1 ||
+                    state.reads != cases[i].reads ||
+                    (!write && status == 0 && value != 0x22)) {
+                    fprintf(stderr, "write=%u case=%zu: status=%d OUT=%u "
+                            "IN=%u data=%" PRIu64 "\n", write, i, status,
+                            state.writes, state.reads, value);
+                    ++failures;
+                }
+            }
+        }
+        return failures != 0;
+    }
     const uint64_t success = 1ULL << BLADERF_RFIC_STATUS_WQSUCCESS_SHIFT;
     const uint64_t queued = 1ULL << BLADERF_RFIC_STATUS_WQLEN_SHIFT;
     const struct {

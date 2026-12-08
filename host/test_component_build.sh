@@ -33,6 +33,67 @@ COMPONENT_REGRESSION=OFF
 trap 'pwd >/dev/null; cmake -E remove_directory "$COMPONENT_BUILD"' EXIT HUP INT TERM
 
 case "$COMPONENT_MODE" in
+    windows_headers)
+        "${BLADERF_TEST_MINGW_CC:-x86_64-w64-mingw32-gcc}" \
+            -Wall -Wextra -Werror -DNUAND_MODIFICATIONS=1 \
+            -I "$COMPONENT_ROOT/host/libraries/libbladeRF/include" \
+            -I "${BLADERF_TEST_AD936X_DIR:?Set the generated AD9361 header directory}" \
+            -fsyntax-only -x c - <<'EOF'
+#include <libbladeRF.h>
+#include <ad9361.h>
+int main(void) { return NUM_TX_CLOCKS == 0; }
+EOF
+        exit
+        ;;
+    windows_imports)
+        COMPONENT_CC=${BLADERF_TEST_MINGW_CC:-x86_64-w64-mingw32-gcc}
+        "$COMPONENT_CC" -I "$COMPONENT_ROOT/host/libraries/libbladeRF/include" \
+            -c "$COMPONENT_ROOT/host/libraries/libbladeRF_test/test_c/main.c" \
+            -o "$COMPONENT_BUILD/consumer.o"
+        "${BLADERF_TEST_MINGW_NM:-x86_64-w64-mingw32-nm}" \
+            -u "$COMPONENT_BUILD/consumer.o" |
+            awk '$NF ~ /^__imp__?bladerf_version$/ { found = 1 } END { exit !found }'
+        for COMPONENT_DEFINE in BLADERF_STATIC BLADERF_DLL_EXPORTS; do
+            "$COMPONENT_CC" -dM -E -D"$COMPONENT_DEFINE" \
+                -I "$COMPONENT_ROOT/host/libraries/libbladeRF/include" \
+                -include libbladeRF.h -x c /dev/null > "$COMPONENT_BUILD/macros"
+            COMPONENT_EXPORT=$(sed -n 's/^#define API_EXPORT //p' "$COMPONENT_BUILD/macros")
+            case "$COMPONENT_DEFINE:$COMPONENT_EXPORT" in
+                BLADERF_STATIC:|BLADERF_DLL_EXPORTS:'__declspec(dllexport)') ;;
+                *) printf 'Wrong export mode: %s\n' "$COMPONENT_EXPORT" >&2; exit 1 ;;
+            esac
+        done
+        exit
+        ;;
+    windows_usb)
+        cat > "$COMPONENT_BUILD/usb.cmake" <<'EOF'
+cmake_minimum_required(VERSION 3.10...3.27)
+set(CMAKE_SYSTEM_NAME Windows)
+set(WIN32 TRUE)
+set(CMAKE_COMPILER_IS_GNUCC TRUE)
+set(CMAKE_CROSSCOMPILING TRUE)
+set(CMAKE_DISABLE_FIND_PACKAGE_PkgConfig TRUE)
+set(CMAKE_FIND_LIBRARY_PREFIXES lib)
+set(CMAKE_FIND_LIBRARY_SUFFIXES .a)
+set(LIBUSB_PATH "${SDK}" CACHE PATH "")
+file(MAKE_DIRECTORY "${SDK}/include" "${SDK}/MinGW32/dll" "${SDK}/MinGW64/dll")
+file(WRITE "${SDK}/include/libusb.h" "")
+file(WRITE "${SDK}/MinGW32/dll/libusb-1.0.a" "")
+file(WRITE "${SDK}/MinGW64/dll/libusb-1.0.a" "")
+include("${MODULE}")
+math(EXPR bits "${CMAKE_SIZEOF_VOID_P} * 8")
+if(NOT LIBUSB_LIBRARIES STREQUAL "${SDK}/MinGW${bits}/dll/libusb-1.0.a")
+    message(FATAL_ERROR "Wrong ${bits}-bit libusb: ${LIBUSB_LIBRARIES}")
+endif()
+EOF
+        for COMPONENT_BYTES in 4 8; do
+            cmake -D"CMAKE_SIZEOF_VOID_P=$COMPONENT_BYTES" \
+                -D"SDK=$COMPONENT_BUILD/sdk" \
+                -D"MODULE=$COMPONENT_ROOT/host/cmake/modules/FindLibUSB.cmake" \
+                -P "$COMPONENT_BUILD/usb.cmake"
+        done
+        exit
+        ;;
     timing)
         COMPONENT_TIMING_GATE=$(sed -n '/^    if ! awk /,/^    echo ""/p' \
             "$COMPONENT_ROOT/hdl/quartus/build_bladerf.sh" | sed '$d')
@@ -78,7 +139,7 @@ case "$COMPONENT_MODE" in
         COMPONENT_FORBIDDEN='bladeRF-cli|bladeRF-update|bladeRF-power|bladeRF-fsk'
         ;;
     *)
-        printf 'Usage: %s {cli|library}\n' "$0" >&2
+        printf 'Usage: %s {all|cli|library|windows_headers|windows_imports|windows_usb}\n' "$0" >&2
         exit 2
         ;;
 esac

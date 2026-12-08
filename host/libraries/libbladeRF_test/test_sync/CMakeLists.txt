@@ -52,4 +52,21 @@ if(UNIX AND NOT APPLE)
         -ffunction-sections -fdata-sections)
     set_target_properties(libbladeRF_test_sync_ts_remaining PROPERTIES
         LINK_FLAGS "-Wl,--gc-sections")
+    if(ENABLE_BACKEND_LIBUSB)
+        add_executable(libbladeRF_test_stream_events src/test_stream_events.c
+            ${BLADERF_HOST_COMMON_SOURCE_DIR}/log.c
+            ${BLADERF_HOST_COMMON_SOURCE_DIR}/conversions.c)
+        target_include_directories(libbladeRF_test_stream_events PRIVATE
+            ${libbladeRF_SOURCE_DIR}/src
+            ${libbladeRF_BINARY_DIR}/src
+            ${BLADERF_FW_COMMON_INCLUDE_DIR}
+            ${BLADERF_FPGA_COMMON_INCLUDE_DIR}
+            ${LIBUSB_INCLUDE_DIRS})
+        target_compile_options(libbladeRF_test_stream_events PRIVATE
+            -ffunction-sections -fdata-sections)
+        target_link_libraries(libbladeRF_test_stream_events
+            ${CMAKE_THREAD_LIBS_INIT} ${LIBUSB_LIBRARIES})
+        set_target_properties(libbladeRF_test_stream_events PROPERTIES
+            LINK_FLAGS "-Wl,--gc-sections")
+    endif()
 endif()
