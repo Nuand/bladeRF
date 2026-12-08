@@ -959,6 +959,164 @@ TEST_F(hil, sampling_formats) {
     }
 }
 
+TEST_F(hil, DISABLED_rx_corrections) {
+    const std::array<uint16_t, 11> registers{
+        0x9f, 0x169, 0x170, 0x171, 0x172, 0x173,
+        0x179, 0x17a, 0x17b, 0x17c, 0x182};
+    std::array<std::array<uint8_t, 11>, 2> saved_registers{};
+    std::array<std::string, 2> ports;
+    for (size_t index = 0; index < devices.size(); ++index) {
+        const char *port = nullptr;
+        ASSERT_EQ(0, bladerf_get_rf_port(devices[index], BLADERF_CHANNEL_RX(0),
+                                        &port));
+        ports[index] = port;
+        std::ostringstream initial;
+        initial << port;
+        for (size_t i = 0; i < registers.size(); ++i) {
+            ASSERT_EQ(0, bladerf_get_rfic_register(devices[index], registers[i],
+                                                   &saved_registers[index][i]));
+            initial << " " << registers[i] << ":"
+                    << unsigned(saved_registers[index][i]);
+        }
+        RecordProperty("corrections_" + std::to_string(index), initial.str());
+    }
+    auto qualify = [&] {
+        for (auto *device : devices) {
+            for (int ch = 0; ch < 4; ++ch) {
+                ASSERT_EQ(0, bladerf_enable_module(device, ch, false));
+            }
+            ASSERT_EQ(0, bladerf_set_tuning_mode(device, BLADERF_TUNING_MODE_HOST));
+        }
+        for (size_t sender = 0; sender < devices.size(); ++sender) {
+            const size_t receiver = 1 - sender;
+            auto *tx = devices[sender];
+            auto *rx = devices[receiver];
+            for (int lane : {0, 1}) {
+                const auto channel = BLADERF_CHANNEL_RX(lane);
+                for (bladerf_frequency frequency : {915000000u, 3500000000u}) {
+                    const std::string profile = std::to_string(sender) + "_" +
+                        std::to_string(lane) + "_" + std::to_string(frequency);
+                    SCOPED_TRACE(profile);
+                    configure(tx, 2000000);
+                    ASSERT_FALSE(HasFatalFailure());
+                    configure(rx, 2000000);
+                    ASSERT_FALSE(HasFatalFailure());
+                    // Separate the TX image from the RX image being measured.
+                    const auto tx_frequency = frequency + 10000;
+                    ASSERT_EQ(0, bladerf_set_frequency(tx,
+                                 BLADERF_CHANNEL_TX(lane), tx_frequency));
+                    ASSERT_EQ(0, bladerf_set_frequency(rx, channel, frequency));
+                    ASSERT_EQ(0, bladerf_sync_config(rx, BLADERF_RX_X1,
+                                 BLADERF_FORMAT_SC16_Q11, 16, 8192, 8, 3000));
+                    start_tx(sender, lane, BLADERF_FORMAT_SC16_Q11, 1);
+                    ASSERT_FALSE(HasFatalFailure());
+                    ASSERT_EQ(0, bladerf_enable_module(rx, channel, true));
+                    uint8_t tracking;
+                    ASSERT_EQ(0, bladerf_get_rfic_register(rx, 0x169,
+                                                           &tracking));
+                    const uint8_t controls[]{tracking, uint8_t(tracking & ~3u)};
+                    for (uint8_t control : controls) {
+                        ASSERT_EQ(0, bladerf_set_rfic_register(rx, 0x169,
+                                                               control));
+                        std::array<std::complex<double>, 3> ratios{};
+                        for (size_t order = 0; order < ratios.size(); ++order) {
+                            int16_t phase = 4096, gain = -4096;
+                            if (order == 2) {
+                                phase = 0;
+                            }
+                            std::array<bladerf_correction, 2> corrections{
+                                BLADERF_CORR_PHASE, BLADERF_CORR_GAIN};
+                            if (order == 1) {
+                                std::reverse(corrections.begin(),
+                                             corrections.end());
+                            }
+                            for (auto correction : corrections) {
+                                int16_t value = gain;
+                                if (correction == BLADERF_CORR_PHASE) {
+                                    value = phase;
+                                }
+                                ASSERT_EQ(0, bladerf_set_correction(rx, channel,
+                                         correction, value));
+                            }
+                            int16_t value;
+                            ASSERT_EQ(0, bladerf_get_correction(rx, channel,
+                                     BLADERF_CORR_PHASE, &value));
+                            EXPECT_EQ(phase, value);
+                            ASSERT_EQ(0, bladerf_get_correction(rx, channel,
+                                     BLADERF_CORR_GAIN, &value));
+                            EXPECT_EQ(gain, value);
+                            std::vector<int16_t> samples;
+                            for (int settle = 0; settle < 24; ++settle) {
+                                samples = capture(receiver, 8192, nullptr, 1);
+                                ASSERT_FALSE(samples.empty());
+                            }
+                            std::vector<std::complex<double>> iq(8192);
+                            std::complex<double> mean{}, period{};
+                            int peak = 0;
+                            for (size_t frame = 0; frame < iq.size(); ++frame) {
+                                iq[frame] = {double(samples[frame * 2]),
+                                             double(samples[frame * 2 + 1])};
+                                mean += iq[frame];
+                                peak = std::max({peak,
+                                    std::abs(int(samples[frame * 2])),
+                                    std::abs(int(samples[frame * 2 + 1]))});
+                            }
+                            mean /= iq.size();
+                            for (size_t frame = 4; frame < iq.size(); ++frame) {
+                                period += (iq[frame] - mean) *
+                                          std::conj(iq[frame - 4] - mean);
+                            }
+                            const double frequency_radians = std::acos(-1) / 2 +
+                                std::arg(period) / 4;
+                            std::complex<double> desired{}, image{};
+                            for (size_t frame = 0; frame < iq.size(); ++frame) {
+                                const auto rotation = std::polar(1.0,
+                                    -frequency_radians * frame);
+                                desired += (iq[frame] - mean) * rotation;
+                                image += (iq[frame] - mean) *
+                                         std::conj(rotation);
+                            }
+                            ASSERT_GT(std::abs(desired) / iq.size(), 2.048);
+                            EXPECT_LT(peak, 2047);
+                            ratios[order] = image / std::conj(desired);
+                            RecordProperty("image_" + profile + "_" +
+                                std::to_string(control) + "_" +
+                                std::to_string(order),
+                                std::to_string(ratios[order].real()) + " " +
+                                std::to_string(ratios[order].imag()));
+                        }
+                        EXPECT_LT(std::abs(ratios[0] - ratios[1]), .02);
+                        EXPECT_GT(std::abs(ratios[0] - ratios[2]), .015);
+                    }
+                    ASSERT_EQ(0, bladerf_set_rfic_register(rx, 0x169,
+                                                           tracking));
+                    stop_tx();
+                }
+            }
+        }
+    };
+    qualify();
+    stop_tx();
+    for (size_t index = 0; index < devices.size(); ++index) {
+        auto *device = devices[index];
+        for (int ch = 0; ch < 4; ++ch) {
+            EXPECT_EQ(0, bladerf_enable_module(device, ch, false));
+        }
+        EXPECT_EQ(0, bladerf_set_rf_port(device, BLADERF_CHANNEL_RX(0),
+                                        ports[index].c_str()));
+        for (size_t i = 0; i < registers.size(); ++i) {
+            EXPECT_EQ(0, bladerf_set_rfic_register(device, registers[i],
+                                                   saved_registers[index][i]));
+        }
+        for (size_t i : {0u, 1u, 10u}) {
+            uint8_t value;
+            EXPECT_EQ(0, bladerf_get_rfic_register(device, registers[i],
+                                                   &value));
+            EXPECT_EQ(saved_registers[index][i], value);
+        }
+    }
+}
+
 TEST_F(hil, gain_isolation) {
     for (size_t sender = 0; sender < 2; ++sender) {
         const size_t receiver = 1 - sender;

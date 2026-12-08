@@ -66,3 +66,27 @@ endif()
 include_directories(${INCLUDES})
 add_executable(libbladeRF_test_ctrl ${SRC})
 target_link_libraries(libbladeRF_test_ctrl ${LIBS})
+
+if(UNIX AND NOT APPLE)
+    add_executable(libbladeRF_test_lms_dc
+        src/test_lms_dc.c ${BLADERF_FPGA_COMMON_SOURCE_DIR}/lms.c)
+    target_include_directories(libbladeRF_test_lms_dc PRIVATE
+        ${libbladeRF_SOURCE_DIR}/src
+        ${BLADERF_FW_COMMON_INCLUDE_DIR}
+        ${BLADERF_FPGA_COMMON_INCLUDE_DIR})
+    target_compile_options(libbladeRF_test_lms_dc PRIVATE
+        -ffunction-sections -fdata-sections)
+    set_target_properties(libbladeRF_test_lms_dc PROPERTIES
+        LINK_FLAGS "-Wl,--gc-sections")
+endif()
+
+if(BUILD_AD936X)
+    add_executable(libbladeRF_test_rfic_port
+        src/test_rfic_port.c
+        ${BLADERF_FPGA_COMMON_SOURCE_DIR}/ad936x_helpers.c
+        ${BLADERF_FPGA_COMMON_SOURCE_DIR}/bladerf2_common.c
+        ${BLADERF_HOST_COMMON_SOURCE_DIR}/range.c)
+    target_include_directories(libbladeRF_test_rfic_port PRIVATE
+        $<TARGET_PROPERTY:ad936x,INCLUDE_DIRECTORIES>
+        ${BLADERF_FPGA_COMMON_INCLUDE_DIR})
+endif()

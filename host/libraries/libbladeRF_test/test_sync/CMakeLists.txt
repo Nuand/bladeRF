@@ -35,3 +35,17 @@ endif()
 include_directories(${TEST_SYNC_INCLUDES})
 add_executable(libbladeRF_test_sync ${SRC})
 target_link_libraries(libbladeRF_test_sync ${TEST_SYNC_LIBS})
+
+if(UNIX AND NOT APPLE)
+    add_executable(libbladeRF_test_sync_ts_remaining src/test_ts_remaining.c)
+    target_include_directories(libbladeRF_test_sync_ts_remaining PRIVATE
+        ${libbladeRF_SOURCE_DIR}/src
+        ${libbladeRF_BINARY_DIR}/src
+        ${BLADERF_FW_COMMON_INCLUDE_DIR}
+        ${BLADERF_FPGA_COMMON_INCLUDE_DIR}
+        ${LIBUSB_INCLUDE_DIRS})
+    target_compile_options(libbladeRF_test_sync_ts_remaining PRIVATE
+        -ffunction-sections -fdata-sections)
+    set_target_properties(libbladeRF_test_sync_ts_remaining PROPERTIES
+        LINK_FLAGS "-Wl,--gc-sections")
+endif()
