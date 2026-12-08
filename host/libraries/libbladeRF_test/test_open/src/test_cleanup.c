@@ -69,7 +69,8 @@ static char image_path[] = "/tmp/bladerf-cleanup-XXXXXX";
 static char calibration_path[] = "/tmp/bladerf-calibration-XXXXXX";
 static bladerf_rfic_init_state rfic_state;
 static int stream_init_error, stream_rate_error;
-static unsigned int stream_rate_reads;
+static unsigned int stream_rate_reads, counter_reads;
+static int fpga_patch;
 static struct bladerf_stream initialized_stream;
 
 static void *stream_callback(struct bladerf *dev, struct bladerf_stream *stream,
@@ -127,7 +128,7 @@ static int speed(struct bladerf *dev, bladerf_dev_speed *value)
 static int firmware(struct bladerf *dev, struct bladerf_version *v)
 { v->major = 2; v->minor = 6; v->patch = 0; return 0; }
 static int fpga(struct bladerf *dev, struct bladerf_version *v)
-{ v->major = 0; v->minor = fpga_minor; v->patch = 0; return fail_version; }
+{ v->major = 0; v->minor = fpga_minor; v->patch = fpga_patch; return fail_version; }
 static int protocol(struct bladerf *dev, backend_fpga_protocol value)
 { return 0; }
 static int legacy_tuning_modes(struct bladerf *dev, uint32_t *modes)
@@ -166,6 +167,13 @@ static int write_trim(struct bladerf *dev, uint16_t value)
 { trim = value; return 0; }
 static int write_pll(struct bladerf *dev, uint8_t address, uint32_t value)
 { return 0; }
+static int read_counter(struct bladerf *dev, uint32_t addr, uint32_t *value)
+{
+    ++counter_reads;
+    *value = addr + 1;
+    return 0;
+}
+
 static int retune(struct bladerf *dev, bladerf_channel ch, uint64_t ts,
                   uint16_t nios, uint8_t profile, uint8_t port, uint8_t spdt)
 {
@@ -226,7 +234,7 @@ static const struct backend_fns backend = {
     .ad56x1_vctcxo_trim_dac_read = read_trim,
     .ad56x1_vctcxo_trim_dac_write = write_trim, .retune2 = retune,
     .load_fpga = load, .adf400x_write = write_pll, .device_reset = reset,
-    .jump_to_bootloader = reset,
+    .jump_to_bootloader = reset, .wishbone_master_read = read_counter,
     .lms_read = read_lms, .lms_write = write_lms, .retune = retune_classic,
     .set_agc_dc_correction = agc_correction,
 };
@@ -294,6 +302,11 @@ static int initialize(struct bladerf *dev)
     rfic_state = BLADERF_RFIC_INIT_STATE_ON;
     return 0;
 }
+static int deinitialize(struct bladerf *dev)
+{
+    rfic_state = BLADERF_RFIC_INIT_STATE_OFF;
+    return 0;
+}
 static int standby(struct bladerf *dev)
 {
     ++close_io;
@@ -305,7 +318,7 @@ extern const struct controller_fns __real_rfic_fpga_control;
 extern const struct controller_fns __real_rfic_host_control;
 const struct controller_fns __wrap_rfic_fpga_control = {
     .is_present = present, .get_init_state = fpga_state,
-    .initialize = initialize, .standby = standby,
+    .initialize = initialize, .standby = standby, .deinitialize = deinitialize,
 };
 const struct controller_fns __wrap_rfic_host_control = {
     .get_init_state = host_state,
@@ -539,6 +552,46 @@ int main(int argc, char **argv)
         return failures != 0;
     }
 #endif
+    if (argc == 2 && strcmp(argv[1], "--counter-readiness") == 0) {
+        struct bladerf *dev = NULL;
+        struct bladerf_stream_counters counts;
+        const uint8_t image = 0;
+        size_t length;
+        bool passed = true;
+        fpga_patch = 1;
+        assert(bladerf_open_with_devinfo(&dev, NULL) == 0);
+        assert(bladerf_get_fpga_bytes(dev, &length) == 0);
+        struct bladerf2_board_data *bd = dev->board_data;
+        for (unsigned int i = 0; i < 3; ++i) {
+            assert(bd->state == STATE_INITIALIZED);
+            assert(bladerf_get_stream_counters(dev, BLADERF_RX, &counts) == 0);
+            assert(counts.overruns == (UINT64_C(5) << 32) + 1 &&
+                   counts.underruns == 0);
+            assert(bladerf_get_stream_counters(dev, BLADERF_TX, &counts) == 0);
+            assert(counts.underruns == (UINT64_C(29) << 32) + 25 &&
+                   counts.overruns == 0);
+            if (i == 2) {
+                break;
+            }
+            fail_version = i == 0 ? BLADERF_ERR_TIMEOUT : 0;
+            fail_init    = i == 1;
+            assert(dev->board->load_fpga(dev, &image, length) ==
+                   BLADERF_ERR_TIMEOUT);
+            assert(bd->state == STATE_FPGA_LOADED);
+            assert((bd->rfic == NULL) == (i == 0));
+            unsigned int before = counter_reads;
+            int rx = bladerf_get_stream_counters(dev, BLADERF_RX, &counts);
+            int tx = bladerf_get_stream_counters(dev, BLADERF_TX, &counts);
+            fprintf(stderr, "partial stream counters RX=%d TX=%d reads=%u\n",
+                    rx, tx, counter_reads - before);
+            passed &= rx == BLADERF_ERR_NOT_INIT && tx == BLADERF_ERR_NOT_INIT &&
+                      counter_reads == before;
+            fail_version = fail_init = 0;
+            assert(dev->board->load_fpga(dev, &image, length) == 0);
+        }
+        bladerf_close(dev);
+        return !(passed && counter_reads == 12);
+    }
     if (argc == 2 && strcmp(argv[1], "--reload-recovery") == 0) {
         const struct {
             int cleanup, load;
