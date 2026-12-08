@@ -1238,7 +1238,7 @@ static int bladerf2_get_applied_sample_rate(struct bladerf *dev,
     }
 
     CHECK_STATUS(board_data->rfic->get_sample_rate(dev, ch, rate));
-    CHECK_AD936X(dev->backend->ad9361_spi_read(
+    CHECK_STATUS(dev->backend->ad9361_spi_read(
         dev, filter_control_register | AD936X_READ | AD936X_CNT(1),
         &filter_control_readback));
 
@@ -1794,7 +1794,7 @@ static int bladerf2_get_quick_tune(struct bladerf *dev,
             address = AD936X_REG_TX_FAST_LOCK_SETUP;
         }
         address |= AD936X_READ | AD936X_CNT(1);
-        CHECK_AD936X(dev->backend->ad9361_spi_read(dev, address, &data));
+        CHECK_STATUS(dev->backend->ad9361_spi_read(dev, address, &data));
         if ((data >> AD936X_SPI_FIRST_BYTE_SHIFT) &
             AD936X_FAST_LOCK_MODE_ENABLE) {
             log_error("Set the frequency before refreshing a quick-tune "
