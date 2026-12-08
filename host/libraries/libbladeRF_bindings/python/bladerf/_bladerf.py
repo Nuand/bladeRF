@@ -294,6 +294,28 @@ def sample_buffer_size(num_samples, fmt=Format.SC16_Q11):
         raise ValueError("Unsupported sample format: {}".format(fmt))
 
 
+def _interleave_stream_buffer(operation, layout, fmt, buffer_size, samples):
+    if not isinstance(layout, ChannelLayout):
+        layout = ChannelLayout(operator.index(layout))
+    if not isinstance(fmt, Format):
+        fmt = Format(operator.index(fmt))
+    count = operator.index(buffer_size)
+    if count >= 1 << (8 * ffi.sizeof("unsigned int")):
+        raise OverflowError("buffer_size exceeds unsigned int")
+    required = sample_buffer_size(count, fmt)
+    if fmt in (Format.SC16_Q11_META, Format.SC8_Q7_META, Format.PACKET_META):
+        if required < 16:
+            raise ValueError("Metadata format requires a 16-byte header")
+    if layout in (ChannelLayout.RX_X2, ChannelLayout.TX_X2) and count % 2:
+        raise ValueError("Two-channel layout requires an even sample count")
+
+    buf = ffi.from_buffer(samples, require_writable=True)
+    if ffi.sizeof(buf) < required:
+        raise ValueError("{}-byte buffer is too small; {} bytes required".format(
+            ffi.sizeof(buf), required))
+    _check_error(operation(layout.value, _native_format(fmt.value), count, buf))
+
+
 def allocate_buffer(num_samples, fmt=Format.SC16_Q11):
     return bytearray(sample_buffer_size(num_samples, fmt))
 
@@ -1206,24 +1228,12 @@ class BladeRF:
     # Streaming format
 
     def interleave_stream_buffer(self, layout, format, buffer_size, samples):
-        if isinstance(layout, ChannelLayout):
-            layout = layout.value
-        if isinstance(format, Format):
-            format = format.value
-        ret = libbladeRF.bladerf_interleave_stream_buffer(
-            layout, _native_format(format), buffer_size,
-            ffi.from_buffer(samples, require_writable=True))
-        _check_error(ret)
+        _interleave_stream_buffer(libbladeRF.bladerf_interleave_stream_buffer,
+                                  layout, format, buffer_size, samples)
 
     def deinterleave_stream_buffer(self, layout, format, buffer_size, samples):
-        if isinstance(layout, ChannelLayout):
-            layout = layout.value
-        if isinstance(format, Format):
-            format = format.value
-        ret = libbladeRF.bladerf_deinterleave_stream_buffer(
-            layout, _native_format(format), buffer_size,
-            ffi.from_buffer(samples, require_writable=True))
-        _check_error(ret)
+        _interleave_stream_buffer(libbladeRF.bladerf_deinterleave_stream_buffer,
+                                  layout, format, buffer_size, samples)
 
     # Streaming
 
