@@ -3790,6 +3790,8 @@ TEST(TEST_LIBBLADERF, partial_reload_rfic)
 }
 
 TEST(TEST_LIBBLADERF, tuning_capabilities) {
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_TUNING_MODES
+                             "\" --configured-tuning-mode"));
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_TUNING_MODES "\" --configured-reload"));
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_NIOS_TUNING_HOST "\""));
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_NIOS_TUNING_BOTH "\""));
