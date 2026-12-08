@@ -179,10 +179,24 @@ static void *probe_streams(void *argument)
     return NULL;
 }
 
+static void *change_tuning_mode(void *argument)
+{
+    struct bladerf *dev = argument;
+    for (unsigned int i = 0; i < 1000; ++i) {
+        const int status = bladerf_set_tuning_mode(
+            dev, BLADERF_TUNING_MODE_HOST + (i & 1));
+        if (status != 0) {
+            return (void *)(intptr_t)status;
+        }
+    }
+    return NULL;
+}
+
 int main(int argc, char **argv)
 {
     const struct board_fns board = {
         .set_tuning_mode = bladerf2_set_tuning_mode,
+        .get_loopback_modes = bladerf2_get_loopback_modes,
         .get_correction = bladerf2_get_correction,
         .set_correction = bladerf2_set_correction,
         .set_sample_rate = bladerf2_set_sample_rate,
@@ -202,12 +216,13 @@ int main(int argc, char **argv)
         .board = &board, .board_data = &data, .backend = &backend,
     };
     unsigned int failures = 0;
+    MUTEX_INIT(&dev.lock);
     if (argc == 2 && strcmp(argv[1], "--loopbacks") == 0) {
         for (int mode = BLADERF_TUNING_MODE_HOST;
              mode <= BLADERF_TUNING_MODE_FPGA; ++mode) {
             data.tuning_mode = mode;
             const struct bladerf_loopback_modes *modes = NULL;
-            const int count = bladerf2_get_loopback_modes(&dev, &modes);
+            const int count = bladerf_get_loopback_modes(&dev, &modes);
             bool bist = false, none = false, firmware = false;
             for (int i = 0; i < count; ++i) {
                 bist |= modes[i].mode == BLADERF_LB_RFIC_BIST;
@@ -215,14 +230,27 @@ int main(int argc, char **argv)
                 firmware |= modes[i].mode == BLADERF_LB_FIRMWARE;
             }
             if (!none || !firmware || bist != (mode == BLADERF_TUNING_MODE_HOST) ||
-                count != bladerf2_get_loopback_modes(&dev, NULL)) {
+                count != bladerf_get_loopback_modes(&dev, NULL)) {
                 fprintf(stderr, "mode=%d: incompatible loopback list\n", mode);
                 ++failures;
             }
         }
+        pthread_t writer;
+        void *result = NULL;
+        if (pthread_create(&writer, NULL, change_tuning_mode, &dev) != 0) {
+            return EXIT_FAILURE;
+        }
+        for (unsigned int i = 0; i < 1000; ++i) {
+            const struct bladerf_loopback_modes *modes = NULL;
+            const int count = bladerf_get_loopback_modes(&dev, &modes);
+            failures += count < 2 || count > 3 || modes == NULL;
+            failures += !bladerf_is_loopback_mode_supported(&dev, BLADERF_LB_NONE);
+        }
+        failures += pthread_join(writer, &result) != 0;
+        failures += result != NULL;
+        MUTEX_DESTROY(&dev.lock);
         return failures != 0;
     }
-    MUTEX_INIT(&dev.lock);
     if (argc == 2 && strcmp(argv[1], "--rx-dc-fields") == 0) {
         struct ad9361_rf_phy phy;
         const uint32_t ports[] = {

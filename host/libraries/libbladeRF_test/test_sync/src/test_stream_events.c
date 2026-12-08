@@ -316,7 +316,8 @@ static void *submit_buffers(void *opaque)
     if (submit_producer->sync != NULL) {
         struct bladerf_sync *sync = submit_producer->sync;
         if (sync_submit_deadline) {
-            submit_producer->status = sync_tx(sync, samples, 1, NULL, 30);
+            struct bladerf_metadata meta = { .timestamp = 0 };
+            submit_producer->status = sync_tx(sync, samples, 1, &meta, 30);
         } else {
             MUTEX_LOCK(&sync->lock);
             MUTEX_LOCK(&sync->buf_mgmt.lock);
@@ -929,8 +930,11 @@ int main(int argc, char **argv)
         return failures != 0;
     }
     if (argc == 2 && (strcmp(argv[1], "--sync-startup") == 0 ||
-                     strcmp(argv[1], "--sync-submit-deadline") == 0)) {
-        sync_submit_deadline = strcmp(argv[1], "--sync-submit-deadline") == 0;
+                     strcmp(argv[1], "--sync-submit-deadline") == 0 ||
+                     strcmp(argv[1], "--sync-submit-recovery") == 0)) {
+        const bool recovery = strcmp(argv[1], "--sync-submit-recovery") == 0;
+        sync_submit_deadline = recovery ||
+            strcmp(argv[1], "--sync-submit-deadline") == 0;
         const struct backend_fns submit_fns = {
             .submit_stream_buffer = submit_backend,
         };
@@ -939,11 +943,16 @@ int main(int argc, char **argv)
         dev.board = &board;
         COND_INIT(&stream.stream_started);
         submit_stop = true;
-        alarm(5);
+        alarm(15);
         const bladerf_stream_state states[] = {STREAM_IDLE, STREAM_DONE};
         const unsigned int stream_timeouts[] = {1000, 0, 10};
+        const bladerf_format formats[] = {
+            BLADERF_FORMAT_SC16_Q11, BLADERF_FORMAT_SC16_Q11_META,
+            BLADERF_FORMAT_SC8_Q7_META, BLADERF_FORMAT_PACKET_META,
+        };
         unsigned int cases = ARRAY_SIZE(states);
         if (sync_submit_deadline) cases *= ARRAY_SIZE(stream_timeouts);
+        if (recovery) cases *= ARRAY_SIZE(formats);
         for (unsigned int i = 0; i < cases; ++i) {
             const bladerf_stream_state prior = states[i % ARRAY_SIZE(states)];
             stream.state = prior;
@@ -952,6 +961,7 @@ int main(int argc, char **argv)
                 SYNC_BUFFER_PARTIAL, SYNC_BUFFER_EMPTY,
             };
             void *buffers[] = {samples, startup_samples[1]};
+            size_t lengths[] = {0, 0};
             struct sync_worker worker = {
                 .stream = &stream, .state = SYNC_WORKER_STATE_RUNNING,
             };
@@ -973,7 +983,36 @@ int main(int argc, char **argv)
                                                 .sync = &sync };
             if (sync_submit_deadline) {
                 sync.stream_config.timeout_ms =
-                    stream_timeouts[i / ARRAY_SIZE(states)];
+                    stream_timeouts[(i / ARRAY_SIZE(states)) %
+                                    ARRAY_SIZE(stream_timeouts)];
+            }
+            if (recovery) {
+                const bladerf_format format = formats[i /
+                    (ARRAY_SIZE(states) * ARRAY_SIZE(stream_timeouts))];
+                const unsigned int bytes = samples_to_bytes(format, 1);
+                stream.format = sync.stream_config.format = format;
+                stream.samples_per_buffer =
+                    sync.stream_config.samples_per_buffer = sizeof(samples) / bytes;
+                stream.cb = tx_callback;
+                stream.user_data = &sync;
+                sync.stream_config.bytes_per_sample = bytes;
+                sync.buf_mgmt.actual_lengths = lengths;
+                sync.meta.msg_size = sizeof(samples);
+                sync.meta.msg_per_buf = 1;
+                sync.meta.samples_per_msg = (sizeof(samples) -
+                                             METADATA_HEADER_SIZE) / bytes;
+                sync.meta.curr_msg_off = sync.meta.samples_per_msg - 1;
+                sync.meta.curr_msg = (uint8_t *)samples;
+                sync.meta.samples_per_ts = 1;
+                sync.meta.in_burst = true;
+                sync.meta.state = SYNC_META_STATE_SAMPLES;
+                if (format == BLADERF_FORMAT_PACKET_META) {
+                    sync.state = SYNC_STATE_USING_PACKET_META;
+                } else if (format != BLADERF_FORMAT_SC16_Q11) {
+                    sync.state = SYNC_STATE_USING_BUFFER_META;
+                }
+                COND_INIT(&sync.buf_mgmt.buf_ready);
+                MUTEX_INIT(&worker.request_lock);
             }
             MUTEX_INIT(&sync.lock);
             MUTEX_INIT(&sync.buf_mgmt.lock);
@@ -1009,13 +1048,16 @@ int main(int argc, char **argv)
             clock_gettime(CLOCK_MONOTONIC, &after);
             const double elapsed_ms = (after.tv_sec - before.tv_sec) * 1000.0 +
                                       (after.tv_nsec - before.tv_nsec) / 1000000.0;
+            const bool packet = stream.format == BLADERF_FORMAT_PACKET_META;
             bool passed = producer.status == 0 && submissions == 1 &&
                 buffers_status[0] == SYNC_BUFFER_IN_FLIGHT &&
                 sync.buf_mgmt.submitter == SYNC_TX_SUBMITTER_FN;
             if (sync_submit_deadline) {
+                const sync_buffer_status expected =
+                    packet ? SYNC_BUFFER_EMPTY : SYNC_BUFFER_FULL;
                 passed = producer.status == BLADERF_ERR_TIMEOUT &&
                          submissions == 0 && elapsed_ms < 150 &&
-                         buffers_status[0] == SYNC_BUFFER_FULL;
+                         buffers_status[0] == expected;
             }
             printf("sync-startup prior=%d status=%d submissions=%u buffer=%d "
                    "submitter=%d stream_timeout=%u elapsed_ms=%.2f passed=%u\n", prior,
@@ -1023,11 +1065,64 @@ int main(int argc, char **argv)
                    sync.buf_mgmt.submitter, sync.stream_config.timeout_ms,
                    elapsed_ms, passed);
             failures += !passed;
+            if (recovery) {
+                uint8_t retained[sizeof(samples)];
+                const int16_t next_sample[] = {0x123, 0x456};
+                struct bladerf_metadata meta = { .timestamp = 0 };
+                memcpy(retained, samples, sizeof(samples));
+                MUTEX_LOCK(&stream.lock);
+                stream.state = STREAM_RUNNING;
+                MUTEX_UNLOCK(&stream.lock);
+                fail_first_submission = true;
+                const int failed = sync_tx(&sync, next_sample, 1, &meta, 100);
+                fail_first_submission = false;
+                const int result = sync_tx(&sync, next_sample, 1, &meta, 100);
+                passed = failed == BLADERF_ERR_IO && result == 0 &&
+                         submissions == 2;
+                size_t offset = METADATA_HEADER_SIZE;
+                if (stream.format == BLADERF_FORMAT_SC16_Q11) {
+                    offset = 0;
+                }
+                if (packet) {
+                    const uint32_t deferred[] = { 1, 2 };
+                    passed = passed && pending->buffer == buffers[0] &&
+                             pending->length == (int)(offset + sizeof(next_sample)) &&
+                             buffers_status[1] == SYNC_BUFFER_EMPTY &&
+                             memcmp(pending->buffer + offset, next_sample,
+                                    sizeof(next_sample)) == 0;
+                    if (passed) {
+                        passed = sync_tx(&sync, deferred, ARRAY_SIZE(deferred),
+                                         &meta, 100) == 0 && submissions == 2;
+                    }
+                    if (passed) {
+                        pending->status = LIBUSB_TRANSFER_COMPLETED;
+                        pending->actual_length = pending->length;
+                        pending->callback(pending);
+                        passed = submissions == 3 &&
+                                 pending->buffer == buffers[1] &&
+                                 pending->length == (int)(offset + sizeof(deferred)) &&
+                                 memcmp(pending->buffer + offset, deferred,
+                                        sizeof(deferred)) == 0;
+                    }
+                } else {
+                    passed &= memcmp(retained, samples, sizeof(samples)) == 0;
+                    passed &= memcmp((uint8_t *)buffers[1] + offset, next_sample,
+                                     sync.stream_config.bytes_per_sample) == 0;
+                }
+                printf("sync-recovery format=%d prior=%d failed=%d retry=%d "
+                       "submissions=%u passed=%u\n", stream.format, prior,
+                       failed, result, submissions, passed);
+                failures += !passed;
+            }
             if (submissions != 0) {
                 bladerf_submit_stream_buffer(&stream,
                                                BLADERF_STREAM_SHUTDOWN, 0);
                 pending->status = LIBUSB_TRANSFER_CANCELLED;
                 pending->callback(pending);
+            }
+            if (recovery) {
+                COND_DESTROY(&sync.buf_mgmt.buf_ready);
+                MUTEX_DESTROY(&worker.request_lock);
             }
             MUTEX_DESTROY(&sync.buf_mgmt.lock);
             MUTEX_DESTROY(&sync.lock);
