@@ -25,6 +25,22 @@ from bladerf import _bladerf as api
 
 
 class MetadataTest(unittest.TestCase):
+    def check_composite_flags_round_trip(self):
+        flags = api.MetadataFlags.TX_BURST_START | api.MetadataFlags.TX_NOW
+        status = api.MetadataStatus.OVERRUN | api.MetadataStatus.RX_HW_MINIEXP2
+        native = api.ffi.new("struct bladerf_metadata *")
+        native.flags = int(flags) | (1 << 29)
+        native.status = int(status) | (1 << 30)
+        result = api.Metadata.from_struct(native[0])
+        self.assertIsInstance(result.flags, api.MetadataFlags)
+        self.assertIsInstance(result.status, api.MetadataStatus)
+        self.assertEqual(result.flags & flags, flags)
+        self.assertEqual(result.status & status, status)
+        self.assertEqual(result.flags.value, native.flags)
+        self.assertEqual(result.status.value, native.status)
+        self.assertEqual(result.to_struct().flags, native.flags)
+        self.assertEqual(result.to_struct().status, native.status)
+
     def test_status_matches_native_error_bits(self):
         self.assertEqual(api.MetadataStatus.OVERRUN.value, 1)
         self.assertEqual(api.MetadataStatus.UNDERRUN.value, 2)
