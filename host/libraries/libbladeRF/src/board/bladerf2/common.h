@@ -162,6 +162,7 @@ struct bladerf2_board_data {
 
     /* Format currently being used with a module, or -1 if module is not used */
     bladerf_format module_format[NUM_MODULES];
+    uint8_t dormant_x1_peer_mask[NUM_MODULES];
 
     /* Which mode of operation we use for tuning */
     bladerf_tuning_mode tuning_mode;

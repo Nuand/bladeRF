@@ -398,7 +398,11 @@ static int _rfic_fpga_enable_module(struct bladerf *dev,
                                (dir_pending || board_data->backend_pending[dir]));
 
     /* Perform Direction Teardown */
-    if (dir_pending && !dir_enable) {
+    if (!dir_enable && (dir_pending || board_data->sync[dir].initialized)) {
+        const bladerf_channel_layout layout = board_data->sync[dir].stream_config.layout;
+        if (!dir_pending && (layout == BLADERF_RX_X1 || layout == BLADERF_TX_X1)) {
+            board_data->dormant_x1_peer_mask[dir] = 1u << (ch ^ 2);
+        }
         sync_deinit(&board_data->sync[dir]);
         perform_format_deconfig(dev, dir);
     }

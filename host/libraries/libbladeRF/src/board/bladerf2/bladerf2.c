@@ -810,12 +810,30 @@ static int bladerf2_enable_module(struct bladerf *dev,
 
     struct bladerf2_board_data *board_data = dev->board_data;
 
+    const bladerf_direction dir =
+        BLADERF_CHANNEL_IS_TX(ch) ? BLADERF_TX : BLADERF_RX;
+    if (_get_rffe_control_bit_for_ch(ch) < 0) {
+        return BLADERF_ERR_INVAL;
+    }
     if (enable) {
+        if (board_data->dormant_x1_peer_mask[dir] == (1u << ch)) {
+            struct bladerf_sync *sync = &board_data->sync[dir];
+            const struct stream_config *config = &sync->stream_config;
+            int status = dev->board->sync_config(
+                dev, config->layout, config->format, sync->buf_mgmt.num_buffers,
+                config->samples_per_buffer, config->num_xfers, config->timeout_ms);
+            if (status != 0) {
+                board_data->dormant_x1_peer_mask[dir] = 1u << ch;
+                return status;
+            }
+        }
+        board_data->dormant_x1_peer_mask[dir] = 0;
         return board_data->rfic->enable_module(dev, ch, enable);
     }
 
-    const bladerf_direction dir =
-        BLADERF_CHANNEL_IS_TX(ch) ? BLADERF_TX : BLADERF_RX;
+    if (board_data->dormant_x1_peer_mask[dir] == (1u << ch)) {
+        board_data->dormant_x1_peer_mask[dir] = 0;
+    }
     int status;
     WITH_MUTEX(&board_data->sync_admission[dir], {
         status = board_data->rfic->enable_module(dev, ch, enable);
@@ -2865,6 +2883,9 @@ static int bladerf2_set_tuning_mode(struct bladerf *dev,
             log_error("%s: invalid tuning mode (%d)\n", __FUNCTION__, mode);
             return BLADERF_ERR_INVAL;
     }
+
+    board_data->dormant_x1_peer_mask[BLADERF_RX] = 0;
+    board_data->dormant_x1_peer_mask[BLADERF_TX] = 0;
 
     /* De-initialize RFIC if it's initialized by another tuning mode */
     if (NULL != rfic_other) {

@@ -147,6 +147,7 @@ int perform_format_config(struct bladerf *dev,
 
     CHECK_STATUS(dev->backend->config_gpio_write(dev, gpio_val));
 
+    board_data->dormant_x1_peer_mask[dir] = 0;
     if (board_data->module_format[dir] != format) {
         board_data->module_format[dir] = format;
         check_total_sample_rate(dev);

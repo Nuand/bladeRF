@@ -2701,6 +2701,11 @@ int CALL_CONV bladerf_deinterleave_stream_buffer(bladerf_channel_layout layout,
  * When a synchronous stream is associated with the specified channel, this will
  * shut down the underlying asynchronous stream when `enable` = false.
  *
+ * On a dual-channel bladeRF, an X1 stream can use either physical channel.
+ * After sync configuration, explicitly disabling the unused channel before
+ * enabling the selected channel preserves the configured sample format and
+ * buffer settings. Disabling both channels releases the whole direction.
+ *
  * When transmitting samples, be sure to provide ample time for TX samples reach
  * the RF front-end before calling this function with `enable` = false. (This
  * can be achieved easily when using metadata, as shown on

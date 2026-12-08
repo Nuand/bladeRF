@@ -373,12 +373,14 @@ static int _rfic_host_enable_module(struct bladerf *dev,
         }
         CHECK_STATUS(
             set_ad9361_port_by_freq(phy, ch, dir_enable, freq, rx_crossover));
+    }
 
-        /* Tear down sync interface if required */
-        if (!dir_enable) {
-            sync_deinit(&board_data->sync[dir]);
-            perform_format_deconfig(dev, dir);
+    if (!dir_enable && (dir_pending || board_data->sync[dir].initialized)) {
+        if (!dir_pending && (layout == BLADERF_RX_X1 || layout == BLADERF_TX_X1)) {
+            board_data->dormant_x1_peer_mask[dir] = 1u << (ch ^ 2);
         }
+        sync_deinit(&board_data->sync[dir]);
+        perform_format_deconfig(dev, dir);
     }
 
     /* Reset FIFO if we are enabling an additional RX channel */
