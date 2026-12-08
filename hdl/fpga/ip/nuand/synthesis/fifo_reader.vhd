@@ -89,6 +89,7 @@ architecture simple of fifo_reader is
     type meta_fsm_t is record
         state           : meta_state_t;
         dma_downcount   : natural range 0 to DMA_BUF_SIZE_SS;
+        packet_remaining : unsigned(15 downto 0);
         meta_pkt_sop    : std_logic;
         meta_pkt_eop    : std_logic;
         skip_padding    : std_logic;
@@ -104,6 +105,7 @@ architecture simple of fifo_reader is
     constant META_FSM_RESET_VALUE : meta_fsm_t := (
         state           => META_LOAD,
         dma_downcount   => 0,
+        packet_remaining => (others => '0'),
         meta_pkt_sop    => '0',
         meta_pkt_eop    => '0',
         skip_padding    => '0',
@@ -259,7 +261,7 @@ begin
             when META_WAIT =>
 
                 if( packet_en = '1' ) then
-                   meta_future.dma_downcount <= to_integer(unsigned(meta_current.meta_cache(15 downto 0)));
+                   meta_future.packet_remaining <= unsigned(meta_current.meta_cache(15 downto 0));
                 elsif NUM_STREAMS = 2 and fifo_current.fifo_read = '1' then
                    meta_future.dma_downcount <=
                        meta_current.dma_downcount - NUM_STREAMS;
@@ -294,13 +296,13 @@ begin
                 else
                    if packet_ready = '0' then
                        meta_future.meta_pkt_sop <= meta_current.meta_pkt_sop;
-                   elsif meta_current.dma_downcount <= 1 then
-                       meta_future.dma_downcount <= 0;
+                   elsif meta_current.packet_remaining <= 1 then
+                       meta_future.packet_remaining <= (others => '0');
                        meta_future.meta_time_go <= '0';
                        meta_future.meta_pkt_eop <= '1';
                        meta_future.state <= META_LOAD;
                    else
-                       meta_future.dma_downcount <= meta_current.dma_downcount - 1;
+                       meta_future.packet_remaining <= meta_current.packet_remaining - 1;
                    end if;
                 end if;
 
@@ -616,8 +618,8 @@ begin
 
                 fifo_future.packet_control.pkt_eop <= '0';
 
-                if( meta_current.meta_time_go = '1' and meta_current.dma_downcount > 0 and packet_ready = '1' ) then
-                    if( meta_current.dma_downcount = 1 ) then
+                if( meta_current.meta_time_go = '1' and meta_current.packet_remaining /= 0 and packet_ready = '1' ) then
+                    if( meta_current.packet_remaining = 1 ) then
                         fifo_future.packet_control.pkt_eop <= '1';
                     end if;
                     fifo_future.packet_control.data_valid <= '1';
