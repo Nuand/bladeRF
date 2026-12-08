@@ -3049,13 +3049,16 @@ TEST(TEST_LIBBLADERF, stream_events) {
         SCOPED_TRACE(option);
         ASSERT_EQ(0, std::system((command + option).c_str()));
     }
-    std::string allocations = command + "--init-host-allocations";
+    for (const char *option : {"--init-host-allocations",
+                               "--sync-submit-recovery"}) {
+        std::string allocations = command + option;
 #ifdef BLADERF_TEST_VALGRIND
-    allocations = "\"" BLADERF_TEST_VALGRIND "\" --quiet --leak-check=full "
-                  "--errors-for-leak-kinds=definite,indirect "
-                  "--error-exitcode=99 " + allocations;
+        allocations = "\"" BLADERF_TEST_VALGRIND "\" --quiet --leak-check=full "
+                      "--errors-for-leak-kinds=definite,indirect "
+                      "--error-exitcode=99 " + allocations;
 #endif
-    ASSERT_EQ(0, std::system(allocations.c_str()));
+        ASSERT_EQ(0, std::system(allocations.c_str()));
+    }
     ASSERT_EQ(0, std::system((command + "--init-resource-failures").c_str()));
     ASSERT_EQ(0, std::system((command + "--event-failures").c_str()));
 }
@@ -3122,7 +3125,13 @@ TEST(TEST_LIBBLADERF, rational_ranges) {
 }
 
 TEST(TEST_LIBBLADERF, loopback_modes) {
+#ifdef BLADERF_TEST_VALGRIND
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_VALGRIND "\" --tool=helgrind "
+                            "--error-exitcode=99 \"" BLADERF_TEST_TUNING_MODE
+                            "\" --loopbacks"));
+#else
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_TUNING_MODE "\" --loopbacks"));
+#endif
 }
 #endif
 
