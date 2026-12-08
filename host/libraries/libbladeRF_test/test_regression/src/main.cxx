@@ -2471,6 +2471,12 @@ TEST_F(hdl, vsim_version) {
     EXPECT_EQ(status, 0);
 }
 
+TEST_F(hdl, rx_mux_corrections) {
+    status = std::system("vsim -c -do \"cd ../../bladerf/modelsim; "
+                         "do rx_mux_corrections.do\"");
+    ASSERT_EQ(0, status);
+}
+
 class verify : public hdl,
                public testing::WithParamInterface<std::tuple<bool,bool,bool>> {
 };
