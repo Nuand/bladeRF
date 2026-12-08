@@ -1289,6 +1289,40 @@ TEST_F(hil, quick_tune_refresh) {
                 ASSERT_EQ(0, bladerf_enable_module(device, channel, false));
             }
             ASSERT_EQ(0, bladerf_set_tuning_mode(device, mode));
+            for (auto ch : {BLADERF_CHANNEL_RX(0), BLADERF_CHANNEL_TX(0)}) {
+                auto other = BLADERF_CHANNEL_RX(0);
+                if (ch == BLADERF_CHANNEL_RX(0)) {
+                    other = BLADERF_CHANNEL_TX(0);
+                }
+                const bladerf_frequency target = 1056000000;
+                bladerf_quick_tune saved{};
+                bladerf_frequency actual = 0;
+                ASSERT_EQ(0, bladerf_set_frequency(device, other, 950400000));
+                ASSERT_EQ(0, bladerf_set_frequency(device, ch, target));
+                ASSERT_EQ(0, bladerf_get_quick_tune(device, ch, &saved));
+                ASSERT_EQ(0, bladerf_set_frequency(device, ch, 864000000));
+                ASSERT_EQ(0, bladerf_schedule_retune(device, ch,
+                             BLADERF_RETUNE_NOW, 0, &saved));
+                ASSERT_EQ(0, bladerf_get_frequency(device, ch, &actual));
+                EXPECT_EQ(target, actual);
+                ASSERT_EQ(0, bladerf_set_frequency(device, other, 892800000));
+                ASSERT_EQ(0, bladerf_set_frequency(device, ch, target));
+                ASSERT_EQ(0, bladerf_get_frequency(device, ch, &actual));
+                EXPECT_EQ(target, actual);
+
+                bladerf_quick_tune copy{};
+                ASSERT_EQ(0, bladerf_set_frequency(device, ch, 3500000000ULL));
+                ASSERT_EQ(0, bladerf_schedule_retune(device, ch,
+                             BLADERF_RETUNE_NOW, 0, &saved));
+                ASSERT_EQ(0, bladerf_get_quick_tune(device, ch, &copy));
+                EXPECT_EQ(saved.port, copy.port);
+                EXPECT_EQ(saved.spdt, copy.spdt);
+                ASSERT_EQ(0, bladerf_set_frequency(device, ch, 864000000));
+                ASSERT_EQ(0, bladerf_schedule_retune(device, ch,
+                             BLADERF_RETUNE_NOW, 0, &copy));
+                ASSERT_EQ(0, bladerf_get_frequency(device, ch, &actual));
+                EXPECT_EQ(target, actual);
+            }
         }
         for (bladerf_direction direction : {BLADERF_RX, BLADERF_TX}) {
             for (size_t sender = 0; sender < devices.size(); ++sender) {
