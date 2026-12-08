@@ -243,23 +243,11 @@ static int _rfic_host_enable_module(struct bladerf *dev,
     CHECK_STATUS(dev->backend->rffe_control_read(dev, &reg));
     reg_old    = reg;
     ch_pending = _rffe_ch_enabled(reg, ch) != enable;
-    layout = board_data->sync->stream_config.layout;
+    layout = board_data->sync[dir].stream_config.layout;
     mimo_enabled = layout == BLADERF_RX_X2 || layout == BLADERF_TX_X2;
 
     if (enable && ch_pending) {
         CHECK_STATUS(rfic->get_frequency(dev, ch, &freq));
-    }
-
-    if (layout == BLADERF_TX_X2) {
-        if (enable) {
-            log_debug("Enabling both TX channels. MIMO layout configured.\n");
-            reg |= (1 << _get_rffe_control_bit_for_ch(BLADERF_CHANNEL_TX(0)));
-            reg |= (1 << _get_rffe_control_bit_for_ch(BLADERF_CHANNEL_TX(1)));
-        } else {
-            log_debug("Disabling both TX channels. MIMO layout configured.\n");
-            reg &= ~(1 << _get_rffe_control_bit_for_ch(BLADERF_CHANNEL_TX(0)));
-            reg &= ~(1 << _get_rffe_control_bit_for_ch(BLADERF_CHANNEL_TX(1)));
-        }
     }
 
     if (layout == BLADERF_RX_X2) {
