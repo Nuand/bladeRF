@@ -69,26 +69,6 @@ int gain_cal_csv_to_bin(struct bladerf *dev, const char *csv_path, const char *b
 int load_gain_calibration(struct bladerf *dev, bladerf_channel ch, const char *binary_path);
 
 /**
- * @brief Retrieve the gain correction gain delta between the current frequency and the target frequency.
- *
- * This function determines the gain correction difference between two frequencies,
- * using the calibration table associated with the specified channel.
- * The result is based on the gain correction values retrieved from the calibration table entries.
- *
- * @param dev                 Pointer to the bladeRF device structure.
- * @param freq                The target frequency for which the gain correction gain is to be determined.
- * @param ch                  The bladeRF channel to use when fetching the gain calibration table.
- * @param compensated_gain    The gain correction result
- *
- * @return 0 on success, BLADERF_ERR_* code on failure.
- */
-int get_gain_correction(struct bladerf *dev,
-                        bladerf_frequency freq,
-                        bladerf_channel ch,
-                        bladerf_gain *compensated_gain);
-
-
-/**
  * Retrieves a gain calibration entry for a specified frequency by interpolating
  * between the nearest lower and higher frequency calibration entries in the given
  * calibration table.
@@ -124,8 +104,10 @@ int get_gain_cal_entry(const struct bladerf_gain_cal_tbl *tbl,
  * @param dev       The bladeRF device structure pointer.
  * @param ch        The bladeRF channel to use.
  * @param frequency The target frequency.
+ * @param target    The requested gain in dB.
  */
-int apply_gain_correction(struct bladerf *dev, bladerf_channel ch, bladerf_frequency frequency);
+int apply_gain_correction(struct bladerf *dev, bladerf_channel ch,
+                          bladerf_frequency frequency, bladerf_gain target);
 
 /**
  * @brief Frees the resources of a gain calibration table and resets its fields.

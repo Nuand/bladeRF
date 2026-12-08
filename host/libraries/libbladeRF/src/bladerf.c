@@ -545,7 +545,6 @@ int bladerf_set_gain(struct bladerf *dev, bladerf_channel ch, int gain)
     int status;
     bladerf_gain_mode gain_mode;
     bladerf_frequency freq;
-    bladerf_gain assigned_gain = gain;
     MUTEX_LOCK(&dev->lock);
 
     /* Change gain mode to manual if ch = RX */
@@ -566,18 +565,27 @@ int bladerf_set_gain(struct bladerf *dev, bladerf_channel ch, int gain)
         }
     }
 
+    if (dev->gain_tbls[ch].enabled) {
+        status = dev->board->get_frequency(dev, ch, &freq);
+        if (status != 0) {
+            log_error("Failed to get frequency\n");
+            goto error;
+        }
+
+        status = apply_gain_correction(dev, ch, freq, gain);
+        if (status != 0) {
+            log_error("Failed to set gain correction\n");
+            goto error;
+        }
+    } else {
+        status = dev->board->set_gain(dev, ch, gain);
+        if (status != 0) {
+            log_error("Failed to set gain\n");
+            goto error;
+        }
+    }
+
     dev->gain_tbls[ch].gain_target = gain;
-
-    if (dev->gain_tbls[ch].enabled == true) {
-        dev->board->get_frequency(dev, ch, &freq);
-        get_gain_correction(dev, freq, ch, &assigned_gain);
-    }
-
-    status = dev->board->set_gain(dev, ch, assigned_gain);
-    if (status != 0) {
-        log_error("Failed to set gain\n");
-        goto error;
-    }
 
 error:
     MUTEX_UNLOCK(&dev->lock);
@@ -808,7 +816,7 @@ int bladerf_set_frequency(struct bladerf *dev,
     status = dev->board->set_frequency(dev, ch, frequency);
 
     if (dev->gain_tbls[ch].enabled && status == 0) {
-        status = apply_gain_correction(dev, ch, frequency);
+        status = apply_gain_correction(dev, ch, frequency, dev->gain_tbls[ch].gain_target);
         if (status != 0) {
             log_error("Failed to set gain correction\n");
         }

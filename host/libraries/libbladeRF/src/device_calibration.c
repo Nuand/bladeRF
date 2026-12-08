@@ -21,6 +21,7 @@
 
 
 #include <string.h>
+#include <math.h>
 #include <stdio.h>
 #include "common.h"
 #include "libbladeRF.h"
@@ -50,8 +51,6 @@
     .minor = 0, \
     .patch = 0, \
 }
-
-#define __round_int(x) (x >= 0 ? (int)(x + 0.5) : (int)(x - 0.5))
 
 #define RETURN_ERROR_STATUS(_what, _status)                   \
     do {                                                      \
@@ -494,41 +493,22 @@ int get_gain_cal_entry(const struct bladerf_gain_cal_tbl *tbl, bladerf_frequency
     return 0;
 }
 
-int get_gain_correction(struct bladerf *dev, bladerf_frequency freq, bladerf_channel ch, bladerf_gain *compensated_gain) {
-    int status = 0;
-    struct bladerf_gain_cal_tbl *cal_table = &dev->gain_tbls[ch];
-    struct bladerf_gain_cal_entry entry_next;
+int apply_gain_correction(struct bladerf *dev, bladerf_channel ch,
+                          bladerf_frequency frequency, bladerf_gain target)
+{
+    struct bladerf_gain_cal_entry entry;
+    double compensated_gain;
 
-    CHECK_STATUS(get_gain_cal_entry(cal_table, freq, &entry_next));
-
-    *compensated_gain = __round_int(cal_table->gain_target - entry_next.gain_corr);
-
-    log_verbose("Target gain:  %i, Compen. gain: %i\n", dev->gain_tbls[ch].gain_target, *compensated_gain);
-    return status;
-}
-
-int apply_gain_correction(struct bladerf *dev, bladerf_channel ch, bladerf_frequency frequency) {
-    struct bladerf_range const *gain_range = NULL;
-    bladerf_frequency current_frequency;
-    bladerf_gain gain_compensated;
-
-    if (dev->gain_tbls[ch].enabled == false) {
-        log_error("Gain compensation disabled. Can't apply gain correction.\n");
-        return BLADERF_ERR_UNEXPECTED;
+    CHECK_STATUS(get_gain_cal_entry(&dev->gain_tbls[ch], frequency, &entry));
+    compensated_gain = target - entry.gain_corr;
+    if (!isfinite(compensated_gain)) {
+        return BLADERF_ERR_INVAL;
     }
-
-    CHECK_STATUS(dev->board->get_gain_range(dev, ch, &gain_range));
-    CHECK_STATUS(dev->board->get_frequency(dev, ch, &current_frequency));
-    CHECK_STATUS(get_gain_correction(dev, frequency, ch, &gain_compensated));
-
-    if (gain_compensated > gain_range->max || gain_compensated < gain_range->min) {
-        log_warning("Power compensated gain out of range [%i:%i]: %i\n",
-            gain_range->min, gain_range->max, gain_compensated);
-        gain_compensated = (gain_compensated > gain_range->max) ? gain_range->max : gain_range->min;
-        log_warning("Gain clamped to: %i\n", gain_compensated);
+    compensated_gain += compensated_gain >= 0 ? 0.5 : -0.5;
+    if (compensated_gain > INT_MAX) {
+        compensated_gain = INT_MAX;
+    } else if (compensated_gain < INT_MIN) {
+        compensated_gain = INT_MIN;
     }
-
-    CHECK_STATUS(dev->board->set_gain(dev, ch, gain_compensated););
-
-    return 0;
+    return dev->board->set_gain(dev, ch, (bladerf_gain)compensated_gain);
 }

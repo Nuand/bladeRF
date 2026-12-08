@@ -442,6 +442,10 @@ target_compile_definitions(libbladerf_shared PRIVATE BLADERF_DLL_EXPORTS)
 # Build configuration
 ################################################################################
 
+if(UNIX)
+    list(APPEND LIBBLADERF_LIBS m)
+endif()
+
 if(NOT MSVC)
     set(LIBBLADERF_LIBS ${LIBBLADERF_LIBS} ${CMAKE_THREAD_LIBS_INIT})
 endif(NOT MSVC)
