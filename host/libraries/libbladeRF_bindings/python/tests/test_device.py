@@ -283,7 +283,7 @@ class DeviceTest(unittest.TestCase):
 
 class HardwareCleanupTest(unittest.TestCase):
     def setUp(self):
-        import pending_hardware as hardware
+        import test_hardware as hardware
 
         self.case = hardware.HardwareTest("test_gain_calibration_round_trip")
         self.device = Mock(spec=api.BladeRF)

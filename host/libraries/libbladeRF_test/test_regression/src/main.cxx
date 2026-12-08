@@ -997,6 +997,31 @@ TEST_F(hil, fpga_reload) {
     }
 }
 
+#ifdef BLADERF_TEST_PYTHON
+TEST_F(hil, python_bindings) {
+    for (auto &device : devices) {
+        bladerf_close(device);
+        device = nullptr;
+    }
+    const std::string command = "timeout 240 " +
+        shell_quote(BLADERF_TEST_CMAKE) + " -E env " +
+        shell_quote("PYTHONPATH=" BLADERF_TEST_BINDINGS "/tests:" BLADERF_TEST_BINDINGS) + " " +
+        shell_quote("BLADERF_LIBRARY=" BLADERF_TEST_LIBRARY) + " " +
+        shell_quote("LD_LIBRARY_PATH=" BLADERF_TEST_LIBRARY_DIR) + " " +
+        shell_quote("DYLD_LIBRARY_PATH=" BLADERF_TEST_LIBRARY_DIR) + " " +
+        shell_quote("BLADERF_TEST_MASTER_SERIAL=" + serials[0]) + " " +
+        shell_quote("BLADERF_TEST_SLAVE_SERIAL=" + serials[1]) + " " +
+        shell_quote(BLADERF_TEST_PYTHON) +
+        " -B -m unittest -v test_hardware.HardwareTest";
+    const int result = std::system(command.c_str());
+    for (size_t index = 0; index < devices.size(); ++index) {
+        const std::string identifier = "*:serial=" + serials[index];
+        EXPECT_EQ(0, bladerf_open(&devices[index], identifier.c_str()));
+    }
+    EXPECT_EQ(0, result);
+}
+#endif
+
 TEST_F(hil, sampling_formats) {
     const std::array<bladerf_format, 5> formats{
         BLADERF_FORMAT_SC16_Q11, BLADERF_FORMAT_SC16_Q11_META,
@@ -2861,7 +2886,8 @@ TEST(TEST_LIBBLADERF, gain_mode_failures)
                                "--spi-disconnect",
                                "--bandwidth-calibration-errors",
                                "--bandwidth-recovery-errors",
-                               "--bandwidth-state-errors"}) {
+                               "--bandwidth-state-errors",
+                               "--sample-clock-errors", "--sample-clock-recovery"}) {
         std::string command = "\"" BLADERF_TEST_GAIN_MODE_FAILURES "\" ";
         command += option;
 #ifdef BLADERF_TEST_VALGRIND
@@ -3104,10 +3130,11 @@ TEST(TEST_LIBBLADERF, loopback_modes) {
 TEST(TEST_LIBBLADERF, python_formats) {
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_CMAKE "\" -E env "
         "\"PYTHONPATH=" BLADERF_TEST_BINDINGS "\" "
+        "\"BLADERF_LIBRARY=" BLADERF_TEST_LIBRARY "\" "
         "\"LD_LIBRARY_PATH=" BLADERF_TEST_LIBRARY_DIR "\" "
         "\"DYLD_LIBRARY_PATH=" BLADERF_TEST_LIBRARY_DIR "\" "
         "\"" BLADERF_TEST_PYTHON "\" -B -m unittest discover -s "
-        "\"" BLADERF_TEST_BINDINGS "/tests\" -p test_format.py -v"));
+        "\"" BLADERF_TEST_BINDINGS "/tests\" -p 'test_[!h]*.py' -v"));
 }
 #endif
 

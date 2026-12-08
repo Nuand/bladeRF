@@ -127,17 +127,20 @@ if(BLADERF_TEST_PYTHON AND UNIX)
         add_custom_target(test_python
             COMMAND ${CMAKE_COMMAND} -E env
                 "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/../../libbladeRF_bindings/python"
+                "BLADERF_LIBRARY=$<TARGET_FILE:libbladerf_shared>"
                 "LD_LIBRARY_PATH=$<TARGET_FILE_DIR:libbladerf_shared>"
                 "DYLD_LIBRARY_PATH=$<TARGET_FILE_DIR:libbladerf_shared>"
                 ${BLADERF_TEST_PYTHON} -B -m unittest discover
-                -s "${CMAKE_CURRENT_SOURCE_DIR}/../../libbladeRF_bindings/python/tests" -v
+                -s "${CMAKE_CURRENT_SOURCE_DIR}/../../libbladeRF_bindings/python/tests"
+                -p "test_[!h]*.py" -v
             DEPENDS libbladerf_shared
             WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
             VERBATIM)
         target_compile_definitions(${PROJECT_NAME} PRIVATE
             BLADERF_TEST_PYTHON="${BLADERF_TEST_PYTHON}"
             BLADERF_TEST_BINDINGS="${CMAKE_CURRENT_SOURCE_DIR}/../../libbladeRF_bindings/python"
-            BLADERF_TEST_LIBRARY_DIR="$<TARGET_FILE_DIR:libbladerf_shared>")
+            BLADERF_TEST_LIBRARY_DIR="$<TARGET_FILE_DIR:libbladerf_shared>"
+            BLADERF_TEST_LIBRARY="$<TARGET_FILE:libbladerf_shared>")
     endif()
 endif()
 
