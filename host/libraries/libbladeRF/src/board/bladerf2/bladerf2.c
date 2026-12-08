@@ -539,6 +539,29 @@ static int bladerf2_open(struct bladerf *dev, struct bladerf_devinfo *devinfo)
     return 0;
 }
 
+static void bladerf2_free_phy(struct bladerf2_board_data *board_data)
+{
+    if (board_data->phy != NULL) {
+        free(board_data->phy->spi);
+        free(board_data->phy->gpio);
+#ifndef AXI_ADC_NOT_PRESENT
+        free(board_data->phy->adc_conv);
+        free(board_data->phy->adc_state);
+#endif
+        free(board_data->phy->clk_refin);
+        free(board_data->phy->clk_data.clks);
+        free(board_data->phy->pdata);
+
+        for (size_t i = 0; i < NUM_AD9361_CLKS; ++i) {
+            free(board_data->phy->clks[i]);
+            free(board_data->phy->ref_clk_scale[i]);
+        }
+
+        free(board_data->phy);
+        board_data->phy = NULL;
+    }
+}
+
 static void bladerf2_close(struct bladerf *dev)
 {
     if (dev != NULL) {
@@ -618,25 +641,7 @@ static void bladerf2_close(struct bladerf *dev)
                 }
             }
 
-            if (board_data->phy != NULL) {
-                free(board_data->phy->spi);
-                free(board_data->phy->gpio);
-#ifndef AXI_ADC_NOT_PRESENT
-                free(board_data->phy->adc_conv);
-                free(board_data->phy->adc_state);
-#endif
-                free(board_data->phy->clk_refin);
-                free(board_data->phy->clk_data.clks);
-                free(board_data->phy->pdata);
-
-                for (size_t i = 0; i < NUM_AD9361_CLKS; ++i) {
-                    free(board_data->phy->clks[i]);
-                    free(board_data->phy->ref_clk_scale[i]);
-                }
-
-                free(board_data->phy);
-                board_data->phy = NULL;
-            }
+            bladerf2_free_phy(board_data);
 
             FOR_EACH_DIRECTION(dir)
             {
@@ -2708,6 +2713,10 @@ static int bladerf2_load_fpga_locked(struct bladerf *dev,
 
     struct bladerf2_board_data *board_data = dev->board_data;
 
+    if (dev->invalidated) {
+        return BLADERF_ERR_NODEV;
+    }
+
     if (!is_valid_fpga_size(dev, board_data->fpga_size, length)) {
         RETURN_INVAL("fpga file", "incorrect file size");
     }
@@ -2720,14 +2729,25 @@ static int bladerf2_load_fpga_locked(struct bladerf *dev,
     /* Release the current controller while the old image can still service it.
      * In particular, a cached host PHY must not survive an FPGA replacement. */
     if (board_data->state >= STATE_FPGA_LOADED && board_data->rfic != NULL) {
-        CHECK_STATUS(board_data->rfic->deinitialize(dev));
+        int status = board_data->rfic->deinitialize(dev);
+        if (status == BLADERF_ERR_NODEV) {
+            dev->invalidated = true;
+        } else if (status == BLADERF_ERR_TIMEOUT) {
+            log_warning("Old RF controller timed out during FPGA replacement.\n");
+        } else if (status != 0) {
+            RETURN_ERROR_STATUS("RF controller deinitialization", status);
+        }
     }
+    bladerf2_free_phy(board_data);
     board_data->rfic = NULL;
     board_data->tuning_mode = BLADERF_TUNING_MODE_INVALID;
 
     /* A failed replacement must not retain the old image's permissions. */
     bladerf2_invalidate_tuning_modes(dev);
     board_data->state = STATE_FIRMWARE_LOADED;
+    if (dev->invalidated) {
+        return BLADERF_ERR_NODEV;
+    }
     CHECK_STATUS(dev->backend->load_fpga(dev, buf, length));
 
     /* Update device state */
