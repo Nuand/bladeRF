@@ -24,12 +24,12 @@ use ieee.numeric_std.all;
 use work.fifo_readwrite_p.all;
 
 entity packet_reader_tb is
-    generic (GATED : boolean := false);
+    generic (GATED : boolean := false; FIRST_WORDS : positive := 8);
 end entity;
 
 architecture test of packet_reader_tb is
     type lengths_t is array (natural range <>) of positive;
-    constant LENGTHS : lengths_t := (8, 5, 6, 1, 7);
+    constant LENGTHS : lengths_t := (FIRST_WORDS, 5, 6, 1, 7);
     signal clock : std_logic := '0';
     signal reset : std_logic := '1';
     signal ready, data_read, meta_read, meta_empty : std_logic;
@@ -109,7 +109,7 @@ begin
 
     watchdog : process
     begin
-        wait for 4 us;
+        wait for 4 us + FIRST_WORDS * 30 ns;
         assert complete and data_index = LENGTHS'length and metadata_index = LENGTHS'length
             report "Incomplete packet sequence" severity failure;
         report "Packet sequence passed";
