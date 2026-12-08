@@ -47,7 +47,6 @@
 #include <stdlib.h>
 #include <stdbool.h>
 #include <string.h>
-#include <float.h>
 
 #include "host_config.h"
 #include "minmax.h"
@@ -279,16 +278,13 @@ int dc_cal_tbl_image_load(struct bladerf *dev,
  *
  * Returns
  */
-static inline unsigned int interp(unsigned int x0, unsigned int y0,
-                           unsigned int x1, unsigned int y1,
-                           unsigned int x)
+static inline int interp(unsigned int x0, int y0,
+                         unsigned int x1, int y1, unsigned int x)
 {
-    const float num = (float) y1 - y0;
-    const float den = (float) x1 - x0;
-    const float m = den == 0 ? FLT_MAX : num / den;
-    const float y = (x - x0) * m + y0;
-
-    return (unsigned int) y;
+    if (x0 == x1) {
+        return y0;
+    }
+    return (int)(y0 + ((double)y1 - y0) * (x - x0) / (x1 - x0));
 }
 
 static inline void dc_cal_interp_entry(const struct dc_cal_tbl *tbl,
@@ -302,7 +298,7 @@ static inline void dc_cal_interp_entry(const struct dc_cal_tbl *tbl,
 
 #define ENTRY_VAR(x)                                                        \
     entry->x    = (int16_t) interp(f_low, tbl->entries[idx_low].x,          \
-                             f_high, tbl->entries[idx_low].x,               \
+                             f_high, tbl->entries[idx_high].x,              \
                              freq)
 
     ENTRY_VAR(dc_i);
@@ -321,10 +317,9 @@ void dc_cal_tbl_entry(const struct dc_cal_tbl *tbl, unsigned int freq,
 {
     const unsigned int idx = dc_cal_tbl_lookup(tbl, freq);
 
-    if (tbl->entries[idx].freq == freq) {
+    if (freq <= tbl->entries[0].freq || idx == tbl->n_entries - 1 ||
+        tbl->entries[idx].freq == freq) {
         memcpy(entry, &tbl->entries[idx], sizeof(struct dc_cal_entry));
-    } else if (idx == (tbl->n_entries - 1)) {
-        dc_cal_interp_entry(tbl, idx - 1, idx, freq, entry);
     } else {
         dc_cal_interp_entry(tbl, idx, idx + 1, freq, entry);
     }
