@@ -397,6 +397,18 @@ static int _rfic_fpga_enable_module(struct bladerf *dev,
     be_teardown = be_toggle || (!dir_enable &&
                                (dir_pending || board_data->backend_pending[dir]));
 
+    if (be_teardown || be_setup) {
+        board_data->backend_pending[dir] = true;
+    }
+
+    /* Retain the X2 layout until both channel commands have completed. */
+    if (ch_pending && rx_x2_configured) {
+        CHECK_STATUS(_rfic_cmd_write(dev, BLADERF_CHANNEL_RX(0),
+                                     BLADERF_RFIC_COMMAND_ENABLE, ch_enable));
+        CHECK_STATUS(_rfic_cmd_write(dev, BLADERF_CHANNEL_RX(1),
+                                     BLADERF_RFIC_COMMAND_ENABLE, ch_enable));
+    }
+
     /* Perform Direction Teardown */
     if (!dir_enable && (dir_pending || board_data->sync[dir].initialized)) {
         const bladerf_channel_layout layout = board_data->sync[dir].stream_config.layout;
@@ -407,27 +419,14 @@ static int _rfic_fpga_enable_module(struct bladerf *dev,
         perform_format_deconfig(dev, dir);
     }
 
-    if (be_teardown || be_setup) {
-        board_data->backend_pending[dir] = true;
-    }
-
     /* Perform Channel Setup/Teardown */
-    if (ch_pending) {
-        /* Set/unset TX mute */
+    if (ch_pending && !rx_x2_configured) {
         if (BLADERF_CHANNEL_IS_TX(ch)) {
             CHECK_STATUS(rfic->set_txmute(dev, ch, !ch_enable));
         }
 
-        /* Execute RFIC enable command. */
-        if (rx_x2_configured) {
-            CHECK_STATUS(_rfic_cmd_write(dev, BLADERF_CHANNEL_RX(0),
-                                         BLADERF_RFIC_COMMAND_ENABLE, ch_enable));
-            CHECK_STATUS(_rfic_cmd_write(dev, BLADERF_CHANNEL_RX(1),
-                                         BLADERF_RFIC_COMMAND_ENABLE, ch_enable));
-        } else {
-            CHECK_STATUS(_rfic_cmd_write(dev, ch, BLADERF_RFIC_COMMAND_ENABLE,
-                                         ch_enable ? 1 : 0));
-        }
+        CHECK_STATUS(_rfic_cmd_write(dev, ch, BLADERF_RFIC_COMMAND_ENABLE,
+                                     ch_enable));
     }
 
     CHECK_STATUS(_rfic_fpga_select_band(dev, ch, 0));
