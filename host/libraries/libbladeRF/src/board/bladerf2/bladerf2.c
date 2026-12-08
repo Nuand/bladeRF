@@ -2672,7 +2672,7 @@ static int bladerf2_get_stream_counters(
 {
     uint32_t lo, hi;
 
-    CHECK_BOARD_STATE(STATE_FPGA_LOADED);
+    CHECK_BOARD_STATE(STATE_INITIALIZED);
     NULL_CHECK(counters);
 
     struct bladerf2_board_data *board_data = dev->board_data;
