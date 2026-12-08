@@ -51,6 +51,19 @@ class DeviceTest(unittest.TestCase):
         self.handle = api.ffi.cast("struct bladerf *", 1)
         self.device.dev[0] = self.handle
 
+    def check_channel_count_directions(self):
+        @api.ffi.callback("size_t(struct bladerf *, bladerf_direction)")
+        def count(handle, direction):
+            self.assertEqual(handle, self.handle)
+            return direction + 1
+
+        with patch.object(api, "libbladeRF", wraps=api.libbladeRF) as library:
+            library.bladerf_get_channel_count = count
+            for direction in (api.Direction.RX, api.Direction.TX):
+                expected = direction.value + 1
+                self.assertEqual(self.device.get_channel_count(direction), expected)
+                self.assertEqual(self.device.get_channel_count(direction.value), expected)
+
     def test_concurrent_sync_config_uses_last_native_format(self):
         entered, resume = Event(), Event()
         formats = []
