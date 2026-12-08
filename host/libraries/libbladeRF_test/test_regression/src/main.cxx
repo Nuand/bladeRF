@@ -3234,6 +3234,11 @@ TEST(TEST_LIBBLADERF, tx_reconfigure_drain) {
 #endif
 
 #ifdef BLADERF_TEST_COMPONENTS
+#ifdef __ELF__
+TEST(TEST_LIBBLADERF, calibration_math_link) {
+    ASSERT_EQ(0, std::system("sh \"" BLADERF_TEST_COMPONENTS "\" library_math"));
+}
+#endif
 TEST(TEST_LIBBLADERF, optional_tuning_fixture) {
     ASSERT_EQ(0, std::system("BLADERF_TEST_GTEST=\"" BLADERF_TEST_GTEST_SOURCE
                             "\" sh \"" BLADERF_TEST_COMPONENTS "\" library_no_tuning"));
@@ -3563,7 +3568,7 @@ TEST(TEST_LIBBLADERF, scheduled_retune) {
     }
 }
 
-TEST(TEST_LIBBLADERF, DISABLED_calibrated_gain_errors)
+TEST(TEST_LIBBLADERF, calibrated_gain_errors)
 {
     struct GainState {
         int read_status;
