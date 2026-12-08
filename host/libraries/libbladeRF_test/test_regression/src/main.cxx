@@ -1319,7 +1319,7 @@ TEST_F(hil, oversample_bandwidth) {
     }
 }
 
-TEST_F(hil, DISABLED_fpga_rx2_startup_continuity)
+TEST_F(hil, fpga_rx2_startup_continuity)
 {
     constexpr unsigned samples = 8192;
     std::array<int16_t, 2 * samples> buffer{};
@@ -1387,7 +1387,7 @@ TEST_F(hil, rx2_startup) {
     }
 }
 
-TEST_F(hil, DISABLED_rx_lifecycle) {
+TEST_F(hil, rx_lifecycle) {
     for (const auto mode : {BLADERF_TUNING_MODE_HOST,
                             BLADERF_TUNING_MODE_FPGA}) {
         for (size_t index = 0; index < devices.size(); ++index) {
@@ -1953,6 +1953,22 @@ TEST(TEST_LIBBLADERF, python_formats) {
         "\"DYLD_LIBRARY_PATH=" BLADERF_TEST_LIBRARY_DIR "\" "
         "\"" BLADERF_TEST_PYTHON "\" -B -m unittest discover -s "
         "\"" BLADERF_TEST_BINDINGS "/tests\" -p test_format.py -v"));
+}
+#endif
+
+#ifdef BLADERF_TEST_CONFIG_LOCK
+TEST(TEST_LIBBLADERF, configuration_ranges) {
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_CONFIG_LOCK "\""));
+}
+
+TEST(TEST_LIBBLADERF, feature_assignments) {
+#ifdef BLADERF_TEST_VALGRIND
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_VALGRIND "\" --tool=helgrind "
+                            "--error-exitcode=99 \"" BLADERF_TEST_CONFIG_LOCK
+                            "\" --features"));
+#else
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_CONFIG_LOCK "\" --features"));
+#endif
 }
 #endif
 
