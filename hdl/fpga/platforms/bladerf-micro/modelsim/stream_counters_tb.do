@@ -97,35 +97,32 @@ force -freeze $dut/U_rx/U_fifo_writer/overflow_count 16#0000000100000013
 run 1ns
 read_stream_counter 0 0x13
 read_stream_counter 1 1
-if {[info exists check_counter_clock] || [info exists counter_read_latency]} {
-    force -freeze $dut/sys_reset_pclk 1
-    noforce $dut/U_nios_system/ad9361_data_clock_clk
-    force -freeze $dut/U_nios_system/ad9361_data_clock_clk 0
-    run 200ns
-    foreach address {0 1 6 7} {
-        read_stream_counter $address 0 10000
-    }
-    force -freeze $dut/sys_reset_pclk 0
-    noforce $dut/U_nios_system/ad9361_data_clock_clk
-    force -freeze $dut/U_nios_system/ad9361_data_clock_clk 0 0ns, 1 8ns -repeat 16ns
-    run 2us
-    read_stream_counter 0 0x13
-    read_stream_counter 1 1
-
-    noforce $dut/U_nios_system/ad9361_data_clock_clk
-    force -freeze $dut/U_nios_system/ad9361_data_clock_clk 0
-    run 200ns
-    read_stream_counter 6 0 10000
-    read_stream_counter 7 0 10000
-    noforce $dut/U_nios_system/ad9361_data_clock_clk
-    force -freeze $dut/U_nios_system/ad9361_data_clock_clk 0 0ns, 1 960ns -repeat 1920ns
-    run 10us
-    force -freeze $dut/U_tx/U_fifo_reader/underflow_count 16#0000000300000009
-    run 1ns
-    read_stream_counter 6 9 10000
-    read_stream_counter 7 3 10000
+force -freeze $dut/sys_reset_pclk 1
+noforce $dut/U_nios_system/ad9361_data_clock_clk
+force -freeze $dut/U_nios_system/ad9361_data_clock_clk 0
+run 200ns
+foreach address {0 1 6 7} {
+    read_stream_counter $address 0 10000
 }
-echo "PASS: fresh stream counter snapshots retain high words across rollover"
+force -freeze $dut/sys_reset_pclk 0
+noforce $dut/U_nios_system/ad9361_data_clock_clk
+force -freeze $dut/U_nios_system/ad9361_data_clock_clk 0 0ns, 1 8ns -repeat 16ns
+run 2us
+read_stream_counter 0 0x13
+read_stream_counter 1 1
+
+noforce $dut/U_nios_system/ad9361_data_clock_clk
+force -freeze $dut/U_nios_system/ad9361_data_clock_clk 0
+run 200ns
+read_stream_counter 6 0 10000
+read_stream_counter 7 0 10000
+noforce $dut/U_nios_system/ad9361_data_clock_clk
+force -freeze $dut/U_nios_system/ad9361_data_clock_clk 0 0ns, 1 960ns -repeat 1920ns
+run 10us
+force -freeze $dut/U_tx/U_fifo_reader/underflow_count 16#0000000300000009
+run 1ns
+read_stream_counter 6 9 10000
+read_stream_counter 7 3 10000
 if {[info exists counter_read_latency]} {
     noforce $dut/U_nios_system/ad9361_data_clock_clk
     force -freeze $dut/U_nios_system/ad9361_data_clock_clk 0 0ns, 1 8ns -repeat 16ns
@@ -160,4 +157,5 @@ if {[info exists counter_read_latency]} {
     }
     if {$stopped_low != 4099} {error "Stopped counter low read took $stopped_low clocks (expected 4099)"}
 }
+echo "PASS: fresh stream counter snapshots, high-word rollover, stopped clocks, and recovery"
 quit -code 0

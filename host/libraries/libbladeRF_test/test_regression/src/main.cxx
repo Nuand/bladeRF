@@ -4821,7 +4821,8 @@ TEST_F(hdl, iq_controls) {
 }
 
 TEST_F(hdl, stream_counters_readback) {
-    status = std::system("vsim -c -do \"do stream_counters_tb.do\"");
+    status = std::system("vsim -c -do \"set counter_read_latency 1; "
+                         "do stream_counters_tb.do\"");
     ASSERT_EQ(0, status);
 }
 
