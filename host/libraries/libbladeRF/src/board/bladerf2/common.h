@@ -166,6 +166,7 @@ struct bladerf2_board_data {
     /* Which mode of operation we use for tuning */
     bladerf_tuning_mode tuning_mode;
     bladerf_frequency rx_switchover_hz;
+    bladerf_frequency fpga_rx_switchover_hz;
 
     /* Board properties */
     bladerf_fpga_size fpga_size;

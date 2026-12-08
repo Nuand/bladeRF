@@ -1808,7 +1808,7 @@ static int bladerf2_get_quick_tune(struct bladerf *dev,
     const bladerf_frequency fallback =
         board_data->tuning_mode == BLADERF_TUNING_MODE_HOST
             ? board_data->rx_switchover_hz
-            : 0;
+            : board_data->fpga_rx_switchover_hz;
     CHECK_STATUS(bladerf2_quick_tune_route(
         ch, freq, gain_cal_rx_crossover(dev->gain_tbls, fallback), &next));
 
@@ -1864,7 +1864,7 @@ static int bladerf2_schedule_retune(struct bladerf *dev,
             const bladerf_frequency normal =
                 board_data->tuning_mode == BLADERF_TUNING_MODE_HOST
                     ? board_data->rx_switchover_hz
-                    : 0;
+                    : board_data->fpga_rx_switchover_hz;
             const struct band_port_map *ordinary =
                 _get_band_port_map_by_freq(ch, freq, normal);
             const struct band_port_map *measured = _get_band_port_map_by_freq(

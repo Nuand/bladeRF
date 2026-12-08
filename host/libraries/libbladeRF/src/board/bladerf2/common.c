@@ -253,6 +253,7 @@ void bladerf2_invalidate_tuning_modes(struct bladerf *dev)
     struct bladerf2_board_data *board_data = dev->board_data;
     board_data->tuning_modes = 0;
     board_data->tuning_modes_state = TUNING_MODES_UNKNOWN;
+    board_data->fpga_rx_switchover_hz = 0;
 }
 
 int bladerf2_get_tuning_modes(struct bladerf *dev)
@@ -266,6 +267,8 @@ int bladerf2_get_tuning_modes(struct bladerf *dev)
 
     if (status == BLADERF_ERR_UNSUPPORTED) {
         board_data->tuning_modes_state = TUNING_MODES_LEGACY;
+        /* Released images predating the control metadata used a 3 GHz RX split. */
+        board_data->fpga_rx_switchover_hz = UINT64_C(3000000000);
         log_debug("Tuning modes query unsupported; using legacy policy.\n");
         return 0;
     }
