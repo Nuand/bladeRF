@@ -195,7 +195,27 @@ static void *assign_rate(void *arg)
     return NULL;
 }
 
-static int check_trigger_rate(struct bladerf *dev)
+static const struct backend_fns *original_backend;
+static bool released_during_read;
+
+static void check_release_order(struct bladerf_stream *stream)
+{
+    struct bladerf2_board_data *board = stream->dev->board_data;
+    MUTEX *lock = &board->sync[BLADERF_RX].lock;
+    int status = pthread_mutex_trylock(lock);
+    if (status != 0) {
+        released_during_read = true;
+        if (status == EBUSY) {
+            status = pthread_mutex_lock(lock);
+        }
+    }
+    if (status == 0) {
+        pthread_mutex_unlock(lock);
+    }
+    original_backend->deinit_stream(stream);
+}
+
+static int check_trigger_rate(struct bladerf *dev, bool reconfigure)
 {
     const bladerf_channel rx = BLADERF_CHANNEL_RX(0);
     struct bladerf2_board_data *board = dev->board_data;
@@ -212,6 +232,12 @@ static int check_trigger_rate(struct bladerf *dev)
     }
     test.rate = original == 4000000 ? 5000000 : 4000000;
     trigger.role = BLADERF_TRIGGER_ROLE_MASTER;
+    struct backend_fns backend = *dev->backend;
+    if (reconfigure) {
+        original_backend = dev->backend;
+        backend.deinit_stream = check_release_order;
+        dev->backend = &backend;
+    }
     bool reading = false, setting = false;
     int status = bladerf_sync_config(dev, BLADERF_RX_X1, BLADERF_FORMAT_SC16_Q11,
                                      16, 4096, 8, 0);
@@ -224,9 +250,19 @@ static int check_trigger_rate(struct bladerf *dev)
     if (!status) {
         status = ETIMEDOUT;
         for (unsigned int i = 0; i < 500; ++i) {
-            if (pthread_mutex_trylock(&board->sync[BLADERF_RX].lock) == EBUSY) {
-                status = pthread_create(&setter, NULL, assign_rate, &test);
-                setting = status == 0;
+            int locked = pthread_mutex_trylock(&board->sync[BLADERF_RX].lock);
+            if (locked == EBUSY) {
+                if (reconfigure) {
+                    status = bladerf_sync_config(dev, BLADERF_RX_X1,
+                        BLADERF_FORMAT_SC16_Q11, 16, 8192, 8, 0);
+                } else {
+                    status = pthread_create(&setter, NULL, assign_rate, &test);
+                    setting = status == 0;
+                }
+                break;
+            }
+            if (locked != 0) {
+                status = locked;
                 break;
             }
             pthread_mutex_unlock(&board->sync[BLADERF_RX].lock);
@@ -240,6 +276,16 @@ static int check_trigger_rate(struct bladerf *dev)
     if (reading) pthread_join(reader, NULL);
     if (setting) pthread_join(setter, NULL);
     printf("trigger=%d RX=%d rate=%d\n", status, test.rx_status, test.rate_status);
+    if (reconfigure) {
+        dev->backend = original_backend;
+        printf("release during read=%d\n", released_during_read);
+        if (test.rx_status == BLADERF_ERR_INVAL && !released_during_read) {
+            int16_t samples[2048];
+            test.rx_status = bladerf_sync_rx(dev, samples, 1024, NULL, 2000);
+        } else {
+            status = 1;
+        }
+    }
     status |= bladerf_trigger_arm(dev, &trigger, false, 0, 0);
     status |= bladerf_enable_module(dev, rx, false);
     status |= bladerf_set_sample_rate(dev, rx, original, NULL);
@@ -253,7 +299,7 @@ int main(int argc, char **argv)
     if (argc != 3) {
         fprintf(stderr,
                 "Usage: %s DEVICE "
-                "{--classic-format-lock|--rate-lock|--transfer-timeout}\n",
+                "{--classic-format-lock|--rate-lock|--transfer-timeout|--trigger-rate|--rx-reconfigure}\n",
                 argv[0]);
         return 2;
     }
@@ -272,8 +318,9 @@ int main(int argc, char **argv)
                strcmp(argv[2], "--transfer-timeout") == 0) {
         status = check_transfer_timeout(dev);
     } else if (strcmp(bladerf_get_board_name(dev), "bladerf2") == 0 &&
-               strcmp(argv[2], "--trigger-rate") == 0) {
-        status = check_trigger_rate(dev);
+               (strcmp(argv[2], "--trigger-rate") == 0 ||
+                strcmp(argv[2], "--rx-reconfigure") == 0)) {
+        status = check_trigger_rate(dev, strcmp(argv[2], "--rx-reconfigure") == 0);
     } else {
         fprintf(stderr, "Unknown check or incompatible board\n");
         status = 2;
