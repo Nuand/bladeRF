@@ -773,7 +773,13 @@ static int usb_device_reset(struct bladerf *dev)
 
 static int usb_jump_to_bootloader(struct bladerf *dev)
 {
+    int status;
     struct bladerf_usb *usb = dev->backend_data;
+
+    status = change_setting(dev, USB_IF_NULL);
+    if (status != 0) {
+        return status;
+    }
 
     return usb->fn->control_transfer(usb->driver, USB_TARGET_DEVICE,
                                       USB_REQUEST_VENDOR,

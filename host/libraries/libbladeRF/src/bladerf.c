@@ -229,6 +229,10 @@ int bladerf_jump_to_bootloader(struct bladerf *dev)
     MUTEX_LOCK(&dev->lock);
 
     status = dev->backend->jump_to_bootloader(dev);
+    if (status == 0 || status == BLADERF_ERR_NODEV || status == BLADERF_ERR_IO ||
+        status == BLADERF_ERR_TIMEOUT || status == BLADERF_ERR_UNEXPECTED) {
+        dev->invalidated = true;
+    }
 
     MUTEX_UNLOCK(&dev->lock);
 
