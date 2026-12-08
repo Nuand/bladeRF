@@ -50,7 +50,7 @@ if(BUILD_AD936X AND UNIX AND NOT APPLE)
             config_load_options_file file_find
             spi_flash_read_flash_id spi_flash_decode_flash_architecture
             spi_flash_read_fpga_size spi_flash_read_vctcxo_trim
-            ina219_init default_tuning_mode)
+            ina219_init default_tuning_mode rfic_host_control rfic_fpga_control)
         target_link_libraries(libbladeRF_test_device_cleanup
             "-Wl,--wrap=${symbol}")
     endforeach()

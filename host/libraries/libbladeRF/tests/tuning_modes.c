@@ -621,7 +621,7 @@ static void test_reload(struct bladerf *dev, bool configured)
             REQUIRE(host_calls == (owner == 0) && fpga_calls == (owner == 1));
         }
 
-        /* Cleanup failure must abort before replacing the running image. */
+        /* A disconnected device cannot accept a replacement image. */
         bd->state = STATE_INITIALIZED;
         bd->rfic = controllers[owner];
         bd->tuning_mode = modes[owner];
@@ -629,12 +629,10 @@ static void test_reload(struct bladerf *dev, bool configured)
         bd->tuning_modes = 1u << owner;
         load_phase = 0;
         reset_controllers();
-        deinit_error = BLADERF_ERR_TIMEOUT;
-        REQUIRE(dev->board->load_fpga(dev, &image, length) == BLADERF_ERR_TIMEOUT);
-        REQUIRE(load_phase == 0 && bd->state == STATE_INITIALIZED);
-        REQUIRE(bd->rfic == controllers[owner] && bd->tuning_mode == modes[owner]);
-        REQUIRE(bd->tuning_modes_state == TUNING_MODES_VALID);
-        REQUIRE(bd->tuning_modes == (1u << owner));
+        deinit_error = BLADERF_ERR_NODEV;
+        REQUIRE(dev->board->load_fpga(dev, &image, length) == BLADERF_ERR_NODEV);
+        REQUIRE(load_phase == 0);
+        dev->invalidated = false;
         REQUIRE(host_calls == (owner == 0) && fpga_calls == (owner == 1));
     }
     reload_cleanup_expected = false;
@@ -670,7 +668,7 @@ static void test_reload(struct bladerf *dev, bool configured)
     REQUIRE(bd->tuning_modes_state == TUNING_MODES_UNKNOWN);
     load_phase = 0;
     dev->backend = &backend_fns_usb;
-    puts("PASS: FPGA reload releases the old controller before programming and refreshes support before new RFIC access; failed cleanup aborts replacement; failed loads/replies retain no permission");
+    puts("PASS: FPGA reload releases the old controller before programming and refreshes support before new RFIC access; disconnect aborts replacement; failed loads/replies retain no permission");
 }
 
 int main(int argc, char **argv)

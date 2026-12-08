@@ -28,6 +28,7 @@
 #include <sys/wait.h>
 #include <sys/resource.h>
 
+#include "ad936x.h"
 #include "backend/backend.h"
 #include "backend/backend_config.h"
 #include "backend/usb/usb.h"
@@ -46,7 +47,8 @@
 static char gain_path[] = "/tmp/bladerf-gain-XXXXXX.csv";
 static bool fail_gain_path_copy, fail_next_malloc;
 
-static int load_error, read_error;
+static int load_error, read_error, cleanup_error;
+static unsigned int cleanup_calls;
 static int reset_error;
 static bool departed;
 static unsigned int departed_io, close_io;
@@ -140,7 +142,22 @@ static int read_gpio(struct bladerf *dev, uint32_t *value)
 static int write_gpio(struct bladerf *dev, uint32_t value)
 { gpio = value; return 0; }
 static int read_rffe(struct bladerf *dev, uint32_t *value)
-{ *value = rffe; return 0; }
+{
+    if (cleanup_error != 0) {
+        ++cleanup_calls;
+        return cleanup_error;
+    }
+    *value = rffe;
+    return 0;
+}
+
+static int cleanup_rfic_write(struct bladerf *dev, uint16_t address, uint64_t data)
+{
+    assert((address & 0xff) == BLADERF_RFIC_COMMAND_INIT);
+    assert(data == BLADERF_RFIC_INIT_STATE_OFF && cleanup_error != 0);
+    ++cleanup_calls;
+    return cleanup_error;
+}
 static int write_rffe(struct bladerf *dev, uint32_t value)
 { rffe = value; return 0; }
 static int read_trim(struct bladerf *dev, uint16_t *value)
@@ -163,7 +180,22 @@ static int retune(struct bladerf *dev, bladerf_channel ch, uint64_t ts,
     return 0;
 }
 static int load(struct bladerf *dev, const uint8_t *image, size_t size)
-{ ++load_calls; if (load_error) return load_error; configured = 1; fpga_minor = 16; return 0; }
+{
+    if (cleanup_error != 0) {
+        struct bladerf2_board_data *bd = dev->board_data;
+        assert(cleanup_calls == 1 && bd->phy == NULL && bd->rfic == NULL);
+        assert(bd->tuning_mode == BLADERF_TUNING_MODE_INVALID);
+        assert(bd->tuning_modes_state == TUNING_MODES_UNKNOWN);
+        assert(bd->state == STATE_FIRMWARE_LOADED);
+        cleanup_error = 0;
+        rfic_state = BLADERF_RFIC_INIT_STATE_OFF;
+    }
+    ++load_calls;
+    if (load_error) return load_error;
+    configured = 1;
+    fpga_minor = 16;
+    return 0;
+}
 static int read_lms(struct bladerf *dev, uint8_t address, uint8_t *value)
 {
     *value = 0;
@@ -190,7 +222,8 @@ static const struct backend_fns backend = {
     .get_tuning_modes = legacy_tuning_modes,
     .set_fpga_protocol = protocol, .config_gpio_read = read_gpio,
     .config_gpio_write = write_gpio, .rffe_control_read = read_rffe,
-    .rffe_control_write = write_rffe, .ad56x1_vctcxo_trim_dac_read = read_trim,
+    .rffe_control_write = write_rffe, .rfic_command_write = cleanup_rfic_write,
+    .ad56x1_vctcxo_trim_dac_read = read_trim,
     .ad56x1_vctcxo_trim_dac_write = write_trim, .retune2 = retune,
     .load_fpga = load, .adf400x_write = write_pll, .device_reset = reset,
     .jump_to_bootloader = reset,
@@ -268,11 +301,13 @@ static int standby(struct bladerf *dev)
     rfic_state = BLADERF_RFIC_INIT_STATE_STANDBY;
     return 0;
 }
-const struct controller_fns rfic_fpga_control = {
+extern const struct controller_fns __real_rfic_fpga_control;
+extern const struct controller_fns __real_rfic_host_control;
+const struct controller_fns __wrap_rfic_fpga_control = {
     .is_present = present, .get_init_state = fpga_state,
     .initialize = initialize, .standby = standby,
 };
-const struct controller_fns rfic_host_control = {
+const struct controller_fns __wrap_rfic_host_control = {
     .get_init_state = host_state,
 };
 
@@ -377,6 +412,48 @@ static int gain_write(struct bladerf *dev, bladerf_channel ch, int gain)
 
 int main(int argc, char **argv)
 {
+    if (argc == 2 && strcmp(argv[1], "--reload-recovery") == 0) {
+        const int results[] = { BLADERF_ERR_TIMEOUT, BLADERF_ERR_NODEV };
+        const uint8_t image = 0;
+        for (unsigned int host = 0; host < 2; ++host) {
+            for (size_t i = 0; i < ARRAY_SIZE(results); ++i) {
+                struct bladerf *dev = NULL;
+                size_t length;
+                cleanup_error = 0;
+                assert(bladerf_open_with_devinfo(&dev, NULL) == 0);
+                assert(bladerf_get_fpga_bytes(dev, &length) == 0);
+                struct bladerf2_board_data *bd = dev->board_data;
+                bd->rfic = &__real_rfic_fpga_control;
+                if (host) {
+                    bd->tuning_mode = BLADERF_TUNING_MODE_HOST;
+                    bd->rfic = &__real_rfic_host_control;
+                    bd->phy = calloc(1, sizeof(*bd->phy));
+                    assert(bd->phy != NULL);
+                    bd->phy->pdata = calloc(1, sizeof(*bd->phy->pdata));
+                    assert(bd->phy->pdata != NULL);
+                }
+                cleanup_calls = load_calls = 0;
+                cleanup_error = results[i];
+                const int result = dev->board->load_fpga(dev, &image, length);
+                assert(cleanup_calls == 1);
+                if (results[i] == BLADERF_ERR_NODEV) {
+                    assert(result == BLADERF_ERR_NODEV && load_calls == 0);
+                    assert(dev->invalidated);
+                    assert(dev->board->load_fpga(dev, &image, length) ==
+                           BLADERF_ERR_NODEV);
+                    assert(cleanup_calls == 1 && load_calls == 0);
+                } else {
+                    assert(result == 0 && load_calls == 1);
+                    assert(bd->state == STATE_INITIALIZED);
+                    assert(bd->tuning_mode == BLADERF_TUNING_MODE_FPGA);
+                    assert(rfic_state == BLADERF_RFIC_INIT_STATE_ON);
+                }
+                bladerf_close(dev);
+            }
+        }
+        puts("PASS: reload recovers from old controller timeouts in both modes");
+        return 0;
+    }
     if (argc == 2 && strcmp(argv[1], "--gain-path") == 0) {
         const struct board_fns board = {
             .name          = "bladerf2",
