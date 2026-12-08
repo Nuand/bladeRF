@@ -74,6 +74,7 @@ struct lusb_stream_data {
     * libusb 1.0.19 for Windows. Further investigation required...
     */
     bool out_of_order_event;
+    size_t startup_first;
     bool initial_submissions;
     bool startup_pending;
     int completed;
@@ -1079,7 +1080,8 @@ static void LIBUSB_CALL lusb_stream_cb(struct libusb_transfer *transfer)
             stream_data->transfer_status[transfer_i] != TRANSFER_COMPLETE_PENDING) {
             stream_data->startup_pending = false;
             MUTEX_UNLOCK(&stream->lock);
-            for (size_t i = 0; i < stream_data->num_transfers; ++i) {
+            for (size_t n = 0; n < stream_data->num_transfers; ++n) {
+                size_t i = (stream_data->startup_first + n) % stream_data->num_transfers;
                 MUTEX_LOCK(&stream->lock);
                 const bool pending = stream_data->transfer_status[i] ==
                                      TRANSFER_COMPLETE_PENDING;
@@ -1400,6 +1402,7 @@ static int lusb_stream(void *driver, struct bladerf_stream *stream,
 
     /* Set up initial set of buffers */
     stream_data->completed = 0;
+    stream_data->startup_first = stream_data->i;
     stream_data->initial_submissions = true;
     stream_data->startup_pending = false;
     for (i = 0; i < stream_data->num_transfers; i++) {
@@ -1469,7 +1472,8 @@ static int lusb_stream(void *driver, struct bladerf_stream *stream,
 	    MUTEX_LOCK(&stream->lock);
 	    stream_data->startup_pending = false;
 	    MUTEX_UNLOCK(&stream->lock);
-	    for (i = 0; i < stream_data->num_transfers; i++) {
+	    for (size_t n = 0; n < stream_data->num_transfers; ++n) {
+                i = (stream_data->startup_first + n) % stream_data->num_transfers;
 		MUTEX_LOCK(&stream->lock);
 		const bool pending = stream_data->transfer_status[i] ==
 				     TRANSFER_COMPLETE_PENDING;
