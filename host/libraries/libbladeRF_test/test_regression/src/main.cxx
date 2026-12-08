@@ -3723,10 +3723,28 @@ TEST(TEST_LIBBLADERF, x2_enable_frequency) {
 }
 #endif
 
+TEST(TEST_LIBBLADERF, tx_deferred_reconfiguration)
+{
+    ASSERT_EQ(0,
+              std::system("\"" BLADERF_TEST_TUNING_MODES "\" --tx-deferred"));
+}
+
+TEST(TEST_LIBBLADERF, scheduled_tx_retirement)
+{
+    ASSERT_EQ(0,
+              std::system("\"" BLADERF_TEST_TUNING_MODES "\" --tx-scheduled"));
+}
+
 TEST(TEST_LIBBLADERF, tx_format_order)
 {
     ASSERT_EQ(
         0, std::system("\"" BLADERF_TEST_TUNING_MODES "\" --tx-format-order"));
+}
+
+TEST(TEST_LIBBLADERF, reconfiguration_deadline)
+{
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_TUNING_MODES
+                             "\" --reconfiguration-deadline"));
 }
 
 TEST(TEST_LIBBLADERF, waiting_reconfiguration)
@@ -3905,6 +3923,12 @@ TEST(TEST_LIBBLADERF, async_submission) {
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_STREAM_EVENTS
                               "\" --submit-retry"));
 }
+TEST(TEST_LIBBLADERF, primed_rx_teardown)
+{
+    ASSERT_EQ(
+        0, std::system("\"" BLADERF_TEST_STREAM_EVENTS "\" --primed-teardown"));
+}
+
 TEST(TEST_LIBBLADERF, stream_events) {
     const std::string command = "\"" BLADERF_TEST_STREAM_EVENTS "\" ";
     for (const char *option : {"", "--init-transfer-failures", "--init-capabilities",

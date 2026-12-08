@@ -249,7 +249,7 @@ string(CONCAT BLADERF_HIL_FILTER
     "libbladeRF.stream_throughput:"
     "libbladeRF.sample_format_conflicts:"
     "libbladeRF.dc_calibration:libbladeRF.patch_pipelines:libbladeRF.rfic_queue:libbladeRF.tuning_mode:"
-    "libbladeRF.waiting_reconfiguration:libbladeRF.stream_admission:libbladeRF.rate_admission_deadline:libbladeRF.close_rate_admission:libbladeRF.rate_idempotence:"
+    "libbladeRF.reconfiguration_deadline:libbladeRF.waiting_reconfiguration:libbladeRF.stream_admission:libbladeRF.rate_admission_deadline:libbladeRF.close_rate_admission:libbladeRF.rate_idempotence:"
     "libbladeRF.rational_ranges:libbladeRF.sample_rate_limits:libbladeRF.rx_dc_fields:"
     "libbladeRF.loopback_modes:libbladeRF.rx_loss_status:libbladeRF.rx_hardware_status:"
     "libbladeRF.rfic_responses:libbladeRF.late_nios_reply:libbladeRF.rx_enable_idempotent:"
@@ -257,7 +257,7 @@ string(CONCAT BLADERF_HIL_FILTER
     "libbladeRF.stream_events:libbladeRF.stream_disconnect:"
     "libbladeRF.async_submission:libbladeRF.quick_readback:"
     "libbladeRF.rx_reorder_backpressure:"
-    "libbladeRF.tx_reconfigure_drain:libbladeRF.rx_startup_order:"
+    "libbladeRF.tx_reconfigure_drain:libbladeRF.scheduled_tx_retirement:libbladeRF.rx_startup_order:"
     "libbladeRF.rx_startup_error:"
     "libbladeRF.windows_*:libbladeRF.trigger_errors")
 add_custom_target(test_hil
