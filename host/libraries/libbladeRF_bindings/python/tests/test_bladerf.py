@@ -330,7 +330,7 @@ class GainCalibrationTest(unittest.TestCase):
 
 
 class StreamHelperTest(unittest.TestCase):
-    def interleave_geometry(self):
+    def test_interleave_geometry(self):
         layout = _bladerf.ChannelLayout.RX_X2
         fmt = _bladerf.Format.SC16_Q11
         buffer = bytearray(32)
@@ -360,7 +360,7 @@ class StreamHelperTest(unittest.TestCase):
                 with self.subTest(operation=name, dispatch="rejected"):
                     dispatch.assert_not_called()
 
-    def interleave_roundtrip(self):
+    def test_interleave_roundtrip(self):
         device = _device()
         metadata = (_bladerf.Format.SC16_Q11_META, _bladerf.Format.SC8_Q7_META,
                     _bladerf.Format.PACKET_META)

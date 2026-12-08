@@ -3599,6 +3599,8 @@ TEST(TEST_LIBBLADERF, rx_switchover) {
 TEST(TEST_LIBBLADERF, interleaver) {
     status = std::system("./output/libbladeRF_test_interleaver");
     ASSERT_EQ(0, status);
+    ASSERT_EQ(0,
+              std::system("./output/libbladeRF_test_interleaver --geometry"));
 }
 
 #ifdef BLADERF_TEST_DIGITAL_PATTERNS
