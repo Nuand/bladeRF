@@ -2522,6 +2522,11 @@ static int bladerf2_set_tuning_mode(struct bladerf *dev,
     struct controller_fns const *rfic_new   = NULL;
     struct controller_fns const *rfic_other = NULL;
 
+    if (board_data->module_format[BLADERF_RX] != (bladerf_format)-1 ||
+        board_data->module_format[BLADERF_TX] != (bladerf_format)-1) {
+        return BLADERF_ERR_INVAL;
+    }
+
     bladerf_tuning_mode mode_other;
     bladerf_rfic_init_state init_state;
 
@@ -2617,10 +2622,14 @@ static int bladerf2_get_tuning_mode(struct bladerf *dev,
 static int bladerf2_get_loopback_modes(
     struct bladerf *dev, struct bladerf_loopback_modes const **modes)
 {
+    const struct bladerf2_board_data *board_data = dev->board_data;
     if (modes != NULL) {
         *modes = bladerf2_loopback_modes;
     }
 
+    if (board_data->tuning_mode == BLADERF_TUNING_MODE_FPGA) {
+        return ARRAY_SIZE(bladerf2_loopback_modes) - 1;
+    }
     return ARRAY_SIZE(bladerf2_loopback_modes);
 }
 
