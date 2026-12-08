@@ -445,19 +445,20 @@ int __wrap_dc_cal_tbl_image_load(struct bladerf *dev, struct dc_cal_tbl **table,
 }
 
 #ifdef ENABLE_BACKEND_USB
-static int setting_error, jump_error;
+static int setting_error, jump_error, restore_error, fpga_reply;
 static unsigned int settings, jumps, usb_closed, wrong_order;
-static bool null_selected;
+static uint8_t selected_setting;
 static int usb_setting(void *driver, uint8_t setting)
 {
     ++settings;
     if (departed) ++departed_io;
-    assert(setting == USB_IF_NULL);
-    if (setting_error != 0) {
-        departed = setting_error == BLADERF_ERR_NODEV;
-        return setting_error;
+    const int error =
+        jumps && setting != USB_IF_NULL ? restore_error : setting_error;
+    if (error != 0) {
+        departed = error == BLADERF_ERR_NODEV;
+        return error;
     }
-    null_selected = true;
+    selected_setting = setting;
     return 0;
 }
 static int usb_control(void *driver, usb_target target, usb_request type,
@@ -465,10 +466,20 @@ static int usb_control(void *driver, usb_target target, usb_request type,
     void *buffer, uint32_t length, uint32_t timeout)
 {
     assert(target == USB_TARGET_DEVICE && type == USB_REQUEST_VENDOR);
+    if (request == BLADE_USB_CMD_QUERY_FPGA_STATUS) {
+        assert(direction == USB_DIR_DEVICE_TO_HOST &&
+               length == sizeof(int32_t));
+        if (fpga_reply < 0) {
+            return fpga_reply;
+        }
+        *(int32_t *)buffer = fpga_reply;
+        return 0;
+    }
     assert(direction == USB_DIR_HOST_TO_DEVICE);
     assert(request == BLADE_USB_CMD_JUMP_TO_BOOTLOADER);
     ++jumps;
-    if (!null_selected) ++wrong_order;
+    if (selected_setting != USB_IF_NULL)
+        ++wrong_order;
     departed = jump_error == 0 || jump_error == BLADERF_ERR_NODEV;
     return jump_error;
 }
@@ -1157,28 +1168,41 @@ int main(int argc, char **argv)
     }
 #ifdef ENABLE_BACKEND_USB
     if (argc == 2 && (strcmp(argv[1], "--bootloader-stage") == 0 ||
-                     strcmp(argv[1], "--bootloader-usb") == 0)) {
+                      strcmp(argv[1], "--bootloader-usb") == 0 ||
+                      strcmp(argv[1], "--bootloader-interfaces") == 0)) {
         const struct backend_fns *backends[] = {
             &backend_fns_usb, &backend_fns_usb_legacy};
         const struct {
             int prepare, command;
             bool invalidate;
+            uint8_t previous;
+            int restore;
         } cases[] = {
-            { 0, 0, true },
-            { 0, BLADERF_ERR_NODEV, true },
-            { 0, BLADERF_ERR_TIMEOUT, true },
-            { BLADERF_ERR_IO, 0, false },
-            { BLADERF_ERR_UNSUPPORTED, 0, false },
-            { BLADERF_ERR_TIMEOUT, 0, false },
-            { BLADERF_ERR_UNEXPECTED, 0, false },
-            { BLADERF_ERR_NODEV, 0, true },
-            { BLADERF_ERR_INVAL, 0, false },
-            { 0, BLADERF_ERR_IO, true },
-            { 0, BLADERF_ERR_UNEXPECTED, true },
-            { 0, BLADERF_ERR_INVAL, false },
-            { 0, BLADERF_ERR_UNSUPPORTED, false },
+            { 0, 0, true, USB_IF_NULL, 0 },
+            { 0, BLADERF_ERR_NODEV, true, USB_IF_NULL, 0 },
+            { 0, BLADERF_ERR_TIMEOUT, true, USB_IF_NULL, 0 },
+            { BLADERF_ERR_IO, 0, false, USB_IF_NULL, 0 },
+            { BLADERF_ERR_UNSUPPORTED, 0, false, USB_IF_NULL, 0 },
+            { BLADERF_ERR_TIMEOUT, 0, false, USB_IF_NULL, 0 },
+            { BLADERF_ERR_UNEXPECTED, 0, false, USB_IF_NULL, 0 },
+            { BLADERF_ERR_NODEV, 0, true, USB_IF_NULL, 0 },
+            { BLADERF_ERR_INVAL, 0, false, USB_IF_NULL, 0 },
+            { 0, BLADERF_ERR_IO, true, USB_IF_NULL, 0 },
+            { 0, BLADERF_ERR_UNEXPECTED, true, USB_IF_NULL, 0 },
+            { 0, BLADERF_ERR_INVAL, false, USB_IF_NULL, 0 },
+            { 0, BLADERF_ERR_UNSUPPORTED, false, USB_IF_NULL, 0 },
+            { 0, BLADERF_ERR_MEM, false, USB_IF_RF_LINK, 0 },
+            { 0, BLADERF_ERR_PERMISSION, false, USB_IF_CONFIG, 0 },
+            { 0, BLADERF_ERR_UNSUPPORTED, false, USB_IF_SPI_FLASH, 0 },
+            { BLADERF_ERR_PERMISSION, 0, false, USB_IF_RF_LINK, 0 },
+            { 0, 0, true, USB_IF_RF_LINK, 0 },
+            { 0, BLADERF_ERR_TIMEOUT, true, USB_IF_RF_LINK, 0 },
+            { 0, BLADERF_ERR_IO, true, USB_IF_CONFIG, 0 },
+            { 0, BLADERF_ERR_MEM, false, USB_IF_RF_LINK, BLADERF_ERR_IO },
+            { 0, BLADERF_ERR_PERMISSION, true, USB_IF_CONFIG,
+              BLADERF_ERR_NODEV },
         };
-        unsigned int failures = 0;
+        unsigned int failures = 0, count = 0;
         bladerf_log_set_verbosity(BLADERF_LOG_LEVEL_CRITICAL);
         for (unsigned int b = 0; b < ARRAY_SIZE(backends); ++b) {
             struct backend_fns be = backend;
@@ -1186,32 +1210,64 @@ int main(int argc, char **argv)
             be.close = backends[b]->close;
             be.get_device_speed = backends[b]->get_device_speed;
             for (unsigned int i = 0; i < ARRAY_SIZE(cases); ++i) {
+                const uint8_t previous = cases[i].previous;
+                if (previous &&
+                    strcmp(argv[1], "--bootloader-interfaces") != 0) {
+                    continue;
+                }
+                ++count;
                 struct bladerf *dev = NULL;
                 struct bladerf_usb *usb = calloc(1, sizeof(*usb));
                 assert(usb != NULL);
-                departed = null_selected = false;
+                departed         = false;
+                selected_setting = USB_IF_NULL;
                 assert(bladerf_open_with_devinfo(&dev, NULL) == 0);
                 usb->fn = &usb_driver;
                 dev->backend = &be;
                 dev->backend_data = usb;
+                jumps = setting_error = restore_error = 0;
+                if (previous != USB_IF_NULL) {
+                    /* A zero-page read selects the real backend's post-flash
+                     * interface without reading or writing any device data. */
+                    fpga_reply = previous == USB_IF_RF_LINK;
+                    if (previous == USB_IF_SPI_FLASH)
+                        fpga_reply = BLADERF_ERR_IO;
+                    int setup = backends[b]->read_flash_pages(dev, NULL, 0, 0);
+                    assert(setup == (fpga_reply < 0 ? fpga_reply : 0));
+                    assert(selected_setting == previous);
+                }
                 settings = jumps = usb_closed = wrong_order = departed_io = 0;
+                restore_error = cases[i].restore;
                 setting_error = cases[i].prepare;
                 jump_error = cases[i].command;
                 int expected = jump_error;
                 if (setting_error != 0) expected = setting_error;
                 int status = bladerf_jump_to_bootloader(dev);
-                bool failed = status != expected || settings != 1 ||
-                    jumps != (setting_error == 0) || wrong_order != 0;
+                const bool restore = previous && !setting_error &&
+                                     (!cases[i].invalidate || restore_error);
+                const uint8_t expected_setting =
+                    setting_error || (restore && !restore_error) ? previous
+                                                                 : USB_IF_NULL;
+                bool failed = status != expected || settings != 1u + restore ||
+                              selected_setting != expected_setting ||
+                              jumps != (setting_error == 0) || wrong_order != 0;
                 bool invalidated = dev->invalidated;
                 if (!cases[i].invalidate) {
                     failed |= bladerf_device_speed(dev) != BLADERF_DEVICE_SPEED_SUPER;
                 }
-                setting_error = 0;
+                setting_error = restore_error = 0;
+                if (cases[i].restore && !cases[i].invalidate) {
+                    fpga_reply = previous == USB_IF_RF_LINK;
+                    failed |=
+                        backends[b]->read_flash_pages(dev, NULL, 0, 0) != 0 ||
+                        selected_setting != previous;
+                }
+                unsigned int before_close = settings;
                 close_io = 0;
                 bladerf_close(dev);
                 failed |= departed_io != 0 || usb_closed != 1;
                 failed |= invalidated != cases[i].invalidate ||
-                          settings != (cases[i].invalidate ? 1u : 2u) ||
+                          settings != before_close + !cases[i].invalidate ||
                           (close_io == 0) != cases[i].invalidate;
                 if (failed) {
                     fprintf(stderr, "bootloader USB backend=%u prepare=%d command=%d "
@@ -1222,7 +1278,6 @@ int main(int argc, char **argv)
                 }
             }
         }
-        unsigned int count = ARRAY_SIZE(cases) * ARRAY_SIZE(backends);
         printf("bootloader USB: %u/%u cases passed\n", count - failures, count);
         return failures != 0;
     }
