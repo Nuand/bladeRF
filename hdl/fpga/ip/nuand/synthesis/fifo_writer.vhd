@@ -80,6 +80,17 @@ architecture simple of fifo_writer is
     signal fifo_enough         : boolean   := false;
     signal overflow_detected   : std_logic := '0';
 
+    type overflow_t is record
+        partial_group : boolean;
+        dropped       : boolean;
+        recovered     : boolean;
+        active        : boolean;
+        count         : unsigned(overflow_count'range);
+    end record;
+
+    constant OVERFLOW_RESET : overflow_t := (false, false, false, false, (others => '0'));
+    signal overflow_current, overflow_future : overflow_t := OVERFLOW_RESET;
+
     type meta_state_t is (
         IDLE,
         META_WRITE,
@@ -730,37 +741,60 @@ begin
     -- OVERFLOW
     -- ------------------------------------------------------------------------
 
-    -- Overflow detection
-    detect_overflows : process( clock, reset )
+    overflow_sync : process(clock, reset)
     begin
-        if( reset = '1' ) then
-            overflow_detected <= '0';
-        elsif( rising_edge( clock ) ) then
-            overflow_detected <= '0';
-            if( enable = '1' and in_samples(in_samples'low).data_v = '1' and
-                fifo_full = '1' and fifo_current.fifo_clear = '0' ) then
-                overflow_detected <= '1';
-            end if;
+        if reset = '1' then
+            overflow_current <= OVERFLOW_RESET;
+        elsif rising_edge(clock) then
+            overflow_current <= overflow_future;
         end if;
     end process;
 
-    -- Count the number of times we overflow, but only if they are discontinuous
-    -- meaning we have an overflow condition, a non-overflow condition, then
-    -- another overflow condition counts as 2 overflows, but an overflow condition
-    -- followed by N overflow conditions counts as a single overflow condition.
-    count_overflows : process( clock, reset )
-        variable prev_overflow : std_logic := '0';
+    overflow_comb : process(all)
+        variable sample_valid : boolean;
     begin
-        if( reset = '1' ) then
-            prev_overflow  := '0';
-            overflow_count <= (others =>'0');
-        elsif( rising_edge( clock ) ) then
-            if( prev_overflow = '0' and overflow_detected = '1' ) then
-                overflow_count <= overflow_count + 1;
+        overflow_future <= overflow_current;
+        overflow_future.dropped <= false;
+        overflow_future.recovered <= enable = '0' or
+                                     (fifo_current.fifo_write = '1' and fifo_full = '0');
+        if enable = '0' or fifo_current.fifo_clear = '1' then
+            overflow_future.partial_group <= false;
+        else
+            overflow_future.dropped <= fifo_current.fifo_write = '1' and fifo_full = '1';
+            if packet_en = '1' then
+                overflow_future.partial_group <= false;
+            else
+                sample_valid := false;
+                for i in in_samples'range loop
+                    sample_valid := sample_valid or
+                        (fifo_current.in_sample_controls_r(i).enable = '1' and
+                         fifo_current.in_samples_r(i).data_v = '1');
+                end loop;
+                if fifo_future.state = HOLDOFF or
+                   (meta_en = '1' and meta_current.meta_written = '0') then
+                    if sample_valid or overflow_current.partial_group then
+                        overflow_future.dropped <= true;
+                    end if;
+                    overflow_future.partial_group <= false;
+                elsif sample_valid then
+                    overflow_future.partial_group <= fifo_current.samples_left /= 0 or
+                        (eight_bit_mode_en = '1' and fifo_current.eight_bit_delay = '0');
+                end if;
             end if;
-            prev_overflow := overflow_detected;
+        end if;
+
+        if overflow_current.dropped then
+            if not overflow_current.active or overflow_current.recovered then
+                overflow_future.count <= overflow_current.count + 1;
+            end if;
+            overflow_future.active <= true;
+        elsif overflow_current.recovered then
+            overflow_future.active <= false;
         end if;
     end process;
+
+    overflow_count <= overflow_current.count;
+    overflow_detected <= '1' when overflow_current.dropped else '0';
 
     -- Active high assertion for overflow_duration when the overflow
     -- condition has been detected.  The LED will stay asserted
