@@ -3345,6 +3345,11 @@ int CALL_CONV bladerf_get_fw_log(struct bladerf *dev, const char *filename);
  * The device will continue to boot into the FX3 bootloader across power cycles
  * until new firmware is written to the device.
  *
+ * If USB reports a definite rejection, the backend attempts to restore the
+ * previous alternate interface and returns the original command error. If
+ * restoration fails, the backend logs the failure. Close and reopen the device
+ * to reinitialize its interface in that case.
+ *
  * @param   dev         Device handle
  *
  * @return 0 on success, value from \ref RETCODES list on failure
