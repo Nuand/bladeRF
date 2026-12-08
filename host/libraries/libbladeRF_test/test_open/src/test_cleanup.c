@@ -21,10 +21,12 @@
 
 #undef NDEBUG
 #include <assert.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <sys/resource.h>
 
@@ -45,7 +47,7 @@
 
 
 static char gain_path[] = "/tmp/bladerf-gain-XXXXXX.csv";
-static bool fail_gain_path_copy, fail_next_malloc;
+static bool fail_gain_path_copy, fail_next_malloc, fail_gain_image_pack;
 
 static int load_error, read_error, cleanup_error;
 static unsigned int cleanup_calls;
@@ -411,6 +413,10 @@ struct bladerf_image *__wrap_bladerf_alloc_image(struct bladerf *dev,
     struct bladerf_image *image =
         __real_bladerf_alloc_image(dev, type, address, length);
     if (image != NULL) ++images_allocated;
+    if (fail_gain_image_pack && type == BLADERF_IMAGE_TYPE_GAIN_CAL) {
+        fail_gain_image_pack = false;
+        fail_allocation = 1;
+    }
     return image;
 }
 void __real_bladerf_free_image(struct bladerf_image *image);
@@ -783,7 +789,8 @@ int main(int argc, char **argv)
         puts("PASS: reload recovers from old controller timeouts in both modes");
         return 0;
     }
-    if (argc == 2 && strcmp(argv[1], "--gain-path") == 0) {
+    bool csv_errors = argc == 2 && strcmp(argv[1], "--gain-csv-errors") == 0;
+    if (csv_errors || (argc == 2 && strcmp(argv[1], "--gain-path") == 0)) {
         const struct board_fns board = {
             .name          = "bladerf2",
             .get_frequency = gain_frequency,
@@ -798,11 +805,11 @@ int main(int argc, char **argv)
         assert(fd >= 0);
         FILE *file = fdopen(fd, "w");
         assert(file);
-        fputs("Serial: fixture\n"
-              "TX Chain,TX Gain,Frequency of Signal (Hz),Frequency of "
-              "bladeRF+PXI (Hz),VSA Measured Power (dBm)\n"
-              "0,60,1000000000,1000000000,3\n",
-              file);
+        const char contents[] = "Serial: fixture\n"
+            "TX Chain,TX Gain,Frequency of Signal (Hz),Frequency of "
+            "bladeRF+PXI (Hz),VSA Measured Power (dBm)\n"
+            "0,60,1000000000,1000000000,3\n";
+        fputs(contents, file);
         assert(fclose(file) == 0);
         strcpy(dev.ident.serial, "fixture");
         MUTEX_INIT(&dev.lock);
@@ -822,6 +829,59 @@ int main(int argc, char **argv)
                       dev.gain_tbls[ch].entries[0].gain_corr == 3;
         printf("gain path: at limit=%d below limit=%d allocation=%d retry=%d\n",
                at_limit, below_limit, no_memory, recovered);
+        if (csv_errors) {
+            char binary[sizeof(gain_path)];
+            strcpy(binary, gain_path);
+            strcpy(strrchr(binary, '.'), ".tbl");
+            uint8_t *before = NULL, *after = NULL;
+            size_t before_size, after_size;
+            assert(__real_file_read_buffer(binary, &before, &before_size) == 0);
+            assert(before_size > 0);
+            FILE *csv = fopen(gain_path, "w");
+            assert(csv && fclose(csv) == 0);
+            int empty = bladerf_load_gain_calibration(&dev, ch, gain_path);
+            int readback = __real_file_read_buffer(binary, &after, &after_size);
+            bool preserved = readback == 0 && after_size == before_size &&
+                             memcmp(before, after, before_size) == 0;
+            free(before);
+            free(after);
+            struct bladerf_gain_cal_tbl *table = &dev.gain_tbls[ch];
+            passed &= empty == BLADERF_ERR_INVAL && preserved &&
+                      table->enabled && table->n_entries == 1 &&
+                      table->entries[0].gain_corr == 3;
+
+            csv = fopen(gain_path, "w");
+            assert(csv && fputs(contents, csv) >= 0 && fclose(csv) == 0);
+            fail_gain_image_pack = true;
+            int pack = bladerf_load_gain_calibration(&dev, ch, gain_path);
+            passed &= pack == BLADERF_ERR_MEM && table->entries[0].gain_corr == 3;
+
+            /* Limit only the child's temporary output to model a late flush error. */
+            pid_t child = fork();
+            assert(child >= 0);
+            if (child == 0) {
+                struct rlimit limit;
+                assert(getrlimit(RLIMIT_FSIZE, &limit) == 0);
+                limit.rlim_cur = 1;
+                assert(signal(SIGXFSZ, SIG_IGN) != SIG_ERR);
+                assert(setrlimit(RLIMIT_FSIZE, &limit) == 0);
+                int status = gain_cal_csv_to_bin(&dev, gain_path, binary, ch);
+                _exit(status == BLADERF_ERR_IO ? 0 : 1);
+            }
+            int child_status;
+            assert(waitpid(child, &child_status, 0) == child);
+            bool flush = WIFEXITED(child_status) && WEXITSTATUS(child_status) == 0;
+
+            assert(unlink(binary) == 0 && mkdir(binary, 0700) == 0);
+            int blocked = bladerf_load_gain_calibration(&dev, ch, gain_path);
+            assert(rmdir(binary) == 0);
+            int retry = bladerf_load_gain_calibration(&dev, ch, gain_path);
+            passed &= flush && blocked == BLADERF_ERR_IO && retry == 0 &&
+                      table->n_entries == 1 && table->entries[0].gain_corr == 3;
+            printf("CSV conversion: empty=%d bytes preserved=%d pack=%d "
+                   "flush detected=%d output directory=%d retry=%d\n",
+                   empty, preserved, pack, flush, blocked, retry);
+        }
         gain_cal_tbl_free(&dev.gain_tbls[ch]);
         MUTEX_DESTROY(&dev.lock);
         assert(unlink(gain_path) == 0);
