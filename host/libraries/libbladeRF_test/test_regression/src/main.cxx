@@ -198,6 +198,13 @@ protected:
         bladerf_gain_mode mode;
         std::string rf_port;
     };
+    struct clock_state {
+        bladerf_clock_select source;
+        bool output, pll;
+        uint64_t reference;
+        uint16_t trim;
+        std::array<uint8_t, 2> triggers;
+    };
     std::array<bladerf *, 2> devices{};
     std::array<std::array<channel_state, 4>, 2> saved{};
     std::array<bool, 2> saved_valid{};
@@ -205,8 +212,12 @@ protected:
     std::array<bladerf_feature, 2> features{};
     std::array<uint32_t, 2> gpios{};
     std::array<uint8_t, 2> data_ports{};
+    std::array<bool, 2> fpga_changed{};
+    std::array<clock_state, 2> clocks{};
     std::array<std::string, 2> serials;
     std::string capture_dir = BLADERF_HIL_CAPTURE_DIR;
+    const char *fpga_image = nullptr;
+    const char *fpga_restore = nullptr;
     std::array<bladerf_format, 2> rx_formats{ BLADERF_FORMAT_SC16_Q11,
                                               BLADERF_FORMAT_SC16_Q11 };
     std::thread transmitter;
@@ -240,6 +251,16 @@ protected:
                            [](unsigned char ch) { return std::tolower(ch); });
         }
         ASSERT_NE(serials[0], serials[1]);
+        fpga_image = std::getenv("BLADERF_HIL_FPGA_IMAGE");
+        fpga_restore = std::getenv("BLADERF_HIL_RESTORE_FPGA_IMAGE");
+        ASSERT_EQ(fpga_image == nullptr, fpga_restore == nullptr)
+            << "Provide both candidate and restore FPGA images";
+        if (fpga_image != nullptr) {
+            ASSERT_TRUE(std::ifstream(fpga_image, std::ios::binary).good())
+                << fpga_image;
+            ASSERT_TRUE(std::ifstream(fpga_restore, std::ios::binary).good())
+                << fpga_restore;
+        }
         RecordProperty("devices", serials[0] + " " + serials[1]);
         struct bladerf_version version{};
         bladerf_version(&version);
@@ -301,6 +322,29 @@ protected:
                            std::string(firmware.describe));
             RecordProperty("fpga_" + std::to_string(index),
                            std::string(fpga.describe));
+            if (fpga_image != nullptr) {
+                auto &clock = clocks[index];
+                ASSERT_EQ(0, bladerf_get_clock_select(device, &clock.source));
+                ASSERT_EQ(0, bladerf_get_clock_output(device, &clock.output));
+                ASSERT_EQ(0, bladerf_get_pll_enable(device, &clock.pll));
+                ASSERT_EQ(0, bladerf_get_pll_refclk(device, &clock.reference));
+                ASSERT_EQ(0, bladerf_trim_dac_read(device, &clock.trim));
+                for (int dir = 0; dir < 2; ++dir) {
+                    ASSERT_EQ(0, bladerf_read_trigger(device, dir,
+                        BLADERF_TRIGGER_J51_1, &clock.triggers[dir]));
+                    ASSERT_EQ(0u, clock.triggers[dir] &
+                        (BLADERF_TRIGGER_REG_ARM | BLADERF_TRIGGER_REG_FIRE))
+                        << "RAM-image validation requires idle triggers";
+                }
+                RecordProperty("candidate_fpga", std::string(fpga_image));
+                RecordProperty("restore_fpga", std::string(fpga_restore));
+                fpga_changed[index] = true;
+                ASSERT_EQ(0, bladerf_load_fpga(device, fpga_image));
+                bladerf_close(device);
+                devices[index] = nullptr;
+                ASSERT_EQ(0, bladerf_open(&devices[index], identifier.c_str()));
+                device = devices[index];
+            }
             ASSERT_EQ(0, bladerf_set_loopback(device, BLADERF_LB_NONE));
             ASSERT_EQ(0, bladerf_enable_feature(device, BLADERF_FEATURE_DEFAULT, true));
             if (correction_control >= 0) {
@@ -477,6 +521,47 @@ protected:
             if (saved_valid[index]) {
                 for (int ch = 0; ch < 4; ++ch) {
                     EXPECT_EQ(0, bladerf_enable_module(device, ch, false));
+                }
+                if (fpga_changed[index]) {
+                    EXPECT_EQ(0, bladerf_load_fpga(device, fpga_restore));
+                    bladerf_close(device);
+                    devices[index] = nullptr;
+                    const std::string identifier = "*:serial=" + serials[index];
+                    EXPECT_EQ(0, bladerf_open(&devices[index], identifier.c_str()));
+                    device = devices[index];
+                    if (device == nullptr) {
+                        continue;
+                    }
+                    const auto &clock = clocks[index];
+                    EXPECT_EQ(0, bladerf_set_pll_enable(device, false));
+                    EXPECT_EQ(0, bladerf_set_pll_refclk(device, clock.reference));
+                    EXPECT_EQ(0, bladerf_trim_dac_write(device, clock.trim));
+                    EXPECT_EQ(0, bladerf_set_clock_select(device, clock.source));
+                    EXPECT_EQ(0, bladerf_set_clock_output(device, clock.output));
+                    EXPECT_EQ(0, bladerf_set_pll_enable(device, clock.pll));
+                    for (int dir = 0; dir < 2; ++dir) {
+                        EXPECT_EQ(0, bladerf_write_trigger(device, dir,
+                            BLADERF_TRIGGER_J51_1, clock.triggers[dir]));
+                    }
+                    clock_state actual{};
+                    EXPECT_EQ(0, bladerf_get_clock_select(device, &actual.source));
+                    EXPECT_EQ(clock.source, actual.source);
+                    EXPECT_EQ(0, bladerf_get_clock_output(device, &actual.output));
+                    EXPECT_EQ(clock.output, actual.output);
+                    EXPECT_EQ(0, bladerf_get_pll_enable(device, &actual.pll));
+                    EXPECT_EQ(clock.pll, actual.pll);
+                    EXPECT_EQ(0, bladerf_get_pll_refclk(device, &actual.reference));
+                    EXPECT_EQ(clock.reference, actual.reference);
+                    EXPECT_EQ(0, bladerf_trim_dac_read(device, &actual.trim));
+                    if (!clock.pll) {
+                        EXPECT_EQ(clock.trim, actual.trim);
+                    }
+                    for (int dir = 0; dir < 2; ++dir) {
+                        EXPECT_EQ(0, bladerf_read_trigger(device, dir,
+                            BLADERF_TRIGGER_J51_1, &actual.triggers[dir]));
+                        EXPECT_EQ(clock.triggers[dir] & ~BLADERF_TRIGGER_REG_LINE,
+                            actual.triggers[dir] & ~BLADERF_TRIGGER_REG_LINE);
+                    }
                 }
                 EXPECT_EQ(0, bladerf_enable_feature(device,
                                                    BLADERF_FEATURE_DEFAULT, true));

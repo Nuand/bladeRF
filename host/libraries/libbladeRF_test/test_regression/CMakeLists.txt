@@ -69,13 +69,6 @@ add_custom_target(test
                   COMMAND ${CMAKE_COMMAND} -E echo ""
                   WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
 
-add_custom_target(test_all
-                  COMMAND ${PROJECT_NAME} --gtest_filter="environment.hdl"
-                  COMMAND ${PROJECT_NAME} --gtest_filter="environment.synthesis"
-                  COMMAND ${PROJECT_NAME} --gtest_filter="-environment.*" --gtest_output="json"
-                  DEPENDS ${LIBBLADERF_REGRESSION_TARGETS}
-                  WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
-
 add_custom_target(test_hdl
                   COMMAND ${PROJECT_NAME} --gtest_filter="environment.hdl"
                   COMMAND ${PROJECT_NAME} --gtest_filter="hdl*" --gtest_output="json"
@@ -93,11 +86,29 @@ add_custom_target(test_cli
                   WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
 
 set(BLADERF_HIL_DEVICES "" CACHE STRING
-    "Optional two full serials for test_hil; defaults to first two discovered")
+    "Optional two full serials; defaults to first two discovered devices")
+set(BLADERF_HIL_FPGA_IMAGE "" CACHE FILEPATH
+    "Optional RAM FPGA image for both selected radios")
+set(BLADERF_HIL_RESTORE_FPGA_IMAGE "" CACHE FILEPATH
+    "FPGA image to restore after each HIL case")
 set(BLADERF_HIL_ENV)
 if(BLADERF_HIL_DEVICES)
     list(APPEND BLADERF_HIL_ENV "BLADERF_HIL_DEVICES=${BLADERF_HIL_DEVICES}")
 endif()
+if(BLADERF_HIL_FPGA_IMAGE OR BLADERF_HIL_RESTORE_FPGA_IMAGE)
+    list(APPEND BLADERF_HIL_ENV
+         "BLADERF_HIL_FPGA_IMAGE=${BLADERF_HIL_FPGA_IMAGE}"
+         "BLADERF_HIL_RESTORE_FPGA_IMAGE=${BLADERF_HIL_RESTORE_FPGA_IMAGE}")
+endif()
+
+add_custom_target(test_all
+                  COMMAND ${PROJECT_NAME} --gtest_filter="environment.hdl"
+                  COMMAND ${PROJECT_NAME} --gtest_filter="environment.synthesis"
+                  COMMAND ${CMAKE_COMMAND} -E env ${BLADERF_HIL_ENV}
+                          $<TARGET_FILE:${PROJECT_NAME}>
+                          --gtest_filter="-environment.*" --gtest_output="json"
+                  DEPENDS ${LIBBLADERF_REGRESSION_TARGETS}
+                  WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
 
 add_custom_target(test_hil
                   COMMAND ${CMAKE_COMMAND} -E env ${BLADERF_HIL_ENV}
