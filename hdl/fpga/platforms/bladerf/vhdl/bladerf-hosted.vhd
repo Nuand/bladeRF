@@ -149,6 +149,7 @@ architecture hosted_bladerf of bladerf is
     signal rx_sample_corrected_i : signed(15 downto 0);
     signal rx_sample_corrected_q : signed(15 downto 0);
     signal rx_sample_corrected_valid : std_logic;
+    signal rx_sample_valid_qualified : std_logic;
 
     signal led1_blink : std_logic;
 
@@ -812,9 +813,12 @@ begin
         end if;
     end process ;
 
-    rx_samples(0).data_i <= rx_sample_corrected_i;
-    rx_samples(0).data_q <= rx_sample_corrected_q;
-    rx_samples(0).data_v <= rx_sample_corrected_valid;
+    rx_samples(0).data_i <= rx_mux_i;
+    rx_samples(0).data_q <= rx_mux_q;
+    rx_samples(0).data_v <= rx_mux_valid;
+
+    rx_sample_valid_qualified <= rx_sample_valid
+        when lms_rx_enable_qualified_rxclk = '1' else '0';
 
     U_rx_iq_correction : entity work.iq_correction(rx)
       generic map(
@@ -823,9 +827,9 @@ begin
         reset               => rx_reset,
         clock               => rx_clock,
 
-        in_real             => resize(rx_mux_i,16),
-        in_imag             => resize(rx_mux_q,16),
-        in_valid            => rx_mux_valid,
+        in_real             => resize(rx_sample_i,16),
+        in_imag             => resize(rx_sample_q,16),
+        in_valid            => rx_sample_valid_qualified,
 
         out_real            => rx_sample_corrected_i,
         out_imag            => rx_sample_corrected_q,
@@ -1076,13 +1080,9 @@ begin
         elsif( rising_edge(rx_clock) ) then
             case rx_mux_mode is
                 when RX_MUX_NORMAL =>
-                    rx_mux_i <= rx_sample_i ;
-                    rx_mux_q <= rx_sample_q ;
-                    if( lms_rx_enable_qualified_rxclk = '1' ) then
-                        rx_mux_valid <= rx_sample_valid ;
-                    else
-                        rx_mux_valid <= '0' ;
-                    end if ;
+                    rx_mux_i <= rx_sample_corrected_i ;
+                    rx_mux_q <= rx_sample_corrected_q ;
+                    rx_mux_valid <= rx_sample_corrected_valid ;
                 when RX_MUX_12BIT_COUNTER | RX_MUX_32BIT_COUNTER =>
                     rx_mux_i <= rx_gen_i ;
                     rx_mux_q <= rx_gen_q ;
