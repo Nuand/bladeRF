@@ -195,6 +195,8 @@ architecture hosted_bladerf of bladerf is
         wb_address    : std_logic_vector(2 downto 0);
         wb_write      : std_logic;
         request       : std_logic;
+        awaiting      : std_logic;
+        wait_count   : unsigned(12 downto 0);
         valid         : std_logic;
         rx_counter    : unsigned(63 downto 0);
         tx_counter    : unsigned(63 downto 0);
@@ -209,6 +211,8 @@ architecture hosted_bladerf of bladerf is
         wb_address => (others => '0'),
         wb_write   => '0',
         request    => '0',
+        awaiting   => '0',
+        wait_count => (others => '0'),
         valid      => '0',
         rx_counter => (others => '0'),
         tx_counter => (others => '0'),
@@ -564,22 +568,38 @@ begin
             stream_counter_future.wb_pending <= '1';
             stream_counter_future.wb_address <= wbm_wb_adr_o(2 downto 0);
             stream_counter_future.wb_write <= wbm_wb_we_o;
+            case wbm_wb_adr_o(2 downto 0) is
+                when "000" | "110" => stream_counter_future.valid <= '0';
+                when others        => stream_counter_future.valid <= '1';
+            end case;
         end if;
 
-        if( stream_counter_current.request = '0' and
-            stream_counters_ack = '0' and
-            stream_counter_current.valid = '0' and
-            stream_counter_current.wb_pending = '1' and
-            stream_counter_current.wb_write = '0' ) then
-            stream_counter_future.request <= '1';
-        elsif( stream_counter_current.request = '1' and
-               stream_counters_ack = '1' ) then
+        if( stream_counter_current.request = '1' and stream_counters_ack = '1' ) then
             stream_counter_future.request <= '0';
-            stream_counter_future.valid <= '1';
-            stream_counter_future.rx_counter <=
-                unsigned(stream_counters_data(127 downto 64));
-            stream_counter_future.tx_counter <=
-                unsigned(stream_counters_data(63 downto 0));
+        end if;
+
+        if( stream_counter_current.wb_pending = '1' and
+            stream_counter_current.wb_write = '0' and
+            stream_counter_current.valid = '0' ) then
+            stream_counter_future.wait_count <= stream_counter_current.wait_count + 1;
+            if( stream_counter_current.awaiting = '1' and
+                stream_counters_ack = '1' ) then
+                stream_counter_future.valid <= '1';
+                stream_counter_future.rx_counter <=
+                    unsigned(stream_counters_data(127 downto 64));
+                stream_counter_future.tx_counter <=
+                    unsigned(stream_counters_data(63 downto 0));
+            elsif( stream_counter_current.wait_count(12) = '1' ) then
+                -- 4096 system clocks allow 51 us for a fresh RFIC snapshot.
+                -- Drain its handshake even if the source clock returns later.
+                stream_counter_future.valid <= '1';
+                stream_counter_future.rx_counter <= (others => '0');
+                stream_counter_future.tx_counter <= (others => '0');
+            elsif( stream_counter_current.request = '0' and
+                   stream_counters_ack = '0' ) then
+                stream_counter_future.request <= '1';
+                stream_counter_future.awaiting <= '1';
+            end if;
         end if;
 
         if( stream_counter_current.wb_pending = '1' and
@@ -588,6 +608,8 @@ begin
             stream_counter_future.wb_ack <= '1';
             stream_counter_future.wb_pending <= '0';
             stream_counter_future.valid <= '0';
+            stream_counter_future.awaiting <= '0';
+            stream_counter_future.wait_count <= (others => '0');
 
             if( stream_counter_current.wb_write = '0' ) then
                 case stream_counter_current.wb_address is
