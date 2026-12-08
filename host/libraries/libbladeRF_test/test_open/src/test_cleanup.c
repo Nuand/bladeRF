@@ -21,14 +21,15 @@
 
 #undef NDEBUG
 #include <assert.h>
+#include <poll.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <unistd.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
-#include <sys/resource.h>
+#include <unistd.h>
 
 #include "ad936x.h"
 #include "backend/backend.h"
@@ -602,8 +603,122 @@ static int lane_backend_enable(struct bladerf *dev, bladerf_direction dir,
 }
 #endif
 
+#ifdef ENABLE_BACKEND_LIBUSB
+static struct bladerf_sync *timeout_sync;
+
+static int capture_timeout_stream(struct bladerf_stream *stream, size_t n)
+{
+    timeout_sync = stream->user_data;
+    return backend_fns_usb.init_stream(stream, n);
+}
+
+struct timeout_call {
+    struct bladerf *dev;
+    bladerf_direction dir;
+    int notice;
+};
+
+static void *change_timeout(void *arg)
+{
+    struct timeout_call *call = arg;
+    unsigned int value;
+    assert(bladerf_get_stream_timeout(call->dev, call->dir, &value) == 0 &&
+           value == 173);
+    assert(bladerf_set_stream_timeout(call->dev, call->dir, 0) == 0);
+    assert(bladerf_get_stream_timeout(call->dev, call->dir, &value) == 0 &&
+           value == 0);
+    assert(write(call->notice, "T", 1) == 1);
+    return NULL;
+}
+
+static int test_timeout_lifetime(void)
+{
+    struct backend_fns be   = backend;
+    struct bladerf_usb usb  = { .fn = usb_driver_libusb.fn };
+    unsigned int failures   = 0;
+    be.init_stream          = capture_timeout_stream;
+    be.deinit_stream        = backend_fns_usb.deinit_stream;
+    be.submit_stream_buffer = backend_fns_usb.submit_stream_buffer;
+    be.enable_module        = lane_backend_enable;
+
+    for (unsigned int model = 0; model < 3; ++model) {
+        struct bladerf *dev = NULL;
+        classic             = model == 2;
+        gpio                = 1;
+        rffe                = 0;
+        assert(bladerf_open_with_devinfo(&dev, NULL) == 0);
+        const struct controller_fns *original = NULL;
+        if (!classic) {
+            struct bladerf2_board_data *bd = dev->board_data;
+            original                       = bd->rfic;
+            bd->rfic =
+                model ? &__real_rfic_fpga_control : &__real_rfic_host_control;
+        }
+        dev->backend      = &be;
+        dev->backend_data = &usb;
+        for (bladerf_direction dir = BLADERF_RX; dir <= BLADERF_TX; ++dir) {
+            bladerf_channel_layout layout =
+                dir == BLADERF_RX ? BLADERF_RX_X1 : BLADERF_TX_X1;
+            unsigned int value;
+            int16_t sample[2] = { 0 };
+            assert(bladerf_sync_config(dev, layout, BLADERF_FORMAT_SC16_Q11, 4,
+                                       2048, 2, 617) == 0);
+            assert(bladerf_get_stream_timeout(dev, dir, &value) == 0 &&
+                   value == 617);
+            assert(bladerf_set_stream_timeout(dev, dir, 173) == 0);
+            assert(bladerf_enable_module(dev, dir, false) == 0);
+            assert(!timeout_sync->initialized);
+            int status = dir == BLADERF_RX
+                             ? bladerf_sync_rx(dev, sample, 1, NULL, 10)
+                             : bladerf_sync_tx(dev, sample, 1, NULL, 10);
+            assert(status == BLADERF_ERR_INVAL);
+
+            /* Both substitutes are live. Holding them exposes an accessor
+             * that still depends on synchronization retired by disable. */
+            MUTEX_INIT(&timeout_sync->lock);
+            MUTEX_INIT(&timeout_sync->buf_mgmt.lock);
+            MUTEX_LOCK(&timeout_sync->lock);
+            MUTEX_LOCK(&timeout_sync->buf_mgmt.lock);
+            int pipefd[2];
+            assert(pipe(pipefd) == 0);
+            pthread_t thread;
+            struct timeout_call call = { dev, dir, pipefd[1] };
+            assert(pthread_create(&thread, NULL, change_timeout, &call) == 0);
+            struct pollfd notice = { pipefd[0], POLLIN, 0 };
+            int done             = poll(&notice, 1, 1000);
+            MUTEX_UNLOCK(&timeout_sync->buf_mgmt.lock);
+            MUTEX_UNLOCK(&timeout_sync->lock);
+            assert(pthread_join(thread, NULL) == 0);
+            MUTEX_DESTROY(&timeout_sync->buf_mgmt.lock);
+            MUTEX_DESTROY(&timeout_sync->lock);
+            assert(close(pipefd[0]) == 0 && close(pipefd[1]) == 0);
+            printf("board %u dir %d retired timeout access completed %d\n",
+                   model, dir, done);
+            failures += done != 1;
+            assert(bladerf_sync_config(dev, layout, BLADERF_FORMAT_SC16_Q11, 4,
+                                       2048, 2, 211) == 0);
+            assert(bladerf_get_stream_timeout(dev, dir, &value) == 0 &&
+                   value == 211);
+            assert(bladerf_enable_module(dev, dir, false) == 0);
+        }
+        if (!classic) {
+            ((struct bladerf2_board_data *)dev->board_data)->rfic = original;
+        }
+        dev->backend      = &backend;
+        dev->backend_data = NULL;
+        bladerf_close(dev);
+    }
+    return failures != 0;
+}
+#endif
+
 int main(int argc, char **argv)
 {
+#ifdef ENABLE_BACKEND_LIBUSB
+    if (argc == 2 && strcmp(argv[1], "--timeout-lifetime") == 0) {
+        return test_timeout_lifetime();
+    }
+#endif
     if (argc == 2 && strcmp(argv[1], "--micro-counts") == 0) {
         struct bladerf *dev = NULL;
         assert(bladerf_open_with_devinfo(&dev, NULL) == 0);
