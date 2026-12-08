@@ -1393,7 +1393,9 @@ int bladerf_get_loopback_modes(struct bladerf *dev,
 {
     int status;
 
+    MUTEX_LOCK(&dev->lock);
     status = dev->board->get_loopback_modes(dev, modes);
+    MUTEX_UNLOCK(&dev->lock);
 
     return status;
 }
