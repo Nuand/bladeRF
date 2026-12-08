@@ -64,6 +64,62 @@ static bool autoload;
 static bool classic, calibration;
 static unsigned int images_allocated, images_freed, tables_loaded;
 static uint32_t gpio, rffe;
+static const uint32_t tx_switches =
+    (RFFE_CONTROL_SPDT_MASK << RFFE_CONTROL_TX_SPDT_1) |
+    (RFFE_CONTROL_SPDT_MASK << RFFE_CONTROL_TX_SPDT_2);
+static unsigned int restore_fault;
+static bladerf_sample_rate calibration_rate;
+
+static int calibration_write(struct bladerf *dev, uint32_t value)
+{
+    if (restore_fault && (value & tx_switches) != 0) {
+        if (restore_fault == 2) {
+            rffe = value;
+        }
+        return BLADERF_ERR_TIMEOUT;
+    }
+    rffe = value;
+    return 0;
+}
+
+int32_t __wrap_ad9361_set_rx_fir_config(struct ad9361_rf_phy *phy,
+                                         AD9361_RXFIRConfig config)
+{ return 0; }
+int32_t __wrap_ad9361_set_rx_fir_en_dis(struct ad9361_rf_phy *phy, uint8_t enable)
+{ assert((rffe & tx_switches) == 0); return 0; }
+int32_t __wrap_ad9361_set_rx_rf_bandwidth(struct ad9361_rf_phy *phy, uint32_t bw)
+{ assert((rffe & tx_switches) == 0); return 0; }
+int32_t __wrap_ad9361_set_rx_sampling_freq(struct ad9361_rf_phy *phy, uint32_t rate)
+{
+    assert((rffe & tx_switches) == 0);
+    calibration_rate = rate;
+    return 0;
+}
+static int get_calibration_rate(struct bladerf *dev, bladerf_channel ch,
+                                bladerf_sample_rate *rate)
+{ *rate = calibration_rate; return 0; }
+static int filter_register(struct bladerf *dev, uint16_t command, uint64_t *value)
+{ *value = UINT64_MAX; return 0; }
+
+static int quick_tx(struct bladerf *dev, bladerf_channel ch, uint64_t ts,
+                    uint16_t nios, uint8_t profile, uint8_t port, uint8_t spdt)
+{
+    if (ch == BLADERF_CHANNEL_TX(0) && ts == BLADERF_RETUNE_NOW) {
+        rffe &= ~tx_switches;
+        rffe |= (spdt >> 4) << RFFE_CONTROL_TX_SPDT_1;
+    }
+    return 0;
+}
+
+static int assign_rx(struct bladerf *dev, unsigned int setting)
+{
+    switch (setting) {
+        case 0: return bladerf_set_rfic_rx_fir(dev, BLADERF_RFIC_RXFIR_DEC2);
+        case 1: return bladerf_set_bandwidth(dev, BLADERF_CHANNEL_RX(0), 3000000, NULL);
+        default: return bladerf_set_sample_rate(dev, BLADERF_CHANNEL_RX(0), 8000000, NULL);
+    }
+}
+
 static uint16_t trim;
 static char image_path[] = "/tmp/bladerf-cleanup-XXXXXX";
 static char calibration_path[] = "/tmp/bladerf-calibration-XXXXXX";
@@ -467,6 +523,77 @@ static int lane_backend_enable(struct bladerf *dev, bladerf_direction dir,
 int main(int argc, char **argv)
 {
 #ifdef ENABLE_BACKEND_LIBUSB
+    if (argc == 2 && strcmp(argv[1], "--calibration-route-retry") == 0) {
+        struct controller_fns host = __real_rfic_host_control;
+        struct backend_fns be = backend;
+        const uint32_t routes = (RFFE_CONTROL_SPDT_LOWBAND << RFFE_CONTROL_TX_SPDT_1) |
+                                (RFFE_CONTROL_SPDT_LOWBAND << RFFE_CONTROL_TX_SPDT_2);
+        const uint32_t active = (1u << RFFE_CONTROL_TXNRX) |
+                                (1u << RFFE_CONTROL_MIMO_TX_EN_0) |
+                                (1u << RFFE_CONTROL_MIMO_TX_EN_1);
+        unsigned int failures = 0;
+        be.rffe_control_write = calibration_write;
+        be.retune2 = quick_tx;
+        be.ad9361_spi_read = filter_register;
+        host.standby = standby;
+        host.get_sample_rate = get_calibration_rate;
+        host.set_txmute = lane_txmute;
+        for (unsigned int setting = 0; setting < 3; ++setting) {
+            for (unsigned int fault = 0; fault < 3; ++fault) {
+                for (unsigned int change = 0; change < 5; ++change) {
+                    struct bladerf *dev = NULL;
+                    assert(bladerf_open_with_devinfo(&dev, NULL) == 0);
+                    struct bladerf2_board_data *bd = dev->board_data;
+                    bd->rfic = &host;
+                    bd->tuning_mode = BLADERF_TUNING_MODE_HOST;
+                    dev->backend = &be;
+                    uint32_t expected = routes | active;
+                    rffe = expected;
+                    calibration_rate = 6000000;
+                    restore_fault = fault;
+                    int first = assign_rx(dev, setting);
+                    bool passed = first == (fault ? BLADERF_ERR_TIMEOUT : 0);
+                    passed &= rffe == (fault == 1 ? active : expected);
+                    if (fault == 1) {
+                        passed &= assign_rx(dev, setting) == BLADERF_ERR_TIMEOUT;
+                        passed &= rffe == active;
+                    }
+                    restore_fault = 0;
+                    if (change == 1) {
+                        assert(bladerf_enable_module(dev, BLADERF_CHANNEL_TX(0), false) == 0);
+                        expected &= ~((RFFE_CONTROL_SPDT_MASK << RFFE_CONTROL_TX_SPDT_1) |
+                                      (1u << RFFE_CONTROL_MIMO_TX_EN_0));
+                    } else if (change == 2) {
+                        assert(bladerf_select_band(dev, BLADERF_CHANNEL_TX(0), 4000000000u) == 0);
+                        expected = active | (RFFE_CONTROL_SPDT_HIGHBAND << RFFE_CONTROL_TX_SPDT_1) |
+                                            (RFFE_CONTROL_SPDT_HIGHBAND << RFFE_CONTROL_TX_SPDT_2);
+                    }
+                    if (change == 3) {
+                        struct bladerf_quick_tune profile = { .nios_profile = 0 };
+                        assert(bladerf_schedule_retune(dev, BLADERF_CHANNEL_TX(0),
+                                   BLADERF_RETUNE_NOW, 0, &profile) == 0);
+                        expected = active;
+                    } else if (change == 4) {
+                        rffe = active | (RFFE_CONTROL_SPDT_HIGHBAND << RFFE_CONTROL_TX_SPDT_1);
+                        expected = rffe;
+                    }
+                    rffe |= (1u << RFFE_CONTROL_ENABLE);
+                    expected |= (1u << RFFE_CONTROL_ENABLE);
+                    int retry = assign_rx(dev, setting);
+                    passed &= retry == 0 && rffe == expected;
+                    if (!passed) {
+                        fprintf(stderr, "setting=%u fault=%u change=%u first=%d retry=%d "
+                                "RFFE=%08x expected=%08x\n",
+                                setting, fault, change, first, retry, rffe, expected);
+                        ++failures;
+                    }
+                    bladerf_close(dev);
+                }
+            }
+        }
+        printf("calibration route retry: %u/45 cases passed\n", 45 - failures);
+        return failures != 0;
+    }
     if (argc == 2 && strcmp(argv[1], "--x2-enable-frequency") == 0) {
         struct controller_fns host = __real_rfic_host_control;
         struct backend_fns be = backend;
