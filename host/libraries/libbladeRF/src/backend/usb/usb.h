@@ -175,6 +175,7 @@ struct usb_driver {
 struct bladerf_usb {
     const struct usb_fns *fn;
     void *driver;
+    uint8_t alt_setting;
     bool nios_needs_sync;
     uint8_t nios_sync_address;
 };

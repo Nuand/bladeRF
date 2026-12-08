@@ -57,6 +57,15 @@ typedef enum {
 struct bladerf_devinfo_list;
 struct fx3_firmware;
 
+static inline bool bootloader_handle_may_be_lost(int status,
+                                                 bool command_attempted)
+{
+    return status == 0 || status == BLADERF_ERR_NODEV ||
+           (command_attempted &&
+            (status == BLADERF_ERR_IO || status == BLADERF_ERR_TIMEOUT ||
+             status == BLADERF_ERR_UNEXPECTED));
+}
+
 /**
  * Backend-specific function table
  *

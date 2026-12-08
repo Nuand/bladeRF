@@ -108,6 +108,8 @@ static inline int change_setting(struct bladerf *dev, uint8_t setting)
     status = usb->fn->change_setting(usb->driver, setting);
     if (status != 0) {
         log_debug("Failed to change setting: %s\n", bladerf_strerror(status));
+    } else {
+        usb->alt_setting = setting;
     }
 
     return status;
@@ -773,6 +775,7 @@ static int usb_jump_to_bootloader(struct bladerf *dev, bool *command_attempted)
     int status;
     struct bladerf_usb *usb = dev->backend_data;
 
+    const uint8_t previous = usb->alt_setting;
     *command_attempted = false;
     status = change_setting(dev, USB_IF_NULL);
     if (status != 0) {
@@ -780,11 +783,24 @@ static int usb_jump_to_bootloader(struct bladerf *dev, bool *command_attempted)
     }
 
     *command_attempted = true;
-    return usb->fn->control_transfer(usb->driver, USB_TARGET_DEVICE,
-                                      USB_REQUEST_VENDOR,
-                                      USB_DIR_HOST_TO_DEVICE,
-                                      BLADE_USB_CMD_JUMP_TO_BOOTLOADER,
-                                      0, 0, 0, 0, CTRL_TIMEOUT_MS);
+    status             = usb->fn->control_transfer(
+        usb->driver, USB_TARGET_DEVICE, USB_REQUEST_VENDOR,
+        USB_DIR_HOST_TO_DEVICE, BLADE_USB_CMD_JUMP_TO_BOOTLOADER, 0, 0, 0, 0,
+        CTRL_TIMEOUT_MS);
+    if (previous != USB_IF_NULL &&
+        !bootloader_handle_may_be_lost(status, true)) {
+        int restore = change_setting(dev, previous);
+        if (restore != 0) {
+            log_warning("Bootloader request failed (%s). Could not restore USB "
+                        "alt setting %u (%s).\n",
+                        bladerf_strerror(status), previous,
+                        bladerf_strerror(restore));
+            if (restore == BLADERF_ERR_NODEV) {
+                dev->invalidated = true;
+            }
+        }
+    }
+    return status;
 }
 
 static int usb_get_cal(struct bladerf *dev, char *cal)
