@@ -51,7 +51,7 @@ class DeviceTest(unittest.TestCase):
         self.handle = api.ffi.cast("struct bladerf *", 1)
         self.device.dev[0] = self.handle
 
-    def check_channel_count_directions(self):
+    def test_channel_count_directions(self):
         @api.ffi.callback("size_t(struct bladerf *, bladerf_direction)")
         def count(handle, direction):
             self.assertEqual(handle, self.handle)
