@@ -179,6 +179,79 @@ class BuildAll(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertEqual(len(list(self.directory.glob('*.done'))), 4)
 
+    def check_image_submodules(self):
+        source = Path(__file__).resolve().parent
+        repo = self.directory / 'checkout'
+        quartus = repo / 'hdl/quartus'
+        quartus.mkdir(parents=True)
+        self.driver = quartus / 'driver'
+        shutil.copy(source / 'build_bladerf.sh', self.driver)
+        shutil.copy(self.directory / 'build_bladerf.sh', quartus)
+        for board in ('bladerf', 'bladerf-micro'):
+            conf = Path('fpga/platforms', board, 'build/platform.conf')
+            (repo / 'hdl' / conf).parent.mkdir(parents=True)
+            shutil.copy(source.parent / conf, repo / 'hdl' / conf)
+
+        env = dict(GIT_ALLOW_PROTOCOL='file', GIT_CONFIG_NOSYSTEM='1',
+                   GIT_CONFIG_GLOBAL=os.devnull, BLADERF_BATCH_WORKER='',
+                   QUARTUS_ROOTDIR=str(self.directory))
+        for tool in ('quartus_sh', 'qsys-generate', 'nios2-bsp-create-settings'):
+            (self.directory / tool).symlink_to(shutil.which('true'))
+        env['PATH'] = str(self.directory) + os.pathsep + os.environ['PATH']
+        (self.directory / 'version.txt').write_text('Version=1.0\n')
+        marker = 'Detected Quartus II 1.0'
+
+        def git(cwd, *args):
+            return subprocess.check_output(
+                ['git', '-C', str(cwd), '-c', 'user.name=fixture',
+                 '-c', 'user.email=fixture@invalid', *args],
+                env=dict(os.environ, **env), stderr=subprocess.STDOUT,
+                universal_newlines=True).strip()
+
+        upstream = self.directory / 'no-OS'
+        upstream.mkdir()
+        git(upstream, 'init', '-q')
+        git(upstream, 'commit', '-q', '--allow-empty', '-m', 'pin')
+        pin = git(upstream, 'rev-parse', 'HEAD')
+        git(upstream, 'commit', '-q', '--allow-empty', '-m', 'newer')
+        newer = git(upstream, 'rev-parse', 'HEAD')
+        git(repo, 'init', '-q')
+        adi = 'thirdparty/analogdevicesinc/no-OS'
+        fsk = 'host/utilities/bladeRF-fsk'
+        missing = str(self.directory / 'unavailable')
+        for path in (adi, fsk):
+            key = 'submodule.' + path
+            git(repo, 'config', '-f', '.gitmodules', key + '.path', path)
+            url = str(upstream) if path == adi else missing
+            git(repo, 'config', '-f', '.gitmodules', key + '.url', url)
+            git(repo, 'update-index', '--add', '--cacheinfo', '160000', pin, path)
+        git(repo, 'add', '.gitmodules', 'hdl')
+        git(repo, 'commit', '-q', '-m', 'record image inputs')
+
+        for revision in ('hosted', 'fsk_bridge'):
+            result = self.build('-b', 'bladeRF', '-r', revision, '-s', '40', **env)
+            self.assertIn(marker, result.stdout)
+            self.assertFalse((repo / adi / '.git').exists())
+            git(repo, 'config', 'submodule.' + adi + '.url', missing)
+        for selection in (('-b', 'bladeRF-micro', '-r', 'foxhunt', '-s', 'A4'),
+                          ('--all',), ('--release',), ('-H',)):
+            result = self.build(*selection, **env)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(adi, result.stdout)
+            self.assertNotIn('Building ', result.stdout)
+            self.assertNotIn(marker, result.stdout)
+
+        git(repo, 'config', 'submodule.' + adi + '.url', str(upstream))
+        result = self.build('-b', 'bladeRF-micro', '-r', 'hosted', '-s', 'A4', **env)
+        self.assertIn(marker, result.stdout)
+        self.assertEqual(git(repo / adi, 'rev-parse', 'HEAD'), pin)
+        git(repo / adi, 'checkout', '-q', newer)
+        result = self.build('--all', **env)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(result.stdout.count('Building '), 22)
+        self.assertEqual(git(repo / adi, 'rev-parse', 'HEAD'), pin)
+        self.assertFalse((repo / fsk / '.git').exists())
+
     def test_conflicting_selection(self):
         for args in (('--all', '-H'), ('-s', '115', '--all'), ('--jobs', '2'),
                      ('--release', '--all'), ('-H', '--release'), ('--release', 'extra')):
