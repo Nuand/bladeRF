@@ -184,6 +184,7 @@ static int _rfic_host_initialize(struct bladerf *dev)
     log_verbose("%s: ad9361 initialized @ %p\n", __FUNCTION__, phy);
 
     board_data->phy = phy;
+    memset(board_data->tx_mute_state, 0, sizeof(board_data->tx_mute_state));
 
     /* Force AD9361 to a non-default freq. This will entice it to do a
      * proper re-tuning when we set it back to the default freq later on. */
