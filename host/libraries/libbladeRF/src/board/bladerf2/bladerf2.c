@@ -1165,6 +1165,9 @@ static int bladerf2_set_rfic_register_locked(struct bladerf *dev,
     return 0;
 }
 
+#define OVERSAMPLE_RX_FILTERS 0x14
+#define OVERSAMPLE_TX_FILTERS 0x00
+
 static int bladerf2_configure_oversample(struct bladerf *dev)
 {
     static struct {
@@ -1172,9 +1175,11 @@ static int bladerf2_configure_oversample(struct bladerf *dev)
         uint8_t value;
     } const registers[] = {
         /* RX Enable and Filter Control */
-        { AD936X_REG_RX_ENABLE_FILTER_CTRL, 0xd4 },
+        { AD936X_REG_RX_ENABLE_FILTER_CTRL,
+          AD936X_CHANNEL_ENABLE_MASK | OVERSAMPLE_RX_FILTERS },
         /* TX Enable and Filter Control */
-        { AD936X_REG_TX_ENABLE_FILTER_CTRL, 0xc0 },
+        { AD936X_REG_TX_ENABLE_FILTER_CTRL,
+          AD936X_CHANNEL_ENABLE_MASK | OVERSAMPLE_TX_FILTERS },
         { 0x0c2, 0x9f }, /* TX BBF R1 */
         { 0x0c3, 0x9f }, /* TX BBF R2 */
         { 0x0c4, 0x9f }, /* TX BBF R3 */
@@ -1244,13 +1249,13 @@ static int bladerf2_get_applied_sample_rate(struct bladerf *dev,
 
     struct bladerf2_board_data *board_data = dev->board_data;
     uint16_t filter_control_register = AD936X_REG_RX_ENABLE_FILTER_CTRL;
-    uint8_t oversample_halfband_mask = AD936X_RHB2_EN;
+    uint8_t oversample_filters             = OVERSAMPLE_RX_FILTERS;
     uint64_t filter_control_readback;
     uint8_t applied_filter_control;
 
     if (BLADERF_CHANNEL_IS_TX(ch)) {
         filter_control_register = AD936X_REG_TX_ENABLE_FILTER_CTRL;
-        oversample_halfband_mask = AD936X_THB1_EN | AD936X_THB2_EN;
+        oversample_filters      = OVERSAMPLE_TX_FILTERS;
     }
 
     CHECK_STATUS(board_data->rfic->get_sample_rate(dev, ch, rate));
@@ -1261,11 +1266,10 @@ static int bladerf2_get_applied_sample_rate(struct bladerf *dev,
     applied_filter_control =
         filter_control_readback >> AD936X_SPI_FIRST_BYTE_SHIFT;
 
-    /* Oversample clears TX THB1/THB2 or RX RHB2. In that applied state, the
-     * interface rate is twice the rate reported by the AD9361 clock model.
-     * Read hardware because the feature flag can change before the filters. */
-    *oversample_applied =
-        (applied_filter_control & oversample_halfband_mask) == 0;
+    /* Normal FIR clock chains can also bypass individual half-band filters.
+     * Compare all filter stages, independently of the enabled channels. */
+    *oversample_applied = (applied_filter_control &
+                           ~AD936X_CHANNEL_ENABLE_MASK) == oversample_filters;
     if (*oversample_applied) {
         *rate *= 2;
     }
