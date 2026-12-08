@@ -3636,6 +3636,12 @@ TEST(TEST_LIBBLADERF, gain_mode_failures)
 #endif
 
 #ifdef BLADERF_TEST_CLOSE
+TEST(TEST_LIBBLADERF, close_rate_admission)
+{
+    ASSERT_EQ(0,
+              std::system("\"" BLADERF_TEST_CLOSE "\" --close-rate-admission"));
+}
+
 TEST(TEST_LIBBLADERF, usb_flash_pages) {
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_CLOSE "\" --flash-errors"));
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_CLOSE "\" --flash-read-range"));
@@ -3978,6 +3984,12 @@ TEST(TEST_LIBBLADERF, oversample_rx_bandwidth) {
 TEST(TEST_LIBBLADERF, stream_admission) {
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_TUNING_MODE
                               "\" --stream-admission"));
+}
+
+TEST(TEST_LIBBLADERF, rate_admission_deadline)
+{
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_TUNING_MODE
+                             "\" --rate-admission-deadline"));
 }
 
 TEST(TEST_LIBBLADERF, rate_idempotence) {
