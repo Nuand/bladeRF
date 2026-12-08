@@ -212,6 +212,17 @@ EOF
         COMPONENT_TARGET=bladeRF-cli
         COMPONENT_FORBIDDEN='libbladerf_shared|bladeRF-update|bladeRF-power|bladeRF-fsk'
         ;;
+    library_math)
+        # Exercise platforms where finite classification calls into libm.
+        cat > "$COMPONENT_BUILD/classify.h" <<'EOF'
+#include <math.h>
+#undef isfinite
+#define isfinite(value) (fabs(value) < INFINITY)
+EOF
+        CFLAGS="${CFLAGS:-} -fno-builtin-fabs -include $COMPONENT_BUILD/classify.h" \
+            LDFLAGS="${LDFLAGS:-} -Wl,-z,defs" sh "$0" library
+        exit
+        ;;
     library_no_tuning)
         BLADERF_TEST_REGRESSION=ON \
             CXXFLAGS="${CXXFLAGS:-} -UBLADERF_TEST_TUNING_MODE" sh "$0" library
@@ -224,7 +235,7 @@ EOF
         COMPONENT_FORBIDDEN='bladeRF-cli|bladeRF-update|bladeRF-power|bladeRF-fsk'
         ;;
     *)
-        printf 'Usage: %s {all|cli|library|library_no_tuning|windows_gain|windows_headers|windows_imports|windows_usb|patches|timing}\n' "$0" >&2
+        printf 'Usage: %s {all|cli|library|library_math|library_no_tuning|windows_gain|windows_headers|windows_imports|windows_usb|patches|timing}\n' "$0" >&2
         exit 2
         ;;
 esac

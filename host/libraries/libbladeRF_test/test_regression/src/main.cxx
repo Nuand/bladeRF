@@ -23,6 +23,7 @@
  * THE SOFTWARE.
  */
 
+#include "board/board.h"
 #include "conversions.h"
 #include "log.h"
 #include <cstdlib>
@@ -3560,6 +3561,71 @@ TEST(TEST_LIBBLADERF, scheduled_retune) {
             ASSERT_EQ(0, status);
         }
     }
+}
+
+TEST(TEST_LIBBLADERF, DISABLED_calibrated_gain_errors)
+{
+    struct GainState {
+        int read_status;
+        int write_status;
+        int assigned;
+    } state{};
+    board_fns board{};
+    board.get_frequency = [](bladerf *dev, bladerf_channel,
+                             bladerf_frequency *freq) {
+        *freq = 1000000000;
+        return static_cast<GainState *>(dev->board_data)->read_status;
+    };
+    board.get_gain_range = [](bladerf *, bladerf_channel,
+                              const bladerf_range **) {
+        ADD_FAILURE() << "The board setter owns gain clamping";
+        return BLADERF_ERR_UNEXPECTED;
+    };
+    board.set_gain = [](bladerf *dev, bladerf_channel, int gain) {
+        auto &state    = *static_cast<GainState *>(dev->board_data);
+        state.assigned = gain;
+        return state.write_status;
+    };
+    bladerf dev{};
+    dev.board      = &board;
+    dev.board_data = &state;
+    MUTEX_INIT(&dev.lock);
+    const auto ch     = BLADERF_CHANNEL_TX(0);
+    auto &table       = dev.gain_tbls[ch];
+    table.enabled     = true;
+    table.gain_target = 10;
+    state.read_status = BLADERF_ERR_TIMEOUT;
+    EXPECT_EQ(BLADERF_ERR_TIMEOUT, bladerf_set_gain(&dev, ch, 30));
+    EXPECT_EQ(10, table.gain_target);
+    EXPECT_EQ(0, state.assigned);
+
+    state.read_status = 0;
+    EXPECT_EQ(BLADERF_ERR_UNEXPECTED, bladerf_set_gain(&dev, ch, 30));
+    EXPECT_EQ(10, table.gain_target);
+    EXPECT_EQ(0, state.assigned);
+
+    bladerf_gain_cal_entry entry{ 1000000000, 3.0 };
+    table.entries      = &entry;
+    table.n_entries    = 1;
+    state.write_status = BLADERF_ERR_IO;
+    EXPECT_EQ(BLADERF_ERR_IO, bladerf_set_gain(&dev, ch, 30));
+    EXPECT_EQ(10, table.gain_target);
+    EXPECT_EQ(27, state.assigned);
+
+    state.write_status = 0;
+    EXPECT_EQ(0, bladerf_set_gain(&dev, ch, 30));
+    EXPECT_EQ(30, table.gain_target);
+    EXPECT_EQ(27, state.assigned);
+    entry.gain_corr = -3;
+    EXPECT_EQ(0, bladerf_set_gain(&dev, ch, INT_MAX));
+    EXPECT_EQ(INT_MAX, state.assigned);
+    entry.gain_corr = 3;
+    EXPECT_EQ(0, bladerf_set_gain(&dev, ch, INT_MIN));
+    EXPECT_EQ(INT_MIN, state.assigned);
+    entry.gain_corr = NAN;
+    EXPECT_EQ(BLADERF_ERR_INVAL, bladerf_set_gain(&dev, ch, 30));
+    EXPECT_EQ(INT_MIN, table.gain_target);
+    MUTEX_DESTROY(&dev.lock);
 }
 
 TEST(TEST_LIBBLADERF, gain_calibration) {
