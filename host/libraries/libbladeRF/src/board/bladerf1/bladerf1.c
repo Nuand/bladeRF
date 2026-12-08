@@ -2873,6 +2873,11 @@ static int bladerf1_sync_config(struct bladerf *dev, bladerf_channel_layout layo
         return -EINVAL;
     }
 
+    status = sync_validate_config(dev, format, num_buffers, num_transfers);
+    if (status != 0) {
+        return status;
+    }
+
     status = perform_format_config(dev, dir, format);
     if (status == 0) {
         status = sync_init(&board_data->sync[dir], dev, layout,

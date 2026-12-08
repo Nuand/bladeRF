@@ -221,6 +221,9 @@ struct bladerf_sync {
     struct sync_meta meta;
 };
 
+int sync_validate_config(struct bladerf *dev, bladerf_format format,
+                         unsigned int num_buffers, unsigned int num_transfers);
+
 /**
  * Create and initialize as synchronous interface handle for the specified
  * device and direction. If the synchronous handle is already initialized, this

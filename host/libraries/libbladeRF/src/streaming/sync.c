@@ -129,24 +129,9 @@ static inline unsigned int samples_per_msg(size_t msg_size,
     return (unsigned int) n;
 }
 
-int sync_init(struct bladerf_sync *sync,
-              struct bladerf *dev,
-              bladerf_channel_layout layout,
-              bladerf_format format,
-              unsigned int num_buffers,
-              size_t buffer_size,
-              size_t msg_size,
-              unsigned int num_transfers,
-              unsigned int stream_timeout)
-
+int sync_validate_config(struct bladerf *dev, bladerf_format format,
+                         unsigned int num_buffers, unsigned int num_transfers)
 {
-    int status = 0;
-    size_t i, bytes_per_sample;
-    size_t bytes_per_buffer;
-    size_t gpif_buffer_size = USB_MSG_SIZE_SS;
-    size_t valid_buffer_size = gpif_buffer_size;
-    struct bladerf_version fx3_version = FW_LARGER_BUFFER_VERSION;
-
     if (num_transfers >= num_buffers) {
         return BLADERF_ERR_INVAL;
     }
@@ -172,6 +157,27 @@ int sync_init(struct bladerf_sync *sync,
             return BLADERF_ERR_UNSUPPORTED;
         }
     }
+
+    return 0;
+}
+
+int sync_init(struct bladerf_sync *sync,
+              struct bladerf *dev,
+              bladerf_channel_layout layout,
+              bladerf_format format,
+              unsigned int num_buffers,
+              size_t buffer_size,
+              size_t msg_size,
+              unsigned int num_transfers,
+              unsigned int stream_timeout)
+
+{
+    int status = 0;
+    size_t i, bytes_per_sample;
+    size_t bytes_per_buffer;
+    size_t gpif_buffer_size = USB_MSG_SIZE_SS;
+    size_t valid_buffer_size = gpif_buffer_size;
+    struct bladerf_version fx3_version = FW_LARGER_BUFFER_VERSION;
 
     status = dev->board->get_fw_version(dev, &fx3_version);
     if (status != 0) {

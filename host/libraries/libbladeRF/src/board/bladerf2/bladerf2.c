@@ -2593,6 +2593,8 @@ static int bladerf2_sync_config(struct bladerf *dev,
             return -EINVAL;
     }
 
+    CHECK_STATUS(sync_validate_config(dev, format, num_buffers, num_transfers));
+
     MUTEX_LOCK(&board_data->sync_admission[dir]);
     status = perform_format_config(dev, dir, format);
     if (0 == status) {
