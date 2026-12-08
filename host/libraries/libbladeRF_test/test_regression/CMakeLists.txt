@@ -113,6 +113,7 @@ endforeach()
 list(APPEND LIBBLADERF_REGRESSION_TARGETS ${BLADERF_HIL_HOST_TARGETS})
 
 if(TARGET test_tuning_modes)
+    list(APPEND BLADERF_HIL_HOST_TARGETS test_tuning_modes)
     foreach(fixture tuning_modes nios_tuning_host nios_tuning_both)
         list(APPEND LIBBLADERF_REGRESSION_TARGETS test_${fixture})
         string(TOUPPER "${fixture}" fixture_name)
@@ -248,7 +249,7 @@ string(CONCAT BLADERF_HIL_FILTER
     "libbladeRF.stream_throughput:"
     "libbladeRF.sample_format_conflicts:"
     "libbladeRF.dc_calibration:libbladeRF.patch_pipelines:libbladeRF.rfic_queue:libbladeRF.tuning_mode:"
-    "libbladeRF.stream_admission:libbladeRF.rate_admission_deadline:libbladeRF.close_rate_admission:libbladeRF.rate_idempotence:"
+    "libbladeRF.waiting_reconfiguration:libbladeRF.stream_admission:libbladeRF.rate_admission_deadline:libbladeRF.close_rate_admission:libbladeRF.rate_idempotence:"
     "libbladeRF.rational_ranges:libbladeRF.sample_rate_limits:libbladeRF.rx_dc_fields:"
     "libbladeRF.loopback_modes:libbladeRF.rx_loss_status:libbladeRF.rx_hardware_status:"
     "libbladeRF.rfic_responses:libbladeRF.late_nios_reply:libbladeRF.rx_enable_idempotent:"

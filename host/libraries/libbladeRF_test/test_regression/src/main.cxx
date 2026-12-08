@@ -3709,6 +3709,18 @@ TEST(TEST_LIBBLADERF, x2_enable_frequency) {
 }
 #endif
 
+TEST(TEST_LIBBLADERF, tx_format_order)
+{
+    ASSERT_EQ(
+        0, std::system("\"" BLADERF_TEST_TUNING_MODES "\" --tx-format-order"));
+}
+
+TEST(TEST_LIBBLADERF, waiting_reconfiguration)
+{
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_TUNING_MODES
+                             "\" --waiting-reconfiguration"));
+}
+
 TEST(TEST_LIBBLADERF, rejected_sync_config) {
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_TUNING_MODES
                              "\" --rejected-sync-config"));
