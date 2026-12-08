@@ -1640,7 +1640,7 @@ TEST_F(hil, rx_corrections) {
     }
 }
 
-TEST_F(hil, DISABLED_replacement_phy_tx_mute)
+TEST_F(hil, replacement_phy_tx_mute)
 {
     for (auto *device : devices) {
         for (auto mode : {BLADERF_TUNING_MODE_HOST, BLADERF_TUNING_MODE_FPGA,
