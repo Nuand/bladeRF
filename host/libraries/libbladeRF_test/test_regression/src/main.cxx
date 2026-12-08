@@ -3676,6 +3676,11 @@ TEST(TEST_LIBBLADERF, close_disconnect)
 #endif
 
 #ifdef BLADERF_TEST_DEVICE_CLEANUP
+TEST(TEST_LIBBLADERF, gain_csv_conversion)
+{
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_DEVICE_CLEANUP
+                             "\" --gain-csv-errors"));
+}
 TEST(TEST_LIBBLADERF, gain_calibration_path)
 {
     ASSERT_EQ(0,
