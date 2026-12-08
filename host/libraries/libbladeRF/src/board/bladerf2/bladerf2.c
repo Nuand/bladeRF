@@ -971,7 +971,9 @@ static int bladerf2_get_gain_stages(struct bladerf *dev,
     size_t i, j;
 
     IF_COMMAND_MODE(dev, RFIC_COMMAND_FPGA, {
-        *stages = NULL;
+        if (stages != NULL && count != 0) {
+            *stages = NULL;
+        }
         return 0;
     });
 
@@ -1735,7 +1737,9 @@ static int bladerf2_get_rf_ports(struct bladerf *dev,
     size_t i;
 
     IF_COMMAND_MODE(dev, RFIC_COMMAND_FPGA, {
-        *ports = NULL;
+        if (ports != NULL && count != 0) {
+            *ports = NULL;
+        }
         return 0;
     });
 
