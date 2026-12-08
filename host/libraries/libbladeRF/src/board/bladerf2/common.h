@@ -31,6 +31,8 @@
 #include "streaming/sync.h"
 
 #define AD936X_TX_OUTPUT_MASK 0x40
+#define RFFE_TX_SPDT_MASK ((RFFE_CONTROL_SPDT_MASK << RFFE_CONTROL_TX_SPDT_1) | \
+                           (RFFE_CONTROL_SPDT_MASK << RFFE_CONTROL_TX_SPDT_2))
 
 
 /******************************************************************************/
@@ -205,6 +207,7 @@ struct bladerf2_board_data {
     bladerf_rfic_rxfir rxfir;
     bladerf_rfic_txfir txfir;
 
+    uint32_t pending_tx_spdt; /**< Route saved across a failed calibration restore. */
     bool tx_mute_state[2];
 
     /* If true, RFIC control will be fully de-initialized on close, instead of

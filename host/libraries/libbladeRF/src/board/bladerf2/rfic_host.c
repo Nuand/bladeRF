@@ -75,7 +75,10 @@ static bool _rfic_host_is_standby(struct bladerf *dev)
 
 static int _rfic_host_clear_rffe_control(struct bladerf *dev)
 {
+    struct bladerf2_board_data *board_data = dev->board_data;
     uint32_t reg;
+
+    board_data->pending_tx_spdt = 0;
 
     CHECK_STATUS(dev->backend->rffe_control_read(dev, &reg));
     reg &= ~(1 << RFFE_CONTROL_TXNRX);
@@ -108,25 +111,32 @@ static int _rfic_host_set_tx_spdt(struct bladerf *dev,
                                   uint32_t tx_spdt,
                                   uint32_t *previous)
 {
-    static const uint32_t tx_spdt_mask =
-        (RFFE_CONTROL_SPDT_MASK << RFFE_CONTROL_TX_SPDT_1) |
-        (RFFE_CONTROL_SPDT_MASK << RFFE_CONTROL_TX_SPDT_2);
+    struct bladerf2_board_data *board_data = dev->board_data;
     uint32_t reg;
     int status;
 
+    if (previous == NULL) {
+        board_data->pending_tx_spdt = tx_spdt;
+    }
     CHECK_STATUS(dev->backend->rffe_control_read(dev, &reg));
 
     if (previous != NULL) {
-        *previous = reg & tx_spdt_mask;
-    } else if ((reg & tx_spdt_mask) != 0) {
+        *previous = reg & RFFE_TX_SPDT_MASK;
+        if (*previous == 0) {
+            *previous = board_data->pending_tx_spdt;
+        }
+    } else if ((reg & RFFE_TX_SPDT_MASK) != 0) {
+        board_data->pending_tx_spdt = 0;
         return 0;
     }
 
-    reg &= ~tx_spdt_mask;
-    reg |= tx_spdt & tx_spdt_mask;
+    reg &= ~RFFE_TX_SPDT_MASK;
+    reg |= tx_spdt & RFFE_TX_SPDT_MASK;
 
     status = dev->backend->rffe_control_write(dev, reg);
-    if (status != 0 && previous != NULL) {
+    if (status == 0 && previous == NULL) {
+        board_data->pending_tx_spdt = 0;
+    } else if (status != 0 && previous != NULL) {
         /* A lost acknowledgment can leave the device isolated. */
         int restore_status = _rfic_host_set_tx_spdt(dev, *previous, NULL);
         if (restore_status != 0) {
@@ -350,6 +360,10 @@ static int _rfic_host_enable_module(struct bladerf *dev,
         CHECK_STATUS(rfic->get_frequency(dev, ch, &freq));
     }
 
+    if (dir == BLADERF_TX && (reg & RFFE_TX_SPDT_MASK) == 0) {
+        reg |= board_data->pending_tx_spdt;
+    }
+
     /* Channel Setup/Teardown */
     if (ch_pending) {
         /* Modify SPDT bits */
@@ -396,11 +410,18 @@ static int _rfic_host_enable_module(struct bladerf *dev,
         board_data->backend_pending[dir] = true;
     }
 
-    /* Write RFFE control register */
+    /* A lane change supersedes its saved route even if the write loses its ACK. */
+    if (dir == BLADERF_TX && board_data->pending_tx_spdt != 0) {
+        board_data->pending_tx_spdt = reg & RFFE_TX_SPDT_MASK;
+    }
     if (reg_old != reg) {
         CHECK_STATUS(dev->backend->rffe_control_write(dev, reg));
     } else {
         log_debug("%s: reg value unchanged? (%08x)\n", __FUNCTION__, reg);
+    }
+
+    if (dir == BLADERF_TX) {
+        board_data->pending_tx_spdt = 0;
     }
 
     if (enable && board_data->enable_retune_pending[dir]) {
@@ -601,7 +622,11 @@ static int _rfic_host_select_band(struct bladerf *dev,
     }
 
     /* Write RFFE control register */
-    CHECK_STATUS(dev->backend->rffe_control_write(dev, reg));
+    int status = dev->backend->rffe_control_write(dev, reg);
+    if (BLADERF_CHANNEL_IS_TX(ch) && (status == 0 || (reg & RFFE_TX_SPDT_MASK) == 0)) {
+        board_data->pending_tx_spdt = 0;
+    }
+    CHECK_STATUS(status);
 
     /* Set AD9361 port */
     CHECK_STATUS(set_ad9361_port_by_freq(

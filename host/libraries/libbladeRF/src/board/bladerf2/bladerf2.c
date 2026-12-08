@@ -1290,6 +1290,22 @@ static int bladerf2_get_sample_rate(struct bladerf *dev,
     return bladerf2_get_applied_sample_rate(dev, ch, rate, &oversample_applied);
 }
 
+static int bladerf2_restore_tx_spdt(struct bladerf *dev)
+{
+    struct bladerf2_board_data *board_data = dev->board_data;
+    uint32_t reg;
+
+    if (board_data->pending_tx_spdt != 0) {
+        CHECK_STATUS(dev->backend->rffe_control_read(dev, &reg));
+        if ((reg & RFFE_TX_SPDT_MASK) == 0) {
+            CHECK_STATUS(dev->backend->rffe_control_write(
+                dev, reg | board_data->pending_tx_spdt));
+        }
+        board_data->pending_tx_spdt = 0;
+    }
+    return 0;
+}
+
 static int bladerf2_set_sample_rate(struct bladerf *dev,
                                     bladerf_channel ch,
                                     bladerf_sample_rate rate,
@@ -1348,6 +1364,7 @@ static int bladerf2_set_sample_rate(struct bladerf *dev,
                       txfir == BLADERF_RFIC_TXFIR_INT4))) {
         CHECK_STATUS(rfic->get_sample_rate(dev, ch, &rfic_rate));
         if (current == rfic_rate) {
+            CHECK_STATUS(bladerf2_restore_tx_spdt(dev));
             if (actual != NULL) {
                 *actual = current;
             }
@@ -1924,9 +1941,17 @@ static int bladerf2_schedule_retune(struct bladerf *dev,
             incompatible = true;
         }
     }
-    CHECK_STATUS(dev->backend->retune2(dev, ch, timestamp, profile.nios_profile,
+    if (BLADERF_CHANNEL_IS_TX(ch) && timestamp != BLADERF_RETUNE_NOW) {
+        CHECK_STATUS(bladerf2_restore_tx_spdt(dev));
+    }
+    int status = dev->backend->retune2(dev, ch, timestamp, profile.nios_profile,
                                        profile.rffe_profile, profile.port,
-                                       profile.spdt));
+                                       profile.spdt);
+    if (BLADERF_CHANNEL_IS_TX(ch) && timestamp == BLADERF_RETUNE_NOW &&
+        (status == 0 || (profile.spdt >> 4) == 0)) {
+        board_data->pending_tx_spdt = 0;
+    }
+    CHECK_STATUS(status);
     if (!BLADERF_CHANNEL_IS_TX(ch) && timestamp != BLADERF_RETUNE_NOW) {
         if (timestamp > dev->latest_rx_retune) {
             dev->latest_rx_retune = timestamp;
