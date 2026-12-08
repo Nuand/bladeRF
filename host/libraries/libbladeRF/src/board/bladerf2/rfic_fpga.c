@@ -93,6 +93,12 @@ static int _rfic_fpga_get_status(
     rfic_status->rfic_initialized   = ((sreg >> 0) & 0x1);
     rfic_status->write_queue_length = ((sreg >> 8) & 0xFF);
 
+    if (status == 0 && rfic_status->write_queue_length == 0 &&
+        !((sreg >> BLADERF_RFIC_STATUS_WQSUCCESS_SHIFT) &
+          BLADERF_RFIC_STATUS_WQSUCCESS_MASK)) {
+        return BLADERF_ERR_UNEXPECTED;
+    }
+
     return status;
 }
 
