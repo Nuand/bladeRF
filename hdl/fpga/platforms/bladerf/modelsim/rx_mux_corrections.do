@@ -1,0 +1,75 @@
+################################################################################
+# This file is part of the bladeRF project:
+#   http://www.github.com/nuand/bladeRF
+
+# Copyright (C) 2026 Nuand LLC
+
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+
+# The above copyright notice and this permission notice shall be included in
+# all copies or substantial portions of the Software.
+
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+# THE SOFTWARE.
+################################################################################
+
+onerror {quit -code 1}
+do compile.do
+set dut sim:/bladerf_tb/U_bladerf
+force -freeze $dut/rx_reset 1 0
+force -freeze $dut/lms_rx_enable_qualified_rxclk 1 0
+force -freeze $dut/rx_sample_i 10#1000 0
+force -freeze $dut/rx_sample_q 10#0 0
+force -freeze $dut/rx_sample_valid 1 0
+force -freeze $dut/rx_loopback_i 10#1000 0
+force -freeze $dut/rx_loopback_q 16#ff38 0
+force -freeze $dut/rx_loopback_valid 1 0
+force -freeze $dut/rx_gen_i 10#4660 0
+force -freeze $dut/rx_gen_q 16#edcc 0
+force -freeze $dut/rx_gen_valid 1 0
+force -freeze $dut/correction_rx_gain 10#4096 0
+force -freeze $dut/correction_rx_phase 10#0 0
+force -freeze $dut/fpga_dc_i_correction 10#100 0
+force -freeze $dut/fpga_dc_q_correction 10#50 0
+force -freeze $dut/rx_mux_mode RX_MUX_NORMAL 0
+run 100 ns
+force -freeze $dut/rx_reset 0 0
+set failures 0
+foreach {mode expected_i expected_q expected_valid} {
+    RX_MUX_NORMAL 900 -50 1
+    RX_MUX_DIGITAL_LOOPBACK 1000 -200 1
+    RX_MUX_12BIT_COUNTER 4660 -4660 1
+    RX_MUX_32BIT_COUNTER 4660 -4660 1
+    RX_MUX_ENTROPY 0 0 0
+} {
+    force -freeze $dut/rx_mux_mode $mode 0
+    run 500 ns
+    set actual_i [examine -radix decimal $dut/rx_samples(0).data_i]
+    set actual_q [examine -radix decimal $dut/rx_samples(0).data_q]
+    set actual_valid [examine $dut/rx_samples(0).data_v]
+    if {$actual_valid != $expected_valid ||
+        ($expected_valid && ($actual_i != $expected_i || $actual_q != $expected_q))} {
+        puts stderr "FAIL: $mode got ($actual_i,$actual_q,$actual_valid), expected ($expected_i,$expected_q,$expected_valid)"
+        incr failures
+    }
+}
+force -freeze $dut/lms_rx_enable_qualified_rxclk 0 0
+force -freeze $dut/rx_mux_mode RX_MUX_NORMAL 0
+run 500 ns
+if {[examine $dut/rx_samples(0).data_v] != 0} {
+    puts stderr "FAIL: disabled LMS samples reached the RX FIFO"
+    incr failures
+}
+if {$failures != 0} {quit -code 1}
+puts "PASS: LMS correction and generated RX payload/valid isolation"
+quit -code 0
