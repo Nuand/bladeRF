@@ -2636,13 +2636,12 @@ struct bladerf_metadata {
  *
  * where \f$chsize = \frac{sizeof(buffer)}{num\_channels}\f$.
  *
- * This function interleaves the samples in the manner described by the
- * ::BLADERF_FORMAT_SC16_Q11 format, in place. Each channel must have
- * \f$buffer\_size / num\_channels\f$ samples, and they must be concatenated in
- * order.
+ * Supply each channel's samples in one contiguous block, in channel order.
+ * Each channel must contribute the same number of samples.
  *
- * If the ::BLADERF_FORMAT_SC16_Q11_META format is specified, the first 16 bytes
- * will skipped.
+ * For metadata formats, the first 16 bytes contain the header. Include the
+ * header in `buffer_size`, measured in host-format sample units. The function
+ * preserves the header and interleaves the remaining samples.
  *
  * This function's inverse is bladerf_deinterleave_stream_buffer().
  *
@@ -2651,7 +2650,7 @@ struct bladerf_metadata {
  * @param[in]   buffer_size   The size of the buffer, in samples. Note that this
  *                            is the entire buffer, not just a single channel.
  * @param       samples       Buffer to process. The user is responsible for
- *                            ensuring this buffer contains exactly
+ *                            ensuring this buffer contains at least
  *                            `buffer_size` samples.
  *
  * @return 0 on success, value from \ref RETCODES list on failure
@@ -2670,8 +2669,8 @@ int CALL_CONV bladerf_interleave_stream_buffer(bladerf_channel_layout layout,
  * described as the input to this function's inverse,
  * bladerf_interleave_stream_buffer().
  *
- * If the ::BLADERF_FORMAT_SC16_Q11_META format is specified, the first 16 bytes
- * will skipped.
+ * For metadata formats, include the 16-byte header in `buffer_size`. The
+ * function preserves the header and separates complete channel frames.
  *
  * @param[in]   layout          Stream direction and layout
  * @param[in]   format          Data format to use
@@ -2679,7 +2678,7 @@ int CALL_CONV bladerf_interleave_stream_buffer(bladerf_channel_layout layout,
  *                              this is the entire buffer, not just a single
  *                              channel.
  * @param       samples         Buffer to process. The user is responsible for
- *                              ensuring this buffer contains exactly
+ *                              ensuring this buffer contains at least
  *                              `buffer_size` samples.
  *
  * @return 0 on success, value from \ref RETCODES list on failure
