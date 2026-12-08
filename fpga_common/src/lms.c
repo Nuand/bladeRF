@@ -3603,10 +3603,7 @@ int get_dc_offset(struct bladerf *dev, bladerf_module module,
             break;
 
         case BLADERF_MODULE_TX:
-            *value = (int16_t) tmp;
-
-            /* Renormalize to 2048 */
-            *value <<= 4;
+            *value = ((int16_t)tmp - 128) * 16;
             break;
 
         default:
