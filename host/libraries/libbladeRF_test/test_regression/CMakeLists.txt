@@ -129,7 +129,7 @@ if(TARGET test_tuning_modes)
 endif()
 
 if(TARGET libbladeRF_test_device_cleanup AND ENABLE_BACKEND_USB)
-    target_compile_definitions(${PROJECT_NAME} PRIVATE BLADERF_TEST_USB_BOOTLOADER)
+    target_compile_definitions(${PROJECT_NAME} PRIVATE BLADERF_TEST_USB_CLEANUP)
 endif()
 
 find_program(BLADERF_TEST_VALGRIND NAMES valgrind)

@@ -3707,7 +3707,9 @@ TEST(TEST_LIBBLADERF, device_cleanup) {
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_DEVICE_CLEANUP "\" --calibration-errors"));
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_DEVICE_CLEANUP "\" --calibration-bounds"));
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_DEVICE_CLEANUP "\" --bootloader"));
-#ifdef BLADERF_TEST_USB_BOOTLOADER
+#ifdef BLADERF_TEST_USB_CLEANUP
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_DEVICE_CLEANUP
+                             "\" --usb-stream-owner"));
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_DEVICE_CLEANUP
                              "\" --bootloader-interfaces"));
 #endif
@@ -4224,6 +4226,11 @@ TEST(TEST_LIBBLADERF, cyapi_sync_tx_start)
 TEST(TEST_LIBBLADERF, cyapi_shutdown)
 {
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_CYAPI_SHUTDOWN "\""));
+}
+TEST(TEST_LIBBLADERF, cyapi_stream_init_cleanup)
+{
+    ASSERT_EQ(
+        0, std::system("\"" BLADERF_TEST_CYAPI_SHUTDOWN "\" --init-ownership"));
 }
 #endif
 
