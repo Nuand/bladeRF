@@ -1361,7 +1361,8 @@ int sync_tx(struct bladerf_sync *s,
                                 off);
 
                             s->meta.curr_msg_off += to_zero;
-                            s->meta.curr_timestamp += to_zero;
+                            s->meta.curr_timestamp +=
+                                to_zero / s->meta.samples_per_ts;
                         }
 
                         if (left_in_msg(s) == 0) {
