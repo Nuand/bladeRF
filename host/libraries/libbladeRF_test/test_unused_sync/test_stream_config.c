@@ -173,6 +173,80 @@ static int check_transfer_timeout(struct bladerf *dev)
     return failures != 0;
 }
 
+struct triggered_rate {
+    struct bladerf *dev;
+    bladerf_sample_rate rate;
+    int rx_status, rate_status;
+};
+
+static void *receive_triggered(void *arg)
+{
+    struct triggered_rate *test = arg;
+    int16_t samples[2048];
+    test->rx_status = bladerf_sync_rx(test->dev, samples, 1024, NULL, 2000);
+    return NULL;
+}
+
+static void *assign_rate(void *arg)
+{
+    struct triggered_rate *test = arg;
+    test->rate_status = bladerf_set_sample_rate(test->dev, BLADERF_CHANNEL_RX(0),
+                                                test->rate, NULL);
+    return NULL;
+}
+
+static int check_trigger_rate(struct bladerf *dev)
+{
+    const bladerf_channel rx = BLADERF_CHANNEL_RX(0);
+    struct bladerf2_board_data *board = dev->board_data;
+    struct triggered_rate test = { .dev = dev };
+    struct bladerf_trigger trigger;
+    bladerf_sample_rate original;
+    pthread_t reader, setter;
+    uint8_t reg;
+    if (bladerf_read_trigger(dev, rx, BLADERF_TRIGGER_J51_1, &reg) ||
+        (reg & (BLADERF_TRIGGER_REG_ARM | BLADERF_TRIGGER_REG_FIRE)) ||
+        bladerf_get_sample_rate(dev, rx, &original) ||
+        bladerf_trigger_init(dev, rx, BLADERF_TRIGGER_J51_1, &trigger)) {
+        return 1;
+    }
+    test.rate = original == 4000000 ? 5000000 : 4000000;
+    trigger.role = BLADERF_TRIGGER_ROLE_MASTER;
+    bool reading = false, setting = false;
+    int status = bladerf_sync_config(dev, BLADERF_RX_X1, BLADERF_FORMAT_SC16_Q11,
+                                     16, 4096, 8, 0);
+    if (!status) status = bladerf_trigger_arm(dev, &trigger, true, 0, 0);
+    if (!status) status = bladerf_enable_module(dev, rx, true);
+    if (!status) {
+        status = pthread_create(&reader, NULL, receive_triggered, &test);
+        reading = status == 0;
+    }
+    if (!status) {
+        status = ETIMEDOUT;
+        for (unsigned int i = 0; i < 500; ++i) {
+            if (pthread_mutex_trylock(&board->sync[BLADERF_RX].lock) == EBUSY) {
+                status = pthread_create(&setter, NULL, assign_rate, &test);
+                setting = status == 0;
+                break;
+            }
+            pthread_mutex_unlock(&board->sync[BLADERF_RX].lock);
+            usleep(1000);
+        }
+    }
+    if (!status) {
+        usleep(100000);
+        status = bladerf_trigger_fire(dev, &trigger);
+    }
+    if (reading) pthread_join(reader, NULL);
+    if (setting) pthread_join(setter, NULL);
+    printf("trigger=%d RX=%d rate=%d\n", status, test.rx_status, test.rate_status);
+    status |= bladerf_trigger_arm(dev, &trigger, false, 0, 0);
+    status |= bladerf_enable_module(dev, rx, false);
+    status |= bladerf_set_sample_rate(dev, rx, original, NULL);
+    status |= bladerf_write_trigger(dev, rx, BLADERF_TRIGGER_J51_1, reg);
+    return status || test.rx_status || test.rate_status;
+}
+
 int main(int argc, char **argv)
 {
     struct bladerf *dev;
@@ -197,6 +271,9 @@ int main(int argc, char **argv)
     } else if (strcmp(bladerf_get_board_name(dev), "bladerf2") == 0 &&
                strcmp(argv[2], "--transfer-timeout") == 0) {
         status = check_transfer_timeout(dev);
+    } else if (strcmp(bladerf_get_board_name(dev), "bladerf2") == 0 &&
+               strcmp(argv[2], "--trigger-rate") == 0) {
+        status = check_trigger_rate(dev);
     } else {
         fprintf(stderr, "Unknown check or incompatible board\n");
         status = 2;
