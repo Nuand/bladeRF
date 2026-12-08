@@ -736,7 +736,11 @@ int bladerf_get_gain_stages(struct bladerf *dev,
                             const char **stages,
                             size_t count)
 {
-    return dev->board->get_gain_stages(dev, ch, stages, count);
+    int status;
+    MUTEX_LOCK(&dev->lock);
+    status = dev->board->get_gain_stages(dev, ch, stages, count);
+    MUTEX_UNLOCK(&dev->lock);
+    return status;
 }
 
 /******************************************************************************/

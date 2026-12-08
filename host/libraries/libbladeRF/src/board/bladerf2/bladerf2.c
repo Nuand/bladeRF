@@ -942,7 +942,7 @@ static int bladerf2_get_gain_stages(struct bladerf *dev,
                                     char const **stages,
                                     size_t count)
 {
-    NULL_CHECK(dev);
+    CHECK_BOARD_STATE(STATE_INITIALIZED);
 
     struct bladerf_gain_range const *ranges = NULL;
     char const **names                      = NULL;
@@ -1691,6 +1691,8 @@ static int bladerf2_get_rf_ports(struct bladerf *dev,
                                  char const **ports,
                                  unsigned int count)
 {
+    CHECK_BOARD_STATE(STATE_INITIALIZED);
+
     struct bladerf_rfic_port_name_map const *pm = NULL;
     unsigned int pm_len;
     size_t i;
@@ -3606,23 +3608,32 @@ int bladerf_set_rfic_register(struct bladerf *dev,
     return 0;
 }
 
+static int bladerf2_get_rfic_locked(struct bladerf *dev,
+                                    const struct controller_fns **rfic)
+{
+    CHECK_BOARD_STATE(STATE_INITIALIZED);
+    struct bladerf2_board_data *board_data = dev->board_data;
+    *rfic                                  = board_data->rfic;
+    return 0;
+}
+
 int bladerf_get_rfic_temperature(struct bladerf *dev, float *val)
 {
     CHECK_BOARD_IS_BLADERF2(dev);
-    CHECK_BOARD_STATE(STATE_FPGA_LOADED);
     NULL_CHECK(val);
 
-    struct bladerf2_board_data *board_data = dev->board_data;
-    struct ad9361_rf_phy *phy              = board_data->phy;
-
-    IF_COMMAND_MODE(dev, RFIC_COMMAND_FPGA, {
-        log_debug("%s: FPGA command mode not supported\n", __FUNCTION__);
-        return BLADERF_ERR_UNSUPPORTED;
+    int status = 0;
+    WITH_MUTEX(&dev->lock, {
+        const struct controller_fns *rfic;
+        CHECK_STATUS_LOCKED(bladerf2_get_rfic_locked(dev, &rfic));
+        if (rfic->command_mode == RFIC_COMMAND_FPGA) {
+            status = BLADERF_ERR_UNSUPPORTED;
+        } else {
+            struct bladerf2_board_data *board_data = dev->board_data;
+            *val = ad9361_get_temp(board_data->phy) / 1000.0F;
+        }
     });
-
-    WITH_MUTEX(&dev->lock, { *val = ad9361_get_temp(phy) / 1000.0F; });
-
-    return 0;
+    return status;
 }
 
 int bladerf_get_rfic_rssi(struct bladerf *dev,
@@ -3631,14 +3642,12 @@ int bladerf_get_rfic_rssi(struct bladerf *dev,
                           int *sym_rssi)
 {
     CHECK_BOARD_IS_BLADERF2(dev);
-    CHECK_BOARD_STATE(STATE_INITIALIZED);
     NULL_CHECK(pre_rssi);
     NULL_CHECK(sym_rssi);
 
-    struct bladerf2_board_data *board_data = dev->board_data;
-    struct controller_fns const *rfic      = board_data->rfic;
-
     WITH_MUTEX(&dev->lock, {
+        const struct controller_fns *rfic;
+        CHECK_STATUS_LOCKED(bladerf2_get_rfic_locked(dev, &rfic));
         CHECK_STATUS_LOCKED(rfic->get_rssi(dev, ch, pre_rssi, sym_rssi));
     });
 
@@ -3666,14 +3675,13 @@ int bladerf_get_rfic_ctrl_out(struct bladerf *dev, uint8_t *ctrl_out)
 int bladerf_get_rfic_rx_fir(struct bladerf *dev, bladerf_rfic_rxfir *rxfir)
 {
     CHECK_BOARD_IS_BLADERF2(dev);
-    CHECK_BOARD_STATE(STATE_FPGA_LOADED);
     NULL_CHECK(rxfir);
 
-    struct bladerf2_board_data *board_data = dev->board_data;
-    struct controller_fns const *rfic      = board_data->rfic;
     bladerf_channel const ch               = BLADERF_CHANNEL_RX(0);
 
     WITH_MUTEX(&dev->lock, {
+        const struct controller_fns *rfic;
+        CHECK_STATUS_LOCKED(bladerf2_get_rfic_locked(dev, &rfic));
         CHECK_STATUS_LOCKED(rfic->get_filter(dev, ch, rxfir, NULL));
     });
 
@@ -3683,14 +3691,13 @@ int bladerf_get_rfic_rx_fir(struct bladerf *dev, bladerf_rfic_rxfir *rxfir)
 int bladerf_set_rfic_rx_fir(struct bladerf *dev, bladerf_rfic_rxfir rxfir)
 {
     CHECK_BOARD_IS_BLADERF2(dev);
-    CHECK_BOARD_STATE(STATE_FPGA_LOADED);
 
-    struct bladerf2_board_data *board_data = dev->board_data;
-    struct controller_fns const *rfic      = board_data->rfic;
     struct bladerf_range const sr_range    = bladerf2_sample_rate_range_4x;
     bladerf_channel const ch               = BLADERF_CHANNEL_RX(0);
 
     WITH_MUTEX(&dev->lock, {
+        const struct controller_fns *rfic;
+        CHECK_STATUS_LOCKED(bladerf2_get_rfic_locked(dev, &rfic));
         /* Verify that sample rate is not too low */
         if (rxfir != BLADERF_RFIC_RXFIR_DEC4) {
             bladerf_sample_rate sr;
@@ -3714,14 +3721,13 @@ int bladerf_set_rfic_rx_fir(struct bladerf *dev, bladerf_rfic_rxfir rxfir)
 int bladerf_get_rfic_tx_fir(struct bladerf *dev, bladerf_rfic_txfir *txfir)
 {
     CHECK_BOARD_IS_BLADERF2(dev);
-    CHECK_BOARD_STATE(STATE_FPGA_LOADED);
     NULL_CHECK(txfir);
 
-    struct bladerf2_board_data *board_data = dev->board_data;
-    struct controller_fns const *rfic      = board_data->rfic;
     bladerf_channel const ch               = BLADERF_CHANNEL_TX(0);
 
     WITH_MUTEX(&dev->lock, {
+        const struct controller_fns *rfic;
+        CHECK_STATUS_LOCKED(bladerf2_get_rfic_locked(dev, &rfic));
         CHECK_STATUS_LOCKED(rfic->get_filter(dev, ch, NULL, txfir));
     });
 
@@ -3731,14 +3737,13 @@ int bladerf_get_rfic_tx_fir(struct bladerf *dev, bladerf_rfic_txfir *txfir)
 int bladerf_set_rfic_tx_fir(struct bladerf *dev, bladerf_rfic_txfir txfir)
 {
     CHECK_BOARD_IS_BLADERF2(dev);
-    CHECK_BOARD_STATE(STATE_FPGA_LOADED);
 
-    struct bladerf2_board_data *board_data = dev->board_data;
-    struct controller_fns const *rfic      = board_data->rfic;
     struct bladerf_range const sr_range    = bladerf2_sample_rate_range_4x;
     bladerf_channel const ch               = BLADERF_CHANNEL_TX(0);
 
     WITH_MUTEX(&dev->lock, {
+        const struct controller_fns *rfic;
+        CHECK_STATUS_LOCKED(bladerf2_get_rfic_locked(dev, &rfic));
         /* Verify that sample rate is not too low */
         if (txfir != BLADERF_RFIC_TXFIR_INT4) {
             bladerf_sample_rate sr;
@@ -4251,15 +4256,16 @@ int bladerf_get_rf_switch_config(struct bladerf *dev,
                                  bladerf_rf_switch_config *config)
 {
     CHECK_BOARD_IS_BLADERF2(dev);
-    CHECK_BOARD_STATE(STATE_INITIALIZED);
     NULL_CHECK(config);
 
     WITH_MUTEX(&dev->lock, {
         struct bladerf2_board_data *board_data = dev->board_data;
         struct ad9361_rf_phy *phy              = board_data->phy;
-        struct controller_fns const *rfic      = board_data->rfic;
+        struct controller_fns const *rfic;
         uint32_t val;
         uint32_t reg;
+
+        CHECK_STATUS_LOCKED(bladerf2_get_rfic_locked(dev, &rfic));
 
         /* Get AD9361 status */
         if (RFIC_COMMAND_HOST == rfic->command_mode) {
