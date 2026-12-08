@@ -4922,6 +4922,11 @@ TEST_F(hdl, stream_counters_readback) {
     ASSERT_EQ(0, status);
 }
 
+TEST_F(hdl, rx_overrun_events) {
+    status = std::system("vsim -c -do \"do fifo_writer_overrun.do\"");
+    ASSERT_EQ(0, status);
+}
+
 class verify : public hdl,
                public testing::WithParamInterface<std::tuple<bool,bool,bool>> {
 };
