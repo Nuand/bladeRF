@@ -172,7 +172,7 @@ static inline int posix_cond_timedwait(pthread_cond_t *c,
 
 
 #   define THREAD_SUCCESS 0
-#   define THREAD_TIMEOUT WAIT_TIMEOUT
+#   define THREAD_TIMEOUT ERROR_TIMEOUT
 #   define THREAD_CANCEL(m) TerminateThread(m, 0)
 #   define THREAD_JOIN(t, s) WaitForSingleObject(t, INFINITE)
 #   define THREAD_EXIT(s) ExitThread(s)
