@@ -282,8 +282,142 @@ static bool tx_burst_tail(unsigned int channels, unsigned int bytes,
     return passed;
 }
 
+static bool tx_sparse_timestamp(unsigned int channels, unsigned int bytes,
+                                unsigned int msg_size, unsigned int messages,
+                                unsigned int first_frames, bool backpressure)
+{
+    const unsigned int ticks = samples_per_msg(msg_size, bytes) / channels;
+    const unsigned int frame_bytes = channels * bytes;
+    const unsigned int buf_bytes = messages * msg_size;
+    const uint64_t start = 123456;
+    uint64_t target = start + UINT64_C(10000001);
+    if (messages == 1) {
+        target += UINT64_C(1) << 34;
+    }
+    uint8_t first[2 * USB_MSG_SIZE_SS];
+    uint8_t storage[4][2 * USB_MSG_SIZE_SS];
+    void *buffers[] = { storage[0], storage[1], storage[2], storage[3] };
+    sync_buffer_status states[] = { SYNC_BUFFER_EMPTY, SYNC_BUFFER_EMPTY,
+                                    SYNC_BUFFER_EMPTY, SYNC_BUFFER_EMPTY };
+    struct sync_worker worker = { .state = SYNC_WORKER_STATE_RUNNING };
+    struct bladerf_sync sync = { .initialized = true, .worker = &worker };
+    struct bladerf_metadata meta = {
+        .flags = BLADERF_META_FLAG_TX_BURST_START, .timestamp = start
+    };
+    const uint8_t pulse[8] = { 1, 2, 3, 4, 5, 6, 7, 8 };
+    const uint8_t zero[8] = { 0 };
+
+    const bool start_now = messages == 1 && first_frames == ticks - 3;
+    if (start_now) {
+        meta.flags |= BLADERF_META_FLAG_TX_NOW;
+    }
+    memset(first, 0x36, sizeof(first));
+    memset(storage, 0x55, sizeof(storage));
+    sync.state = SYNC_STATE_BUFFER_READY;
+    sync.stream_config.layout = channels == 1 ? BLADERF_TX_X1 : BLADERF_TX_X2;
+    sync.stream_config.format =
+        bytes == 2 ? BLADERF_FORMAT_SC8_Q7_META : BLADERF_FORMAT_SC16_Q11_META;
+    sync.stream_config.bytes_per_sample = bytes;
+    sync.stream_config.samples_per_buffer = buf_bytes / bytes;
+    sync.buf_mgmt.buffers = buffers;
+    sync.buf_mgmt.status = states;
+    sync.buf_mgmt.num_buffers = ARRAY_SIZE(buffers);
+    sync.buf_mgmt.submitter = SYNC_TX_SUBMITTER_CALLBACK;
+    sync.meta.msg_size = msg_size;
+    sync.meta.msg_per_buf = messages;
+    sync.meta.samples_per_msg = ticks * channels;
+    sync.meta.samples_per_ts = channels;
+    MUTEX_INIT(&sync.lock);
+    MUTEX_INIT(&worker.state_lock);
+    MUTEX_INIT(&sync.buf_mgmt.lock);
+    COND_INIT(&sync.buf_mgmt.buf_ready);
+
+    int status = sync_tx(&sync, first, first_frames * channels, &meta, 20);
+    meta.flags = BLADERF_META_FLAG_TX_UPDATE_TIMESTAMP |
+                 BLADERF_META_FLAG_TX_BURST_END;
+    meta.timestamp = target;
+    if (backpressure && status == 0) {
+        states[1] = SYNC_BUFFER_IN_FLIGHT;
+        meta.timestamp += UINT64_C(1) << 34;
+        status = sync_tx(&sync, pulse, channels, &meta, 20);
+        meta.timestamp = target;
+        states[1] = SYNC_BUFFER_EMPTY;
+        if (status == BLADERF_ERR_TIMEOUT) {
+            status = 0;
+        } else {
+            status = BLADERF_ERR_UNEXPECTED;
+        }
+    }
+    if (status == 0) {
+        status = sync_tx(&sync, pulse, channels, &meta, 20);
+    }
+    bool passed = status == 0;
+    unsigned int buffers_queued = 0, jumps = 0, pulses = 0, trailing_zeros = 0;
+    uint64_t next = start;
+    while (buffers_queued < ARRAY_SIZE(buffers) &&
+           states[buffers_queued] == SYNC_BUFFER_FULL) {
+        for (unsigned int m = 0; m < messages; ++m) {
+            uint8_t *header = storage[buffers_queued] + m * msg_size;
+            uint64_t ts = metadata_get_timestamp(header);
+            if (start_now && jumps == 0 && ts == 0) {
+                ts = next;
+            }
+            if (ts != next) {
+                ++jumps;
+                passed &= m == 0 && trailing_zeros >= 3 && ts > next &&
+                          ts <= target - ticks;
+            }
+            for (unsigned int t = 0; t < ticks; ++t, ++ts) {
+                const uint8_t *expected = zero;
+                if (ts < start + first_frames) {
+                    expected = first;
+                }
+                if (ts == target) {
+                    expected = pulse;
+                    ++pulses;
+                }
+                trailing_zeros = expected == zero ? trailing_zeros + 1 : 0;
+                passed &= memcmp(header + METADATA_HEADER_SIZE + t * frame_bytes,
+                                 expected, frame_bytes) == 0;
+            }
+            next = ts;
+        }
+        ++buffers_queued;
+    }
+    passed &= jumps == 1 && pulses == 1 && trailing_zeros >= 3;
+    if (!passed) {
+        fprintf(stderr, "Sparse TX X%u %u-byte samples, %u x %u-byte messages,"
+                " %u first frames, backpressure %u: status %d, buffers %u,"
+                " jumps %u, pulses %u\n", channels, bytes, messages, msg_size,
+                first_frames, backpressure, status, buffers_queued, jumps, pulses);
+    }
+    COND_DESTROY(&sync.buf_mgmt.buf_ready);
+    MUTEX_DESTROY(&sync.buf_mgmt.lock);
+    MUTEX_DESTROY(&worker.state_lock);
+    MUTEX_DESTROY(&sync.lock);
+    return passed;
+}
+
 int main(int argc, char **argv)
 {
+    if (argc == 2 && strcmp(argv[1], "--tx-sparse-timestamp") == 0) {
+        const unsigned int sizes[] = { USB_MSG_SIZE_HS_LEGACY, USB_MSG_SIZE_SS_LEGACY,
+                                       USB_MSG_SIZE_HS, USB_MSG_SIZE_SS };
+        bool passed = true;
+        for (unsigned int channels = 1; channels <= 2; ++channels) {
+            for (unsigned int bytes = 2; bytes <= 4; bytes += 2) {
+                for (size_t i = 0; i < ARRAY_SIZE(sizes); ++i) {
+                    unsigned int ticks = samples_per_msg(sizes[i], bytes) / channels;
+                    passed &= tx_sparse_timestamp(channels, bytes, sizes[i], 2, 1, true);
+                    for (unsigned int spare = 0; spare <= 3; ++spare) {
+                        passed &= tx_sparse_timestamp(channels, bytes, sizes[i],
+                                                      1, ticks - spare, false);
+                    }
+                }
+            }
+        }
+        return !passed;
+    }
     if (argc == 2 && strcmp(argv[1], "--tx-burst-tail") == 0) {
         unsigned int failures = 0;
         for (unsigned int channels = 1; channels <= 2; ++channels) {
