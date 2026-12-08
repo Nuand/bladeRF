@@ -72,19 +72,9 @@ extern bool bladerf_usb_reset_device_on_open;
 #define USB_MSG_SIZE_HS_LEGACY 1024
 
 
-static const struct bladerf_version FW_LARGER_BUFFER_VERSION = {
-    .major = 2,
-    .minor = 5,
-    .patch = 0,
-    .describe = NULL
-};
+static const struct bladerf_version FW_LARGER_BUFFER_VERSION = { 2, 5, 0, NULL };
 
-static const struct bladerf_version FPGA_LARGER_BUFFER_VERSION = {
-    .major = 0,
-    .minor = 16,
-    .patch = 0,
-    .describe = NULL
-};
+static const struct bladerf_version FPGA_LARGER_BUFFER_VERSION = { 0, 16, 0, NULL };
 
 typedef enum {
     USB_TARGET_DEVICE,

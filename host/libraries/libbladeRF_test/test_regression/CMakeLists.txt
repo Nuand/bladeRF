@@ -34,6 +34,12 @@ set(SRC
 )
 add_executable(${PROJECT_NAME} ${SRC})
 
+if(TARGET libbladeRF_test_cyapi_shutdown)
+    add_dependencies(${PROJECT_NAME} libbladeRF_test_cyapi_shutdown)
+    target_compile_definitions(${PROJECT_NAME} PRIVATE
+        BLADERF_TEST_CYAPI_SHUTDOWN="$<TARGET_FILE:libbladeRF_test_cyapi_shutdown>")
+endif()
+
 if(TARGET libbladeRF_test_loopback_errors)
     add_dependencies(${PROJECT_NAME} libbladeRF_test_loopback_errors)
     target_compile_definitions(${PROJECT_NAME} PRIVATE

@@ -16,7 +16,7 @@ target_link_libraries(libbladeRF_test_async libbladerf_shared)
 
 if(WIN32)
     enable_language(CXX)
-    add_executable(libbladeRF_test_cyapi_shutdown EXCLUDE_FROM_ALL cypress/shutdown.cc
+    add_executable(libbladeRF_test_cyapi_shutdown cypress/shutdown.cc
         ${libbladeRF_SOURCE_DIR}/src/helpers/timeout.c
         ${libbladeRF_SOURCE_DIR}/src/streaming/async.c
         ${libbladeRF_SOURCE_DIR}/src/streaming/sync.c

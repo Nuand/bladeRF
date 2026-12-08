@@ -4208,6 +4208,19 @@ TEST(TEST_LIBBLADERF, rx_discont) {
     }
 }
 
+#ifdef BLADERF_TEST_CYAPI_SHUTDOWN
+TEST(TEST_LIBBLADERF, cyapi_sync_tx_start)
+{
+    ASSERT_EQ(0,
+              std::system("\"" BLADERF_TEST_CYAPI_SHUTDOWN "\" --sync-start"));
+}
+
+TEST(TEST_LIBBLADERF, cyapi_shutdown)
+{
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_CYAPI_SHUTDOWN "\""));
+}
+#endif
+
 #ifdef BLADERF_TEST_LOOPBACK_ERRORS
 TEST(TEST_LIBBLADERF, digital_loopback_worker_errors) {
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_LOOPBACK_ERRORS "\""));
