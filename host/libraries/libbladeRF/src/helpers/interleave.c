@@ -72,60 +72,69 @@ size_t _interleave_calc_metadata_bytes(bladerf_format format)
     return 0;
 }
 
+bool _interleave_valid_size(size_t count,
+                            size_t channels,
+                            size_t sample_size,
+                            size_t meta_size)
+{
+    return channels != 0 && sample_size != 0 &&
+           count <= SIZE_MAX / sample_size && meta_size % sample_size == 0 &&
+           count >= meta_size / sample_size &&
+           (count - meta_size / sample_size) % channels == 0;
+}
+
+static int interleave_buf(bladerf_channel_layout layout,
+                          bladerf_format format,
+                          unsigned int buffer_size,
+                          void *samples,
+                          bool interleave)
+{
+    const size_t channels    = _interleave_calc_num_channels(layout);
+    const size_t sample_size = _interleave_calc_bytes_per_sample(format);
+    const size_t meta_size   = _interleave_calc_metadata_bytes(format);
+
+    if (!_interleave_valid_size(buffer_size, channels, sample_size,
+                                meta_size) ||
+        (samples == NULL && buffer_size != 0)) {
+        return BLADERF_ERR_INVAL;
+    }
+
+    const size_t samples_per_ch =
+        (buffer_size - meta_size / sample_size) / channels;
+    if (channels == 1 || samples_per_ch <= 1) {
+        return 0;
+    }
+
+    const size_t bytes = buffer_size * sample_size - meta_size;
+    uint8_t *payload   = (uint8_t *)samples + meta_size;
+    uint8_t *source    = malloc(bytes);
+    if (source == NULL) {
+        return BLADERF_ERR_MEM;
+    }
+    memcpy(source, payload, bytes);
+
+    for (size_t ch = 0; ch < channels; ++ch) {
+        for (size_t sample = 0; sample < samples_per_ch; ++sample) {
+            const size_t planar = (ch * samples_per_ch + sample) * sample_size;
+            const size_t frame  = (sample * channels + ch) * sample_size;
+            if (interleave) {
+                memcpy(payload + frame, source + planar, sample_size);
+            } else {
+                memcpy(payload + planar, source + frame, sample_size);
+            }
+        }
+    }
+
+    free(source);
+    return 0;
+}
+
 int _interleave_interleave_buf(bladerf_channel_layout layout,
                                bladerf_format format,
                                unsigned int buffer_size,
                                void *samples)
 {
-    void *buf;
-    uint8_t *srcptr, *dstptr;
-    size_t num_channels = _interleave_calc_num_channels(layout);
-    size_t samp_size, meta_size, samps_per_ch;
-    size_t srcidx, dstidx, samp, ch;
-
-    // Easy:
-    if (num_channels < 2) {
-        return 0;
-    }
-
-    // Placeholder for an actually efficient algorithm
-    samp_size    = _interleave_calc_bytes_per_sample(format);
-    meta_size    = _interleave_calc_metadata_bytes(format);
-    samps_per_ch = buffer_size / num_channels;
-    buf          = malloc(samp_size * buffer_size);
-    srcptr       = samples;
-    dstptr       = buf;
-
-    if (NULL == buf) {
-        return BLADERF_ERR_MEM;
-    }
-
-    // Copy metadata if applicable
-    if (meta_size > 0) {
-        memcpy(dstptr, srcptr, meta_size);
-        srcptr += meta_size;
-        dstptr += meta_size;
-        samps_per_ch -= (meta_size / samp_size / num_channels);
-    }
-
-    // Iterate...
-    for (ch = 0; ch < num_channels; ++ch) {
-        srcidx = samps_per_ch * ch;
-        for (samp = 0; samp < samps_per_ch; ++samp) {
-            dstidx = (samp * num_channels) + ch;
-            memcpy(dstptr + (dstidx * samp_size),
-                   srcptr + ((srcidx + samp) * samp_size),
-                   samp_size);
-        }
-    }
-
-    // Copy back...
-    memcpy(samples, buf, buffer_size * samp_size);
-
-    // Done
-    free(buf);
-
-    return 0;
+    return interleave_buf(layout, format, buffer_size, samples, true);
 }
 
 int _interleave_deinterleave_buf(bladerf_channel_layout layout,
@@ -133,52 +142,5 @@ int _interleave_deinterleave_buf(bladerf_channel_layout layout,
                                  unsigned int buffer_size,
                                  void *samples)
 {
-    void *buf;
-    uint8_t *srcptr, *dstptr;
-    size_t num_channels = _interleave_calc_num_channels(layout);
-    size_t samp_size, meta_size, samps_per_ch;
-    size_t srcidx, dstidx, samp, ch;
-
-    // Easy:
-    if (num_channels < 2) {
-        return 0;
-    }
-
-    // Placeholder for an actually efficient algorithm
-    samp_size    = _interleave_calc_bytes_per_sample(format);
-    meta_size    = _interleave_calc_metadata_bytes(format);
-    samps_per_ch = buffer_size / num_channels;
-    buf          = malloc(samp_size * buffer_size);
-    srcptr       = samples;
-    dstptr       = buf;
-
-    if (NULL == buf) {
-        return BLADERF_ERR_MEM;
-    }
-
-    // Copy metadata if applicable
-    if (meta_size > 0) {
-        memcpy(dstptr, srcptr, meta_size);
-        srcptr += meta_size;
-        dstptr += meta_size;
-        samps_per_ch -= (meta_size / samp_size / num_channels);
-    }
-
-    // Iterate...
-    for (samp = 0; samp < samps_per_ch; ++samp) {
-        srcidx = num_channels * samp;
-        for (ch = 0; ch < num_channels; ++ch) {
-            dstidx = (samps_per_ch * ch) + samp;
-            memcpy(dstptr + (dstidx * samp_size),
-                   srcptr + ((srcidx + ch) * samp_size), samp_size);
-        }
-    }
-
-    // Copy back...
-    memcpy(samples, buf, buffer_size * samp_size);
-
-    // Done
-    free(buf);
-
-    return 0;
+    return interleave_buf(layout, format, buffer_size, samples, false);
 }

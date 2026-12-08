@@ -31,6 +31,11 @@ size_t _interleave_calc_bytes_per_sample(bladerf_format format);
 size_t _interleave_calc_metadata_bytes(bladerf_format format);
 size_t _interleave_calc_num_channels(bladerf_channel_layout layout);
 
+bool _interleave_valid_size(size_t count,
+                            size_t channels,
+                            size_t sample_size,
+                            size_t meta_size);
+
 int _interleave_interleave_buf(bladerf_channel_layout layout,
                                bladerf_format format,
                                unsigned int buffer_size,
