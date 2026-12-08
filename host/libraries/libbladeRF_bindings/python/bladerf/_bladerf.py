@@ -868,6 +868,8 @@ class BladeRF:
             return None
 
     def get_channel_count(self, direction):
+        if isinstance(direction, Direction):
+            direction = direction.value
         return libbladeRF.bladerf_get_channel_count(self._handle, direction)
 
     @property
