@@ -2787,14 +2787,18 @@ static int bladerf1_stream(struct bladerf_stream *stream, bladerf_channel_layout
         return -EINVAL;
     }
 
+    MUTEX_LOCK(&stream->dev->lock);
     fmt_status = perform_format_config(stream->dev, dir, stream->format);
+    MUTEX_UNLOCK(&stream->dev->lock);
     if (fmt_status != 0) {
         return fmt_status;
     }
 
     stream_status = async_run_stream(stream, layout);
 
+    MUTEX_LOCK(&stream->dev->lock);
     fmt_status = perform_format_deconfig(stream->dev, dir);
+    MUTEX_UNLOCK(&stream->dev->lock);
     if (fmt_status != 0) {
         return fmt_status;
     }
