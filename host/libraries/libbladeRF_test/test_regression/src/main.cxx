@@ -4097,6 +4097,11 @@ TEST(TEST_LIBBLADERF, rate_admission_deadline)
                              "\" --rate-admission-deadline"));
 }
 
+TEST(TEST_LIBBLADERF, armed_rate_idempotence) {
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_TUNING_MODE
+                             "\" --armed-stable-rate"));
+}
+
 TEST(TEST_LIBBLADERF, rate_idempotence) {
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_TUNING_MODE
                               "\" --rate-idempotent"));
