@@ -31,6 +31,7 @@ static uint32_t rffe_control;
 static bool delayed_rate_read, rx_started, enable_retry;
 static bool frontend_retry, frontend_error_applied;
 static int frontend_error;
+static unsigned int frontend_fail_at;
 static unsigned int queued_samples, rate_reads;
 
 static int read_status(struct bladerf *dev, uint16_t address, uint64_t *value)
@@ -53,7 +54,9 @@ static int write_command(struct bladerf *dev, uint16_t address, uint64_t value)
     (void)address;
     (void)value;
     ++writes;
-    if (frontend_retry && frontend_error != 0 && !frontend_error_applied) {
+    bool fail = frontend_retry && frontend_error != 0 &&
+                (frontend_fail_at == 0 || writes == frontend_fail_at);
+    if (fail && !frontend_error_applied) {
         return frontend_error;
     }
     if (delayed_rate_read) {
@@ -77,7 +80,7 @@ static int write_command(struct bladerf *dev, uint16_t address, uint64_t value)
             rffe_control &= ~dir_bit;
         }
     }
-    if (frontend_retry && frontend_error != 0) {
+    if (fail) {
         return frontend_error;
     }
     return write_error;
@@ -282,6 +285,68 @@ static int write_input_select(struct bladerf *dev, uint16_t cmd, uint64_t data)
 
 int main(int argc, char **argv)
 {
+    if (argc == 2 && strcmp(argv[1], "--rx-x2-disable-retry") == 0) {
+        const struct backend_fns backend = {
+            .rffe_control_read = read_rffe, .enable_module = enable_backend,
+            .rfic_command_read = read_status, .rfic_command_write = write_command,
+        };
+        const struct board_fns board = { .get_sample_rate = read_sample_rate,
+                                         .get_channel_count = channel_count };
+        unsigned int failures = 0;
+        enable_retry = frontend_retry = true;
+        pending_status = final_status = 1ULL << BLADERF_RFIC_STATUS_WQSUCCESS_SHIFT;
+        for (unsigned int lane = 0; lane < 2; ++lane) {
+            for (unsigned int command = 0; command <= 2; ++command) {
+                for (unsigned int applied = 0; applied <= (command != 0); ++applied) {
+                    struct bladerf2_board_data bd = { .state = STATE_UNINITIALIZED };
+                    struct bladerf dev = { .board_data = &bd, .board = &board,
+                                           .backend = &backend };
+                    const bladerf_channel ch = BLADERF_CHANNEL_RX(lane);
+                    bd.sync[BLADERF_RX].initialized = true;
+                    bd.sync[BLADERF_RX].stream_config.layout = BLADERF_RX_X2;
+                    bd.module_format[BLADERF_RX] = BLADERF_FORMAT_SC16_Q11;
+                    rffe_control = 0;
+                    frontend_error = 0;
+                    int start = _rfic_fpga_enable_module(&dev, ch, true);
+                    if (start != 0 || !rx_started ||
+                        !_rffe_ch_enabled(rffe_control, BLADERF_CHANNEL_RX(0)) ||
+                        !_rffe_ch_enabled(rffe_control, BLADERF_CHANNEL_RX(1))) {
+                        return 1;
+                    }
+                    frontend_fail_at = command;
+                    frontend_error_applied = applied;
+                    if (command != 0) {
+                        frontend_error = BLADERF_ERR_IO;
+                    }
+                    writes = backend_changes = primes = sync_deinits = 0;
+                    int first = _rfic_fpga_enable_module(&dev, ch, false);
+                    unsigned int disabled = 2;
+                    if (command != 0) {
+                        disabled = command - 1 + applied;
+                    }
+                    bool passed = first == frontend_error &&
+                        _rffe_ch_enabled(rffe_control, BLADERF_CHANNEL_RX(0)) == (disabled < 1) &&
+                        _rffe_ch_enabled(rffe_control, BLADERF_CHANNEL_RX(1)) == (disabled < 2);
+                    frontend_error = 0;
+                    int retry = _rfic_fpga_enable_module(&dev, ch, false);
+                    const unsigned int completed_writes = writes;
+                    const unsigned int completed_teardowns = sync_deinits;
+                    int repeat = _rfic_fpga_enable_module(&dev, ch, false);
+                    passed &= retry == 0 && repeat == 0 && rffe_control == 0 &&
+                              !rx_started && !bd.sync[BLADERF_RX].initialized &&
+                              bd.module_format[BLADERF_RX] == (bladerf_format)-1 &&
+                              !bd.backend_pending[BLADERF_RX] && backend_changes == 1 &&
+                              primes == 0 && writes == completed_writes &&
+                              sync_deinits == completed_teardowns;
+                    printf("lane=%u command=%u applied=%u first=%d retry=%d "
+                           "RFFE=0x%x streaming=%d passed=%d\n", lane, command,
+                           applied, first, retry, rffe_control, rx_started, passed);
+                    failures += !passed;
+                }
+            }
+        }
+        return failures != 0;
+    }
     if (argc == 2 && strcmp(argv[1], "--calibrated-rx-route") == 0) {
         const struct backend_fns backend = {
             .rffe_control_read  = read_rffe,
