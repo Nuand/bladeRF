@@ -3985,6 +3985,12 @@ TEST(TEST_LIBBLADERF, rate_idempotence) {
                               "\" --rate-idempotent"));
 }
 
+TEST(TEST_LIBBLADERF, spi_read_errors)
+{
+    ASSERT_EQ(
+        0, std::system("\"" BLADERF_TEST_TUNING_MODE "\" --spi-read-errors"));
+}
+
 TEST(TEST_LIBBLADERF, rx_dc_fields) {
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_TUNING_MODE
                               "\" --rx-dc-fields"));
