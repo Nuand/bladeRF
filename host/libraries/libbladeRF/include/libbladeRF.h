@@ -2758,6 +2758,10 @@ int CALL_CONV bladerf_get_timestamp(struct bladerf *dev,
  *       of work done between bladerf_sync_rx() or bladerf_sync_tx() calls
  *       increases.
  *
+ * @note bladeRF2 uses at least 5000 ms for nonzero USB transfer timeouts to
+ *       tolerate RFIC reconfiguration. The `timeout_ms` arguments to
+ *       bladerf_sync_rx() and bladerf_sync_tx() govern buffer waits.
+ *
  * @param       dev             Device to configure
  * @param[in]   layout          Stream direction and layout
  * @param[in]   format          Format to use in synchronous data transfers

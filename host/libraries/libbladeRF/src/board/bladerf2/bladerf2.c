@@ -50,6 +50,7 @@
 
 #include "streaming/async.h"
 #include "streaming/sync.h"
+#include "streaming/sync_worker.h"
 
 #include "conversions.h"
 #include "devinfo.h"
@@ -2301,6 +2302,8 @@ static int bladerf2_get_stream_timeout(struct bladerf *dev,
     return 0;
 }
 
+#define BLADERF2_RATE_CHANGE_TRANSFER_TIMEOUT_MS 5000u
+
 static int bladerf2_sync_config(struct bladerf *dev,
                                 bladerf_channel_layout layout,
                                 bladerf_format format,
@@ -2337,6 +2340,16 @@ static int bladerf2_sync_config(struct bladerf *dev,
         status = sync_init(&board_data->sync[dir], dev, layout, format,
                            num_buffers, buffer_size, board_data->msg_size,
                            num_transfers, stream_timeout);
+	if (status == 0 && stream_timeout < BLADERF2_RATE_CHANGE_TRANSFER_TIMEOUT_MS) {
+	    if (stream_timeout != 0) {
+		stream_timeout = BLADERF2_RATE_CHANGE_TRANSFER_TIMEOUT_MS;
+	    }
+            status = async_set_transfer_timeout(
+		board_data->sync[dir].worker->stream, stream_timeout);
+            if (status != 0) {
+                sync_deinit(&board_data->sync[dir]);
+            }
+        }
         if (status != 0) {
             perform_format_deconfig(dev, dir);
         }
