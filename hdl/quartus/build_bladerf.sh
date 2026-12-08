@@ -577,6 +577,15 @@ EOF
 
     popd
 
+    if ! awk '
+        /^Slack[[:space:]]*:/ { checks++; if ($3 < 0) failed = 1 }
+        END { exit(failed || !checks) }
+    ' "$BUILD_OUTPUT_DIR/$BUILD_NAME.sta.summary"; then
+        echo "ERROR: FPGA timing failed:" \
+             "$BUILD_OUTPUT_DIR/$BUILD_NAME.sta.summary" >&2
+        exit 1
+    fi
+
     echo ""
     echo "##########################################################################"
     echo " Done! Image, reports, and checksums copied to:"
