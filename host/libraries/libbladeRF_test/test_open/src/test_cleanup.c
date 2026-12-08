@@ -545,6 +545,76 @@ static int lane_backend_enable(struct bladerf *dev, bladerf_direction dir,
 
 int main(int argc, char **argv)
 {
+    if (argc == 2 && strcmp(argv[1], "--micro-counts") == 0) {
+        struct bladerf *dev = NULL;
+        assert(bladerf_open_with_devinfo(&dev, NULL) == 0);
+        struct bladerf2_board_data *bd = dev->board_data;
+        const struct controller_fns *original = bd->rfic;
+        const char sentinel[] = "untouched";
+        unsigned int failures = 0, cases = 0;
+        for (unsigned int fpga = 0; fpga < 2; ++fpga) {
+            struct controller_fns rfic = fpga ? __real_rfic_fpga_control
+                                              : __real_rfic_host_control;
+            rfic.get_frequency = gain_frequency;
+            bd->rfic = &rfic;
+            for (bladerf_channel ch = 0; ch < 4; ++ch) {
+                bool tx = BLADERF_CHANNEL_IS_TX(ch);
+                const char *stage = tx ? "dsa" : "full";
+                const char *other = tx ? "full" : "dsa";
+                const struct bladerf_range *range = NULL;
+                assert(bladerf_get_gain_stage_range(dev, ch, stage, &range) == 0);
+                assert(range != NULL);
+                assert(bladerf_get_gain_stage_range(dev, ch, other, &range) ==
+                       BLADERF_ERR_INVAL);
+                const struct bladerf_rfic_port_name_map *map =
+                    tx ? bladerf2_tx_port_map : bladerf2_rx_port_map;
+                for (unsigned int ports = 0; ports < 2; ++ports) {
+                    int expected = 1;
+                    if (ports) {
+                        expected = tx ? 2 : 12;
+                    }
+                    if (fpga) {
+                        expected = 0;
+                    }
+                    const unsigned int capacities[] = { 0, 1, 13 };
+                    for (unsigned int n = 0; n < ARRAY_SIZE(capacities); ++n) {
+                        const unsigned int capacity = capacities[n];
+                        const char *names[14];
+                        for (unsigned int i = 0; i < ARRAY_SIZE(names); ++i) {
+                            names[i] = sentinel;
+                        }
+                        int count;
+                        if (ports) {
+                            count = bladerf_get_rf_ports(dev, ch, names, capacity);
+                        } else {
+                            count = bladerf_get_gain_stages(dev, ch, names, capacity);
+                        }
+                        bool passed = count == expected;
+                        for (unsigned int i = 0; i < ARRAY_SIZE(names); ++i) {
+                            if (i < capacity && i < (unsigned int)expected) {
+                                const char *name = ports ? map[i].name : stage;
+                                passed &= names[i] && strcmp(names[i], name) == 0;
+                            } else if (fpga && capacity != 0 && i == 0) {
+                                passed &= names[i] == NULL;
+                            } else {
+                                passed &= names[i] == sentinel;
+                            }
+                        }
+                        if (!passed) {
+                            fprintf(stderr, "mode=%u ch=%d ports=%u capacity=%u count=%d\n",
+                                    fpga, ch, ports, capacity, count);
+                            ++failures;
+                        }
+                        ++cases;
+                    }
+                }
+            }
+            bd->rfic = original;
+        }
+        bladerf_close(dev);
+        printf("micro lists: %u/%u passed\n", cases - failures, cases);
+        return failures != 0;
+    }
     if (argc == 2 && strcmp(argv[1], "--calibration-route-retry") == 0) {
         struct controller_fns host = __real_rfic_host_control;
         struct backend_fns be = backend;
