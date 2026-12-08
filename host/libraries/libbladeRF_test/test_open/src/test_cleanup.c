@@ -433,7 +433,10 @@ static int lane_frequency(struct bladerf *dev, bladerf_channel ch,
     if (frequency == 0) {
         return __real_rfic_host_control.set_frequency(dev, ch, frequency);
     }
-    return frequency_error;
+    if (frequency_error != 0) {
+        return frequency_error;
+    }
+    return __real_rfic_host_control.select_band(dev, ch, frequency);
 }
 
 static int lane_txmute(struct bladerf *dev, bladerf_channel ch, bool mute)
@@ -502,6 +505,17 @@ int main(int argc, char **argv)
                     bool passed = first == expected;
                     passed &= _rffe_ch_enabled(rffe, ch) &&
                               _rffe_ch_enabled(rffe, ch ^ 2) == changed;
+                    unsigned int peer_switch = RFFE_CONTROL_RX_SPDT_1;
+                    if (dir == BLADERF_TX) {
+                        peer_switch = RFFE_CONTROL_TX_SPDT_1;
+                    }
+                    if (lane == 0) {
+                        peer_switch += 2;
+                    }
+                    if (dir == BLADERF_RX && !peer) {
+                        passed &= ((rffe >> peer_switch) & RFFE_CONTROL_SPDT_MASK) ==
+                                  RFFE_CONTROL_SPDT_SHUTDOWN;
+                    }
                     frequency_error = 0;
                     int retry = bladerf_enable_module(dev, next, true);
                     int repeat = bladerf_enable_module(dev, next, true);
@@ -509,7 +523,9 @@ int main(int argc, char **argv)
                               frequency_reads == 2u * changed &&
                               frequency_writes == 2u * changed;
                     if (changed) {
-                        passed &= requested_frequency == 1000000000;
+                        passed &= requested_frequency == 1000000000 &&
+                                  ((rffe >> peer_switch) & RFFE_CONTROL_SPDT_MASK) ==
+                                      RFFE_CONTROL_SPDT_LOWBAND;
                     }
                     printf("dir=%u lane=%u peer=%u first=%d retry=%d "
                            "frequency=%" PRIu64 " reads=%u writes=%u passed=%d\n",

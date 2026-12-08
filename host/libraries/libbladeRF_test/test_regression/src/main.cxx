@@ -3696,6 +3696,13 @@ TEST(TEST_LIBBLADERF, device_cleanup) {
 #endif
 
 #ifdef BLADERF_TEST_TUNING_MODES
+#ifdef BLADERF_TEST_DEVICE_CLEANUP
+TEST(TEST_LIBBLADERF, x2_enable_frequency) {
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_DEVICE_CLEANUP
+                             "\" --x2-enable-frequency"));
+}
+#endif
+
 TEST(TEST_LIBBLADERF, rejected_sync_config) {
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_TUNING_MODES
                              "\" --rejected-sync-config"));
