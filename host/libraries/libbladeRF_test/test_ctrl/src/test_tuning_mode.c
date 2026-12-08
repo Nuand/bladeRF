@@ -25,6 +25,7 @@ static uint8_t correction_registers[1024];
 static uint32_t correction_port;
 static unsigned int register_writes;
 static int rate_error;
+static int spi_read_error;
 static int register_error;
 static int bandwidth_error;
 static bladerf_bandwidth rx_bandwidth;
@@ -159,6 +160,9 @@ static int set_filters(struct bladerf *dev, bladerf_channel ch,
 
 static int read_filters(struct bladerf *dev, uint16_t address, uint64_t *value)
 {
+    if (spi_read_error != 0) {
+        return spi_read_error;
+    }
     *value = (uint64_t)applied_filters << AD936X_SPI_FIRST_BYTE_SHIFT;
     return 0;
 }
@@ -249,6 +253,7 @@ int main(int argc, char **argv)
         .set_rational_sample_rate = bladerf2_set_rational_sample_rate,
         .get_sample_rate = bladerf2_get_sample_rate,
         .get_sample_rate_range = bladerf2_get_sample_rate_range,
+        .get_quick_tune = bladerf2_get_quick_tune,
     };
     const struct backend_fns backend = {
         .rffe_control_read = read_route,
@@ -265,6 +270,35 @@ int main(int argc, char **argv)
     };
     unsigned int failures = 0;
     MUTEX_INIT(&dev.lock);
+    if (argc == 2 && strcmp(argv[1], "--spi-read-errors") == 0) {
+        const int errors[] = {
+            BLADERF_ERR_TIMEOUT,
+            BLADERF_ERR_NODEV,
+            BLADERF_ERR_FPGA_OP,
+        };
+        struct bladerf_quick_tune profile = {
+            .port = NIOS_PKT_RETUNE2_PORT_IS_RX_MASK,
+        };
+        bladerf_sample_rate rate;
+        data.rfic                  = &rfic_host_control;
+        data.quick_tune_rx_profile = 1;
+        for (size_t i = 0; i < ARRAY_SIZE(errors); ++i) {
+            spi_read_error = errors[i];
+            const int sample =
+                bladerf_get_sample_rate(&dev, BLADERF_CHANNEL_RX(0), &rate);
+            const int refresh = bladerf_update_quick_tune(
+                &dev, BLADERF_CHANNEL_RX(0), &profile);
+            if (sample != spi_read_error || refresh != spi_read_error) {
+                fprintf(stderr,
+                        "SPI read error %d: sample rate %d, "
+                        "quick-tune update %d\n",
+                        spi_read_error, sample, refresh);
+                ++failures;
+            }
+        }
+        MUTEX_DESTROY(&dev.lock);
+        return failures != 0;
+    }
     if (argc == 2 && strcmp(argv[1], "--tx-gain-without-frequency") == 0) {
         struct board_fns fastlock     = board;
         fastlock.get_frequency        = unavailable_frequency;
