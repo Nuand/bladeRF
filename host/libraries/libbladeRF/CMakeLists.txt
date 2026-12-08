@@ -435,6 +435,7 @@ set_source_files_properties(
 )
 
 add_library(libbladerf_shared SHARED ${LIBBLADERF_SOURCE})
+target_compile_definitions(libbladerf_shared PRIVATE BLADERF_DLL_EXPORTS)
 
 
 ################################################################################

@@ -71,10 +71,12 @@ extern "C" {
 #if defined _WIN32 || defined __CYGWIN__
 #   include <windows.h>
 #   define CALL_CONV __cdecl
-#   ifdef __GNUC__
-#       define API_EXPORT __attribute__ ((dllexport))
-#   else
+#   if defined(BLADERF_STATIC)
+#       define API_EXPORT
+#   elif defined(BLADERF_DLL_EXPORTS)
 #       define API_EXPORT __declspec(dllexport)
+#   else
+#       define API_EXPORT __declspec(dllimport)
 #   endif
 #elif defined _DOXYGEN_ONLY_ || defined MATLAB_LINUX_THUNK_BUILD_
     /** Marks an API routine to be made visible to the dynamic loader.
