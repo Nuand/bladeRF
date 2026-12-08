@@ -19,8 +19,144 @@
  * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA
  */
 
-#include "backend/usb/cyapi.c"
 #include <stdio.h>
+#include <stdlib.h>
+#include <windows.h>
+
+struct init_resource {
+    void *token;
+    unsigned int releases;
+    bool allocation;
+};
+
+static struct {
+    init_resource slots[5];
+    unsigned int fail_at, attempts, unexpected;
+} init_factory;
+
+static init_resource *acquire_slot()
+{
+    unsigned int i = init_factory.attempts++;
+    if (i >= 5) {
+        ++init_factory.unexpected;
+        return NULL;
+    }
+    if (i + 1 == init_factory.fail_at) {
+        return NULL;
+    }
+    return &init_factory.slots[i];
+}
+
+static void *stream_calloc(size_t n, size_t size)
+{
+    if (!init_factory.fail_at) {
+        return calloc(n, size);
+    }
+    init_resource *slot = acquire_slot();
+    if (slot) {
+        slot->allocation = true;
+        slot->token      = calloc(n, size);
+        return slot->token;
+    }
+    return NULL;
+}
+
+static HANDLE stream_event(LPSECURITY_ATTRIBUTES security,
+                           BOOL manual,
+                           BOOL signaled,
+                           LPCTSTR name)
+{
+    if (!init_factory.fail_at) {
+        return CreateEvent(security, manual, signaled, name);
+    }
+    init_resource *slot = acquire_slot();
+    if (slot) {
+        slot->token = slot;
+    }
+    return slot;
+}
+
+static void record_release(void *token, bool allocation)
+{
+    for (auto &slot : init_factory.slots) {
+        if (slot.token == token && slot.allocation == allocation) {
+            ++slot.releases;
+            return;
+        }
+    }
+    ++init_factory.unexpected;
+}
+
+static void stream_free(void *ptr)
+{
+    if (!init_factory.fail_at) {
+        free(ptr);
+    } else if (ptr) {
+        record_release(ptr, true);
+    }
+}
+
+static BOOL stream_close(HANDLE handle)
+{
+    if (!init_factory.fail_at) {
+        return CloseHandle(handle);
+    }
+    if (handle) {
+        record_release(handle, false);
+    } else {
+        ++init_factory.unexpected;
+    }
+    return TRUE;
+}
+
+#pragma push_macro("CreateEvent")
+#undef CreateEvent
+#define CreateEvent stream_event
+#define CloseHandle stream_close
+#define calloc stream_calloc
+#define free stream_free
+#include "backend/usb/cyapi.c"
+#undef free
+#undef calloc
+#undef CloseHandle
+#pragma pop_macro("CreateEvent")
+
+static int init_ownership()
+{
+    bool passed = true;
+    for (unsigned int step = 1; step <= 6; ++step) {
+        init_factory                 = {};
+        init_factory.fail_at         = step;
+        struct bladerf_stream stream = {};
+        MUTEX_INIT(&stream.lock);
+        int status = cyapi_init_stream(NULL, &stream, 2);
+        bool ok    = status == (step == 6 ? 0 : BLADERF_ERR_MEM) &&
+                     (stream.backend_data != NULL) == (step == 6);
+        if (stream.backend_data) {
+            for (auto &slot : init_factory.slots) {
+                ok &= slot.releases == 0;
+            }
+            cyapi_deinit_stream(NULL, &stream);
+        }
+        for (unsigned int i = 0; i < 5; ++i) {
+            const init_resource &slot = init_factory.slots[i];
+            bool acquired             = i + 1 < step;
+            ok &= (slot.token != NULL) == acquired && slot.releases == acquired;
+            if (slot.allocation) {
+                free(slot.token);
+            }
+        }
+        ok &= !stream.backend_data && !init_factory.unexpected &&
+              init_factory.attempts == (step < 6 ? step : 5);
+        MUTEX_DESTROY(&stream.lock);
+        printf("CyAPI init step=%u status=%d %s\n", step, status,
+               ok ? "pass" : "fail");
+        passed &= ok;
+    }
+    init_factory = {};
+    return !passed;
+}
+
 extern "C" {
 #include "streaming/sync.h"
 #include "streaming/sync_worker.h"
@@ -198,6 +334,9 @@ int main(int argc, char **argv)
 {
     if (argc == 2 && strcmp(argv[1], "--sync-start") == 0) {
         return test_sync_start();
+    }
+    if (argc == 2 && strcmp(argv[1], "--init-ownership") == 0) {
+        return init_ownership();
     }
     CCyUSBDevice dev(NULL, driver_guid);
     fixture f                   = {};

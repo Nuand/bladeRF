@@ -445,6 +445,34 @@ int __wrap_dc_cal_tbl_image_load(struct bladerf *dev, struct dc_cal_tbl **table,
 }
 
 #ifdef ENABLE_BACKEND_USB
+struct stream_owner {
+    bool attach;
+    int status;
+    unsigned int empty_calls, releases;
+};
+
+static int init_usb_owner(void *driver, struct bladerf_stream *stream, size_t n)
+{
+    struct stream_owner *owner = driver;
+    if (owner->attach) {
+        stream->backend_data = owner;
+    }
+    return owner->status;
+}
+
+static int release_usb_owner(void *driver, struct bladerf_stream *stream)
+{
+    struct stream_owner *owner = driver;
+    if (stream->backend_data == NULL) {
+        ++owner->empty_calls;
+    } else {
+        assert(stream->backend_data == owner);
+        ++owner->releases;
+        stream->backend_data = NULL;
+    }
+    return 0;
+}
+
 static int setting_error, jump_error, restore_error, fpga_reply;
 static unsigned int settings, jumps, usb_closed, wrong_order;
 static uint8_t selected_setting;
@@ -1167,6 +1195,42 @@ int main(int argc, char **argv)
         return failures != 0;
     }
 #ifdef ENABLE_BACKEND_USB
+    if (argc == 2 && strcmp(argv[1], "--usb-stream-owner") == 0) {
+        const struct board_fns board = { .get_fw_version = firmware };
+        const struct usb_fns driver  = { .init_stream   = init_usb_owner,
+                                         .deinit_stream = release_usb_owner };
+        const struct backend_fns *backends[] = { &backend_fns_usb,
+                                                 &backend_fns_usb_legacy };
+        unsigned int failures                = 0;
+        for (unsigned int b = 0; b < 2; ++b) {
+            for (unsigned int i = 0; i < 3; ++i) {
+                struct stream_owner owner = { .attach = i != 0,
+                                              .status = BLADERF_ERR_MEM };
+                struct bladerf_usb usb    = { .fn = &driver, .driver = &owner };
+                struct bladerf dev        = { .board        = &board,
+                                              .backend      = backends[b],
+                                              .backend_data = &usb };
+                struct bladerf_stream *stream = NULL;
+                if (i == 2) {
+                    owner.status = 0;
+                }
+                int status =
+                    async_init_stream(&stream, &dev, stream_callback, NULL, 2,
+                                      BLADERF_FORMAT_SC16_Q11, 2048, 1, NULL);
+                bool ok =
+                    status == owner.status && (stream != NULL) == (status == 0);
+                if (stream != NULL) {
+                    async_deinit_stream(stream);
+                }
+                ok &= owner.empty_calls == 0 && owner.releases == owner.attach;
+                printf("USB stream owner backend=%u case=%u status=%d "
+                       "empty=%u releases=%u\n",
+                       b, i, status, owner.empty_calls, owner.releases);
+                failures += !ok;
+            }
+        }
+        return failures != 0;
+    }
     if (argc == 2 && (strcmp(argv[1], "--bootloader-stage") == 0 ||
                       strcmp(argv[1], "--bootloader-usb") == 0 ||
                       strcmp(argv[1], "--bootloader-interfaces") == 0)) {
