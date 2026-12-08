@@ -212,7 +212,7 @@ int async_run_stream(struct bladerf_stream *stream, bladerf_channel_layout layou
     MUTEX_LOCK(&stream->lock);
     if (stream->retiring) {
         MUTEX_UNLOCK(&stream->lock);
-        return BLADERF_ERR_INVAL;
+        return 0;
     }
     stream->layout = layout;
     stream->error_code = 0;

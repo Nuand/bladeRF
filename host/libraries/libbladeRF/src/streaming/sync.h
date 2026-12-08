@@ -197,6 +197,7 @@ struct sync_meta {
         struct {
             bool in_burst;
             bool now;
+            uint64_t burst_start;
         };
     };
 
@@ -211,6 +212,11 @@ struct bladerf_sync {
     unsigned int active_calls;
     unsigned int waiting_calls;
     uint64_t generation;
+    enum {
+        SYNC_CONFIG_IDLE,
+        SYNC_CONFIG_CHANGING,
+        SYNC_CONFIG_RETIRED
+    } config_state;
     unsigned int rate_controls;
     bool stopping;
     struct bladerf *dev;
@@ -254,7 +260,7 @@ int sync_init(struct bladerf_sync *sync,
 int sync_deinit(struct bladerf_sync *sync);
 
 /* Finish queued TX transfers, reporting failures during an active drain. */
-int sync_retire_tx(struct bladerf_sync *sync);
+int sync_retire_tx(struct bladerf_sync *sync, bool same_format);
 
 int sync_rx(struct bladerf_sync *sync,
             void *samples,

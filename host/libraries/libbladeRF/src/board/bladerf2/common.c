@@ -149,7 +149,7 @@ int perform_format_config(struct bladerf *dev,
     if (reconfigure_tx && board_data->sync[dir].initialized &&
         board_data->sync[dir].stream_config.format != format) {
         board_data->module_format[dir] = (bladerf_format)-1;
-        status                         = sync_retire_tx(&board_data->sync[dir]);
+        status = sync_retire_tx(&board_data->sync[dir], false);
         if (status != 0) {
             return status;
         }

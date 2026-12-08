@@ -228,9 +228,11 @@ void __wrap_sync_deinit(struct bladerf_sync *sync)
 {
     ++deinitialized;
     if (closing_sync != NULL && sync == closing_sync) {
+        MUTEX_LOCK(sync->admission);
         sync->initialized  = false;
         sync->active_calls = 0;
         COND_BROADCAST(&sync->drained);
+        MUTEX_UNLOCK(sync->admission);
     }
 }
 

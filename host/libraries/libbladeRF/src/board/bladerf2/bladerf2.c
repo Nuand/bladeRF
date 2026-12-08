@@ -582,8 +582,8 @@ static void bladerf2_close(struct bladerf *dev)
                 {
                     struct bladerf_sync *sync = &board_data->sync[ch];
                     MUTEX *gate               = &board_data->sync_admission[ch];
-                    MUTEX_LOCK(gate);
                     sync_deinit(sync);
+                    MUTEX_LOCK(gate);
                     const bool pending_rate = sync->rate_controls != 0;
                     if (pending_rate) {
                         /* A reserved rate change must reacquire the device
@@ -823,6 +823,26 @@ static int bladerf2_get_fw_version(struct bladerf *dev,
 /* Enable/disable */
 /******************************************************************************/
 
+/* Device controls serialize configuration changes with dev->lock. */
+static void sync_config_changing(struct bladerf_sync *sync, bool changing)
+{
+    if (sync->admission != NULL) {
+        MUTEX_LOCK(sync->admission);
+        if (changing) {
+            sync->config_state = SYNC_CONFIG_CHANGING;
+        } else {
+            if (sync->config_state == SYNC_CONFIG_RETIRED) {
+                ++sync->generation;
+            }
+            sync->config_state = SYNC_CONFIG_IDLE;
+            if (sync->waiting_calls) {
+                COND_BROADCAST(&sync->drained);
+            }
+        }
+        MUTEX_UNLOCK(sync->admission);
+    }
+}
+
 static int bladerf2_enable_module(struct bladerf *dev,
                                   bladerf_channel ch,
                                   bool enable)
@@ -855,10 +875,10 @@ static int bladerf2_enable_module(struct bladerf *dev,
     if (board_data->dormant_x1_peer_mask[dir] == (1u << ch)) {
         board_data->dormant_x1_peer_mask[dir] = 0;
     }
-    int status;
-    WITH_MUTEX(&board_data->sync_admission[dir], {
-        status = board_data->rfic->enable_module(dev, ch, enable);
-    });
+    struct bladerf_sync *sync = &board_data->sync[dir];
+    sync_config_changing(sync, true);
+    int status = board_data->rfic->enable_module(dev, ch, enable);
+    sync_config_changing(sync, false);
     return status;
 }
 
@@ -2627,7 +2647,7 @@ static int bladerf2_sync_config(struct bladerf *dev,
 
     CHECK_STATUS(sync_validate_config(dev, format, num_buffers, num_transfers));
 
-    MUTEX_LOCK(&board_data->sync_admission[dir]);
+    sync_config_changing(&board_data->sync[dir], true);
     status = perform_format_config(dev, dir, format, dir == BLADERF_TX);
     if (0 == status) {
         status = sync_init(&board_data->sync[dir], dev, layout, format,
@@ -2648,7 +2668,7 @@ static int bladerf2_sync_config(struct bladerf *dev,
         }
     }
 
-    MUTEX_UNLOCK(&board_data->sync_admission[dir]);
+    sync_config_changing(&board_data->sync[dir], false);
     return status;
 }
 
