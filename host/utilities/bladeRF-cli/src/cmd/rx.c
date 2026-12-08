@@ -272,8 +272,7 @@ static int rx_task_exec_running(struct cli_state *s)
         }
 
         /* Read the samples into the sample buffer */
-        status = bladerf_sync_rx(s->dev, samples, samples_per_buffer, NULL,
-                                 timeout_ms);
+        status = rxtx_sync(s, rx, samples, samples_per_buffer, timeout_ms);
 
         if (status != 0) {
             set_last_error(&rx->last_error, ETYPE_BLADERF, status);

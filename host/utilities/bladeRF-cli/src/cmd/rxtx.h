@@ -37,6 +37,11 @@ struct rxtx_data;
  */
 struct rxtx_data *rxtx_data_alloc(bladerf_direction dir);
 
+int rxtx_set_sample_rate(struct cli_state *s,
+                         bladerf_channel ch,
+                         struct bladerf_rational_rate *rate,
+                         struct bladerf_rational_rate *actual);
+
 void rxtx_update_file_format(struct rxtx_data *rxtx,
                              bladerf_format sample_format);
 

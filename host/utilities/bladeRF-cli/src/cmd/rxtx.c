@@ -401,6 +401,8 @@ struct rxtx_data *rxtx_data_alloc(bladerf_direction dir)
     }
 
     MUTEX_INIT(&ret->param_lock);
+    MUTEX_INIT(&ret->rate_lock);
+    ret->rate_between_transfers = false;
 
     /* Initialize channel map: default to the first channel active */
     for (i = 0; i < RXTX_MAX_CHANNELS; ++i) {
@@ -500,9 +502,43 @@ void rxtx_shutdown(struct cli_state *s, struct rxtx_data *rxtx)
 void rxtx_data_free(struct rxtx_data *rxtx)
 {
     if (rxtx) {
+        MUTEX_DESTROY(&rxtx->rate_lock);
         free(rxtx->params);
         free(rxtx);
     }
+}
+
+int rxtx_set_sample_rate(struct cli_state *s,
+                         bladerf_channel ch,
+                         struct bladerf_rational_rate *rate,
+                         struct bladerf_rational_rate *actual)
+{
+    struct rxtx_data *stream = BLADERF_CHANNEL_IS_TX(ch) ? s->tx : s->rx;
+    MUTEX_LOCK(&stream->rate_lock);
+    int status = bladerf_set_rational_sample_rate(s->dev, ch, rate, actual);
+    MUTEX_UNLOCK(&stream->rate_lock);
+    return status;
+}
+
+int rxtx_sync(struct cli_state *s,
+              struct rxtx_data *stream,
+              void *samples,
+              unsigned int count,
+              unsigned int timeout_ms)
+{
+    int status;
+    if (stream->rate_between_transfers) {
+        MUTEX_LOCK(&stream->rate_lock);
+    }
+    if (stream->direction == BLADERF_RX) {
+        status = bladerf_sync_rx(s->dev, samples, count, NULL, timeout_ms);
+    } else {
+        status = bladerf_sync_tx(s->dev, samples, count, NULL, timeout_ms);
+    }
+    if (stream->rate_between_transfers) {
+        MUTEX_UNLOCK(&stream->rate_lock);
+    }
+    return status;
 }
 
 int rxtx_handle_config_param(struct cli_state *s,
@@ -752,6 +788,8 @@ int rxtx_cmd_start_check(struct cli_state *s,
             }
 
             MUTEX_LOCK(&rxtx->data_mgmt.lock);
+            rxtx->rate_between_transfers =
+                !trigger_armed && !rxtx->data_mgmt.timeout_configured;
             if (!rxtx->data_mgmt.timeout_configured) {
                 rxtx->data_mgmt.timeout_ms = 1000;
                 if (trigger_armed) {

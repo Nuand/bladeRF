@@ -1529,7 +1529,7 @@ static int _do_set_samplerate(struct cli_state *state,
         goto out;
     }
 
-    status = bladerf_set_rational_sample_rate(state->dev, ch, rate, &actual);
+    status = rxtx_set_sample_rate(state, ch, rate, &actual);
 
     if (status < 0) {
         *err = status;

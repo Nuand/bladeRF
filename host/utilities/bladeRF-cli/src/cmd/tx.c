@@ -208,8 +208,8 @@ static int tx_task_exec_running(struct rxtx_data *tx, struct cli_state *s)
 
         /* If there were no errors, transmit the data buffer */
         if (status == 0) {
-            status = bladerf_sync_tx(s->dev, tx_buffer, samples_per_buffer, NULL,
-                            timeout_ms);
+            status =
+                rxtx_sync(s, tx, tx_buffer, samples_per_buffer, timeout_ms);
         }
     }
 
@@ -232,8 +232,8 @@ static int tx_task_exec_running(struct rxtx_data *tx, struct cli_state *s)
 
         memset(tx_buffer, 0, samples_per_buffer * 2 * sample_size);
         for (i = 0; i < flush_buffers && status == 0; i++) {
-            status = bladerf_sync_tx(s->dev, tx_buffer, samples_per_buffer,
-                                     NULL, timeout_ms);
+            status =
+                rxtx_sync(s, tx, tx_buffer, samples_per_buffer, timeout_ms);
         }
     }
 

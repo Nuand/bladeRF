@@ -121,6 +121,8 @@ struct params;
 
 struct rxtx_data {
     bladerf_direction direction;
+    MUTEX rate_lock;
+    bool rate_between_transfers; /* Fixed at stream startup. */
 
     struct data_mgmt data_mgmt;
     struct file_mgmt file_mgmt;
@@ -153,6 +155,12 @@ void *tx_task(void *cli_state);
 
 bool rxtx_is_valid_channel(bladerf_channel ch);
 bool rxtx_is_tx(bladerf_direction dir);
+
+int rxtx_sync(struct cli_state *s,
+              struct rxtx_data *stream,
+              void *samples,
+              unsigned int count,
+              unsigned int timeout_ms);
 
 /**
  * Set tasks's current state
