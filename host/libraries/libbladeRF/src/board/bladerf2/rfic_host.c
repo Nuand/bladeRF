@@ -184,6 +184,8 @@ static int _rfic_host_initialize(struct bladerf *dev)
     log_verbose("%s: ad9361 initialized @ %p\n", __FUNCTION__, phy);
 
     board_data->phy = phy;
+    memset(board_data->enable_retune_pending, 0,
+           sizeof(board_data->enable_retune_pending));
     memset(board_data->tx_mute_state, 0, sizeof(board_data->tx_mute_state));
 
     /* Force AD9361 to a non-default freq. This will entice it to do a
@@ -320,10 +322,6 @@ static int _rfic_host_enable_module(struct bladerf *dev,
     mimo_enabled = board_data->sync[dir].initialized &&
                    (layout == BLADERF_RX_X2 || layout == BLADERF_TX_X2);
 
-    if (enable && ch_pending) {
-        CHECK_STATUS(rfic->get_frequency(dev, ch, &freq));
-    }
-
     if (mimo_enabled && layout == BLADERF_RX_X2) {
         if (enable) {
             log_debug("Enabling both RX channels. MIMO layout configured.\n");
@@ -336,27 +334,33 @@ static int _rfic_host_enable_module(struct bladerf *dev,
         }
     }
 
+    if (enable) {
+        reg |= (1 << ch_bit);
+    } else {
+        reg &= ~(1 << ch_bit);
+    }
+
+    dir_enable  = enable || does_rffe_dir_have_enabled_ch(reg, dir);
+    dir_pending = _rffe_dir_enabled(reg, dir) != dir_enable;
+
+    if (enable && (reg != reg_old || dir_pending)) {
+        board_data->enable_retune_pending[dir] = true;
+    }
+    if (enable && board_data->enable_retune_pending[dir]) {
+        CHECK_STATUS(rfic->get_frequency(dev, ch, &freq));
+    }
+
     /* Channel Setup/Teardown */
     if (ch_pending) {
         /* Modify SPDT bits */
         CHECK_STATUS(
             _modify_spdt_bits_by_freq(&reg, ch, enable, freq, rx_crossover));
 
-        /* Modify MIMO channel enable bits */
-        if (enable) {
-            reg |= (1 << ch_bit);
-        } else {
-            reg &= ~(1 << ch_bit);
-        }
-
         /* Set/unset TX mute */
         if (BLADERF_CHANNEL_IS_TX(ch)) {
             CHECK_STATUS(rfic->set_txmute(dev, ch, !enable));
         }
     }
-
-    dir_enable  = enable || does_rffe_dir_have_enabled_ch(reg, dir);
-    dir_pending = _rffe_dir_enabled(reg, dir) != dir_enable;
 
     /* Direction Setup/Teardown */
     if (dir_pending) {
@@ -399,8 +403,11 @@ static int _rfic_host_enable_module(struct bladerf *dev,
         log_debug("%s: reg value unchanged? (%08x)\n", __FUNCTION__, reg);
     }
 
-    if (enable && reg_old != reg) {
+    if (enable && board_data->enable_retune_pending[dir]) {
         CHECK_STATUS(dev->board->set_frequency(dev, ch, freq));
+        board_data->enable_retune_pending[dir] = false;
+    } else if (!dir_enable) {
+        board_data->enable_retune_pending[dir] = false;
     }
 
     /* Warn the user if the sample rate isn't reasonable */

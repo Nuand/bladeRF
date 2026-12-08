@@ -186,6 +186,7 @@ struct bladerf2_board_data {
     MUTEX sync_admission[2];
     bool closing;
     bool backend_pending[2];
+    bool enable_retune_pending[2];
 
     /* VCTCXO trim state */
     enum bladerf2_vctcxo_trim_source trim_source;
