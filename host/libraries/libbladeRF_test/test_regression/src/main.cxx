@@ -1640,6 +1640,31 @@ TEST_F(hil, rx_corrections) {
     }
 }
 
+TEST_F(hil, DISABLED_fpga_quick_tune_route)
+{
+    const auto rx = BLADERF_CHANNEL_RX(0);
+    for (auto *device : devices) {
+        ASSERT_EQ(0, bladerf_set_tuning_mode(device, BLADERF_TUNING_MODE_FPGA));
+        for (bool active : {false, true}) {
+            ASSERT_EQ(0, bladerf_enable_module(device, rx, active));
+            ASSERT_EQ(0, bladerf_set_frequency(device, rx, 2800000000ULL));
+            bladerf_quick_tune profile{};
+            ASSERT_EQ(0, bladerf_get_quick_tune(device, rx, &profile));
+            ASSERT_EQ(0, bladerf_enable_module(device, rx, true));
+            ASSERT_EQ(0, bladerf_set_frequency(device, rx, 2800000000ULL));
+            bladerf_rf_switch_config ordinary{}, recalled{};
+            ASSERT_EQ(0, bladerf_get_rf_switch_config(device, &ordinary));
+            ASSERT_EQ(0, bladerf_set_frequency(device, rx, 3400000000ULL));
+            ASSERT_EQ(0, bladerf_schedule_retune(device, rx, BLADERF_RETUNE_NOW,
+                                                 0, &profile));
+            ASSERT_EQ(0, bladerf_get_rf_switch_config(device, &recalled));
+            EXPECT_EQ(ordinary.rx1_rfic_port, recalled.rx1_rfic_port);
+            EXPECT_EQ(ordinary.rx1_spdt_port, recalled.rx1_spdt_port);
+        }
+        ASSERT_EQ(0, bladerf_enable_module(device, rx, false));
+    }
+}
+
 TEST_F(hil, replacement_phy_tx_mute)
 {
     for (auto *device : devices) {
