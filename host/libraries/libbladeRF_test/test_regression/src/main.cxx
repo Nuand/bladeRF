@@ -2788,6 +2788,13 @@ TEST(TEST_LIBBLADERF, device_cleanup) {
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_DEVICE_CLEANUP "\""));
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_DEVICE_CLEANUP "\" --reset"));
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_DEVICE_CLEANUP "\" --allocation"));
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_DEVICE_CLEANUP "\" --calibration"));
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_DEVICE_CLEANUP "\" --calibration-errors"));
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_DEVICE_CLEANUP "\" --calibration-bounds"));
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_DEVICE_CLEANUP "\" --bootloader"));
+#ifdef BLADERF_TEST_USB_BOOTLOADER
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_DEVICE_CLEANUP "\" --bootloader-usb"));
+#endif
 }
 #endif
 

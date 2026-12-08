@@ -95,6 +95,10 @@ foreach(fixture ctrl sync_init sync_ts_remaining device_cleanup rfic_port lms_dc
 endforeach()
 list(APPEND LIBBLADERF_REGRESSION_TARGETS ${BLADERF_HIL_HOST_TARGETS})
 
+if(TARGET libbladeRF_test_device_cleanup AND ENABLE_BACKEND_USB)
+    target_compile_definitions(${PROJECT_NAME} PRIVATE BLADERF_TEST_USB_BOOTLOADER)
+endif()
+
 find_program(BLADERF_TEST_VALGRIND NAMES valgrind)
 if(BLADERF_TEST_VALGRIND)
     target_compile_definitions(${PROJECT_NAME} PRIVATE
