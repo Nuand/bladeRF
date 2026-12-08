@@ -292,7 +292,7 @@ static void *tx_callback(struct bladerf *dev,
 
                 ret = b->buffers[b->cons_i];
                 /* This is actually # of 32bit DWORDs for PACKET_META */
-                meta->actual_count = b->actual_lengths[b->cons_i];
+                meta->actual_count = b->actual_lengths[b->cons_i] / sizeof(uint32_t);
                 b->status[b->cons_i] = SYNC_BUFFER_IN_FLIGHT;
                 b->cons_i = (b->cons_i + 1) % b->num_buffers;
             } else {

@@ -1049,6 +1049,7 @@ static int advance_tx_buffer(struct bladerf_sync *s, struct buffer_mgmt *b,
         } else {
             /* Unmark this as being in flight */
             b->status[idx] = SYNC_BUFFER_FULL;
+            s->state = SYNC_STATE_CHECK_WORKER;
 
             log_debug("%s: Failed to submit buf[%u].\n", __FUNCTION__, idx);
             return status;
@@ -1266,6 +1267,9 @@ int sync_tx(struct bladerf_sync *s,
                  * since we last queried the status */
                 if (b->status[b->prod_i] == SYNC_BUFFER_EMPTY) {
                     s->state = SYNC_STATE_BUFFER_READY;
+                } else if (b->status[b->prod_i] == SYNC_BUFFER_FULL &&
+                           b->submitter == SYNC_TX_SUBMITTER_FN) {
+                    status = advance_tx_buffer(s, b, wait_deadline);
                 } else {
                     status = wait_for_buffer(s, wait_deadline,
                                              __FUNCTION__, b->prod_i);
@@ -1512,7 +1516,9 @@ int sync_tx(struct bladerf_sync *s,
                             status = advance_tx_buffer(s, b, wait_deadline);
 
                             s->meta.msg_num = 0;
-                            s->state        = SYNC_STATE_WAIT_FOR_BUFFER;
+                            if (status == 0) {
+                                s->state = SYNC_STATE_WAIT_FOR_BUFFER;
+                            }
 
                             /* We want to clear the flush flag if we've written
                              * all of our data, but keep it set if we have more
@@ -1547,7 +1553,11 @@ int sync_tx(struct bladerf_sync *s,
                 status = advance_tx_buffer(s, b, wait_deadline);
 
                 s->meta.msg_num = 0;
-                s->state        = SYNC_STATE_WAIT_FOR_BUFFER;
+                if (status == 0) {
+                    s->state = SYNC_STATE_WAIT_FOR_BUFFER;
+                } else {
+                    b->status[b->prod_i] = SYNC_BUFFER_EMPTY;
+                }
 
                 MUTEX_UNLOCK(&b->lock);
                 break;
