@@ -101,7 +101,7 @@ set(LIBBLADERF_REGRESSION_TARGETS
     libbladeRF_test_flash_id)
 
 foreach(fixture ctrl sync_init sync_ts_remaining device_cleanup rfic_port lms_dc config_lock
-                rfic_queue tuning_mode stream_events nios_vctcxo quick_readback close
+                rfic_queue tuning_mode stream_events stream_config nios_vctcxo quick_readback close
                 gain_mode_failures fpga_load digital_loopback digital_patterns frequency_range oversample)
     if(TARGET libbladeRF_test_${fixture})
         list(APPEND BLADERF_HIL_HOST_TARGETS libbladeRF_test_${fixture})

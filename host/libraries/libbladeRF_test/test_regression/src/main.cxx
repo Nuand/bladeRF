@@ -2124,6 +2124,23 @@ TEST_F(hil, stream_counters) {
 #endif
 }
 
+#ifdef BLADERF_TEST_STREAM_CONFIG
+TEST_F(hil, triggered_rate_change) {
+    for (size_t i = 0; i < devices.size(); ++i) {
+        const std::string selector = "*:serial=" + serials[i];
+        bladerf_close(devices[i]);
+        devices[i] = nullptr;
+        const std::string cmd = "timeout 20 \"" BLADERF_TEST_STREAM_CONFIG
+                                "\" '" + selector + "' ";
+        for (const auto *option : {"--trigger-rate", "--rx-reconfigure"}) {
+            SCOPED_TRACE(option);
+            EXPECT_EQ(0, std::system((cmd + option).c_str()));
+        }
+        ASSERT_EQ(0, bladerf_open(&devices[i], selector.c_str()));
+    }
+}
+#endif
+
 #if defined(__linux__) && defined(BLADERF_TEST_CTRL)
 TEST_F(hil, control_threads) {
     std::filesystem::create_directories(capture_dir);
