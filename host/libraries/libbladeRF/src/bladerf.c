@@ -1069,7 +1069,6 @@ int bladerf_init_stream(struct bladerf_stream **stream,
     int status;
     bladerf_sample_rate tx_samp_rate;
     bladerf_sample_rate rx_samp_rate;
-    MUTEX_LOCK(&dev->lock);
 
     if (format == BLADERF_FORMAT_SC8_Q7 || format == BLADERF_FORMAT_SC8_Q7_META) {
         if (strcmp(bladerf_get_board_name(dev), "bladerf2") != 0) {
@@ -1080,10 +1079,10 @@ int bladerf_init_stream(struct bladerf_stream **stream,
 
     if (format == BLADERF_FORMAT_SC16_Q11_PACKED) {
         log_error("%s: Async interface does not support SC16_Q11_PACKED format\n", __FUNCTION__);
-        MUTEX_UNLOCK(&dev->lock);
         return BLADERF_ERR_UNSUPPORTED;
     }
 
+    MUTEX_LOCK(&dev->lock);
     status = dev->board->init_stream(stream, dev, callback, buffers,
                                      num_buffers, format, samples_per_buffer,
                                      num_transfers, data);
@@ -1168,7 +1167,6 @@ int bladerf_sync_config(struct bladerf *dev,
                         unsigned int stream_timeout)
 {
     int status;
-    MUTEX_LOCK(&dev->lock);
 
     if (format == BLADERF_FORMAT_SC8_Q7 || format == BLADERF_FORMAT_SC8_Q7_META) {
         if (strcmp(bladerf_get_board_name(dev), "bladerf2") != 0) {
@@ -1177,6 +1175,7 @@ int bladerf_sync_config(struct bladerf *dev,
         }
     }
 
+    MUTEX_LOCK(&dev->lock);
     status =
         dev->board->sync_config(dev, layout, format, num_buffers, buffer_size,
                                 num_transfers, stream_timeout);
