@@ -793,9 +793,13 @@ int cyapi_submit_stream_buffer(void *driver, struct bladerf_stream *stream,
             }
 
             while (data->num_avail == 0 && status == THREAD_SUCCESS) {
+                unsigned int remaining_ms;
+                status = remaining_timeout_ms(&timeout_abs, &remaining_ms);
+                if (status != 0) {
+                    return status;
+                }
                 status = COND_TIMED_WAIT(&stream->can_submit_buffer,
-                                                &stream->lock,
-                                                &timeout_abs);
+                                         &stream->lock, remaining_ms);
             }
         } else {
             while (data->num_avail == 0 && status == THREAD_SUCCESS) {
