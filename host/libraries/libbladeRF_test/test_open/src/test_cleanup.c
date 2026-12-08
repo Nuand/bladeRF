@@ -600,6 +600,23 @@ int main(int argc, char **argv)
                                 passed &= names[i] == sentinel;
                             }
                         }
+                        if (capacity == 0 && passed) {
+                            for (unsigned int size = 0; size < 2; ++size) {
+                                int queried;
+                                if (ports) {
+                                    queried = bladerf_get_rf_ports(dev, ch, NULL, size);
+                                } else {
+                                    queried = bladerf_get_gain_stages(dev, ch, NULL, size);
+                                }
+                                if (queried != expected) {
+                                    fprintf(stderr, "NULL query mode=%u ch=%d ports=%u "
+                                            "capacity=%u count=%d\n",
+                                            fpga, ch, ports, size, queried);
+                                    ++failures;
+                                }
+                                ++cases;
+                            }
+                        }
                         if (!passed) {
                             fprintf(stderr, "mode=%u ch=%d ports=%u capacity=%u count=%d\n",
                                     fpga, ch, ports, capacity, count);
