@@ -300,6 +300,31 @@ int main(int argc, char *argv[])
             PRINT_ERROR("Incomplete X2 frame: TX=%d RX=%d\n", tx, rx);
             return 1;
         }
+        const struct {
+            size_t count, channels, sample_size, meta_size;
+            bool valid;
+        } cases[] = {
+            { 0, 2, 4, 0, true },
+            { 3, 1, 4, 0, true },
+            { 3, 2, 4, 0, false },
+            { 8, 2, 2, 16, true },
+            { 7, 1, 2, 16, false },
+            { 4, 2, 4, 16, true },
+            { 6, 2, 4, 16, true },
+            { 5, 2, 4, 16, false },
+            { 16, 0, 4, 0, false },
+            { 16, 2, 0, 0, false },
+            { SIZE_MAX / 4, 1, 4, 0, true },
+            { SIZE_MAX / 4 + 1, 1, 4, 0, false },
+        };
+        for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+            if (_interleave_valid_size(cases[i].count, cases[i].channels,
+                                       cases[i].sample_size,
+                                       cases[i].meta_size) != cases[i].valid) {
+                PRINT_ERROR("Unexpected geometry result for case %zu\n", i);
+                return 1;
+            }
+        }
         return 0;
     }
 
