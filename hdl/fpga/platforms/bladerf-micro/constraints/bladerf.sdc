@@ -22,7 +22,11 @@
 
 # Clock inputs
 create_clock -period "38.4 MHz"  [get_ports c5_clock2]
-create_clock -period "250.0 MHz" [get_ports adi_rx_clock]
+if {[get_current_revision] eq "wlan"} {
+    create_clock -period "80.0 MHz" [get_ports adi_rx_clock]
+} else {
+    create_clock -period "250.0 MHz" [get_ports adi_rx_clock]
+}
 
 # Generate the appropriate PLL clocks
 derive_pll_clocks

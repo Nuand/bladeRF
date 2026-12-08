@@ -21,4 +21,6 @@
 # THE SOFTWARE.
 
 # Clock inputs
-create_clock -period "80.0 MHz"  [get_ports adi_rx_clock]
+if {[get_clock_info -period [get_clocks adi_rx_clock]] != 12.5} {
+    error "WLAN requires an 80 MHz AD9361 RX clock"
+}

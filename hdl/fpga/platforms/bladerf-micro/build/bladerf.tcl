@@ -123,6 +123,9 @@ make_revision foxhunt
 
 # Create the wlan
 make_revision wlan
+set_global_assignment -name VERILOG_MACRO BLADERF_WLAN
+set_global_assignment -name FITTER_EFFORT "STANDARD FIT"
+export_assignments
 
 
 # Projects created!

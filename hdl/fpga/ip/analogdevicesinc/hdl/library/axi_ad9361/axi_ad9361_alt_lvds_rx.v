@@ -79,6 +79,18 @@ module axi_ad9361_alt_lvds_rx (
   output          rx_locked;
   input           rx_pll_reset;
 
+`ifdef BLADERF_WLAN
+  localparam INCLOCK_PERIOD = 12500;
+  localparam INPUT_DATA_RATE = 160;
+  localparam DATA_RATE = "160.0 Mbps";
+  localparam REFCLK_FREQUENCY = "80.000000 MHz";
+`else
+  localparam INCLOCK_PERIOD = 4000;
+  localparam INPUT_DATA_RATE = 500;
+  localparam DATA_RATE = "500.0 Mbps";
+  localparam REFCLK_FREQUENCY = "250.000000 MHz";
+`endif
+
   // internal signals
 
   wire    [27:0]  rx_data_s;
@@ -119,7 +131,7 @@ module axi_ad9361_alt_lvds_rx (
     .cds_mode ("UNUSED"),
     .common_rx_tx_pll ("ON"),
     .data_align_rollover (4),
-    .data_rate ("500.0 Mbps"),
+    .data_rate (DATA_RATE),
     .deserialization_factor (4),
     .dpa_initial_phase_value (0),
     .dpll_lock_count (0),
@@ -135,9 +147,9 @@ module axi_ad9361_alt_lvds_rx (
     .implement_in_les ("OFF"),
     .inclock_boost (0),
     .inclock_data_alignment ("EDGE_ALIGNED"),
-    .inclock_period (4000),
+    .inclock_period (INCLOCK_PERIOD),
     .inclock_phase_shift (0),
-    .input_data_rate (500),
+    .input_data_rate (INPUT_DATA_RATE),
     .intended_device_family ("Cyclone V"),
     .lose_lock_on_one_change ("UNUSED"),
     .lpm_hint ("CBX_MODULE_PREFIX=axi_ad9361_alt_lvds_rx"),
@@ -148,7 +160,7 @@ module axi_ad9361_alt_lvds_rx (
     .pll_self_reset_on_loss_lock ("UNUSED"),
     .port_rx_channel_data_align ("PORT_UNUSED"),
     .port_rx_data_align ("PORT_UNUSED"),
-    .refclk_frequency ("250.000000 MHz"),
+    .refclk_frequency (REFCLK_FREQUENCY),
     .registered_data_align_input ("UNUSED"),
     .registered_output ("ON"),
     .reset_fifo_at_first_lock ("UNUSED"),

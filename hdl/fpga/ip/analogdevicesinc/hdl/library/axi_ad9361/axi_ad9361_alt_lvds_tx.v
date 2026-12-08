@@ -81,6 +81,18 @@ module axi_ad9361_alt_lvds_tx (
   output          tx_locked;
   input           tx_pll_reset;
 
+`ifdef BLADERF_WLAN
+  localparam INCLOCK_PERIOD = 12500;
+  localparam OUTPUT_DATA_RATE = 160;
+  localparam DATA_RATE = "160.0 Mbps";
+  localparam REFCLK_FREQUENCY = "80.000000 MHz";
+`else
+  localparam INCLOCK_PERIOD = 4000;
+  localparam OUTPUT_DATA_RATE = 500;
+  localparam DATA_RATE = "500.0 Mbps";
+  localparam REFCLK_FREQUENCY = "250.000000 MHz";
+`endif
+
   // internal registers
 
   reg     [27:0]  tx_data_n = 'd0;
@@ -138,14 +150,14 @@ module axi_ad9361_alt_lvds_tx (
     .center_align_msb ("UNUSED"),
     .common_rx_tx_pll ("ON"),
     .coreclock_divide_by (1),
-    .data_rate ("500.0 Mbps"),
+    .data_rate (DATA_RATE),
     .deserialization_factor (4),
     .differential_drive (0),
     .enable_clock_pin_mode ("UNUSED"),
     .implement_in_les ("OFF"),
     .inclock_boost (0),
     .inclock_data_alignment ("EDGE_ALIGNED"),
-    .inclock_period (4000),
+    .inclock_period (INCLOCK_PERIOD),
     .inclock_phase_shift (0),
     .intended_device_family ("Cyclone V"),
     .lpm_hint ("CBX_MODULE_PREFIX=axi_ad9361_alt_lvds_tx"),
@@ -158,11 +170,11 @@ module axi_ad9361_alt_lvds_tx (
     .outclock_multiply_by (1),
     .outclock_phase_shift (0),
     .outclock_resource ("AUTO"),
-    .output_data_rate (500),
+    .output_data_rate (OUTPUT_DATA_RATE),
     .pll_compensation_mode ("AUTO"),
     .pll_self_reset_on_loss_lock ("OFF"),
     .preemphasis_setting (0),
-    .refclk_frequency ("250.000000 MHz"),
+    .refclk_frequency (REFCLK_FREQUENCY),
     .registered_input ("TX_CORECLK"),
     .use_external_pll ("OFF"),
     .use_no_phase_shift ("ON"),
