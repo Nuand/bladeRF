@@ -397,10 +397,20 @@ static const struct usb_fns usb_driver = {
 extern const struct backend_fns backend_fns_usb, backend_fns_usb_legacy;
 #endif
 
+int __wrap_set_ad9361_port_by_freq(struct ad9361_rf_phy *phy, bladerf_channel ch,
+                                   bool enabled, bladerf_frequency frequency,
+                                   bladerf_frequency crossover)
+{
+    return 0;
+}
+
+static unsigned int frequency_reads;
+
 static int gain_frequency(struct bladerf *dev,
                           bladerf_channel ch,
                           bladerf_frequency *frequency)
 {
+    ++frequency_reads;
     *frequency = 1000000000;
     return 0;
 }
@@ -410,8 +420,109 @@ static int gain_write(struct bladerf *dev, bladerf_channel ch, int gain)
     return 0;
 }
 
+#ifdef ENABLE_BACKEND_LIBUSB
+static unsigned int frequency_writes;
+static int frequency_error;
+static bladerf_frequency requested_frequency;
+
+static int lane_frequency(struct bladerf *dev, bladerf_channel ch,
+                          bladerf_frequency frequency)
+{
+    ++frequency_writes;
+    requested_frequency = frequency;
+    if (frequency == 0) {
+        return __real_rfic_host_control.set_frequency(dev, ch, frequency);
+    }
+    return frequency_error;
+}
+
+static int lane_txmute(struct bladerf *dev, bladerf_channel ch, bool mute)
+{
+    return 0;
+}
+
+static int lane_backend_enable(struct bladerf *dev, bladerf_direction dir,
+                               bool enabled)
+{
+    return 0;
+}
+#endif
+
 int main(int argc, char **argv)
 {
+#ifdef ENABLE_BACKEND_LIBUSB
+    if (argc == 2 && strcmp(argv[1], "--x2-enable-frequency") == 0) {
+        struct controller_fns host = __real_rfic_host_control;
+        struct backend_fns be = backend;
+        struct bladerf_usb usb = { .fn = usb_driver_libusb.fn };
+        host.get_frequency = gain_frequency;
+        host.set_frequency = lane_frequency;
+        host.set_txmute = lane_txmute;
+        host.standby = standby;
+        be.init_stream = backend_fns_usb.init_stream;
+        be.deinit_stream = backend_fns_usb.deinit_stream;
+        be.submit_stream_buffer = backend_fns_usb.submit_stream_buffer;
+        be.enable_module = lane_backend_enable;
+        unsigned int failures = 0;
+        for (unsigned int dir = 0; dir < 2; ++dir) {
+            for (unsigned int lane = 0; lane < 2; ++lane) {
+                for (unsigned int peer = 0; peer < 2; ++peer) {
+                    struct bladerf *dev = NULL;
+                    rffe = 0;
+                    assert(bladerf_open_with_devinfo(&dev, NULL) == 0);
+                    struct bladerf2_board_data *bd = dev->board_data;
+                    struct board_fns board = *dev->board;
+                    board.get_sample_rate = stream_rate;
+                    dev->board = &board;
+                    bd->rfic = &host;
+                    bd->tuning_mode = BLADERF_TUNING_MODE_HOST;
+                    dev->backend = &be;
+                    dev->backend_data = &usb;
+                    const bladerf_channel ch = 2 * lane + dir;
+                    const bladerf_channel next = ch ^ (2 * peer);
+                    bladerf_channel_layout layout = BLADERF_RX_X2;
+                    if (dir == BLADERF_TX) {
+                        layout = BLADERF_TX_X2;
+                    }
+                    frequency_error = 0;
+                    assert(bladerf_enable_module(dev, ch, true) == 0);
+                    assert(_rffe_ch_enabled(rffe, ch));
+                    assert(!_rffe_ch_enabled(rffe, ch ^ 2));
+                    assert(bladerf_sync_config(dev, layout, BLADERF_FORMAT_SC16_Q11,
+                                               4, 2048, 2, 1000) == 0);
+                    bool changed = dir == BLADERF_RX || peer;
+                    frequency_reads = frequency_writes = 0;
+                    requested_frequency = 0;
+                    frequency_error = BLADERF_ERR_IO;
+                    int first = bladerf_enable_module(dev, next, true);
+                    int expected = 0;
+                    if (changed) {
+                        expected = BLADERF_ERR_IO;
+                    }
+                    bool passed = first == expected;
+                    passed &= _rffe_ch_enabled(rffe, ch) &&
+                              _rffe_ch_enabled(rffe, ch ^ 2) == changed;
+                    frequency_error = 0;
+                    int retry = bladerf_enable_module(dev, next, true);
+                    int repeat = bladerf_enable_module(dev, next, true);
+                    passed &= retry == 0 && repeat == 0 &&
+                              frequency_reads == 2u * changed &&
+                              frequency_writes == 2u * changed;
+                    if (changed) {
+                        passed &= requested_frequency == 1000000000;
+                    }
+                    printf("dir=%u lane=%u peer=%u first=%d retry=%d "
+                           "frequency=%" PRIu64 " reads=%u writes=%u passed=%d\n",
+                           dir, lane, peer, first, retry, requested_frequency,
+                           frequency_reads, frequency_writes, passed);
+                    failures += !passed;
+                    bladerf_close(dev);
+                }
+            }
+        }
+        return failures != 0;
+    }
+#endif
     if (argc == 2 && strcmp(argv[1], "--reload-recovery") == 0) {
         const struct {
             int cleanup, load;
