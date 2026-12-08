@@ -1688,6 +1688,7 @@ INSTANTIATE_TEST_SUITE_P(hdl, verify,
     });
 
 TEST_HDL_COMPILE(compile)
+TEST_HDL_COMPILE(adi_lvds_clock)
 TEST_HDL_COMPILE(fx3_gpif_iq_tb)
 TEST_HDL_COMPILE(fx3_gpif_iq_packed_tb)
 TEST_HDL_COMPILE(fx3_gpif_iq_8bit_tb)
