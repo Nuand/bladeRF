@@ -1640,6 +1640,25 @@ TEST_F(hil, rx_corrections) {
     }
 }
 
+TEST_F(hil, DISABLED_replacement_phy_tx_mute)
+{
+    for (auto *device : devices) {
+        for (auto mode : {BLADERF_TUNING_MODE_HOST, BLADERF_TUNING_MODE_FPGA,
+                          BLADERF_TUNING_MODE_HOST}) {
+            ASSERT_EQ(0, bladerf_set_tuning_mode(device, mode));
+            if (mode == BLADERF_TUNING_MODE_HOST) {
+                for (uint16_t low_reg : {0x073, 0x075}) {
+                    uint8_t low, high;
+                    ASSERT_EQ(0, bladerf_get_rfic_register(device, low_reg, &low));
+                    ASSERT_EQ(0, bladerf_get_rfic_register(device, low_reg + 1, &high));
+                    EXPECT_EQ(89750, ((high << 8) | low) * 250)
+                        << "TX attenuation register " << low_reg;
+                }
+            }
+        }
+    }
+}
+
 TEST_F(hil, tx_gain_after_minimum)
 {
     for (auto *device : devices) {
