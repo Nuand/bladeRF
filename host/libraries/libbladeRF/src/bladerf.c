@@ -2086,6 +2086,10 @@ static const char *feature2str(bladerf_feature feature)
 
 static int validate_board_compatibility(const char *board_name, bladerf_feature feature)
 {
+    if (feature != BLADERF_FEATURE_DEFAULT &&
+        feature != BLADERF_FEATURE_OVERSAMPLE) {
+        return BLADERF_ERR_UNSUPPORTED;
+    }
     if (strcmp(board_name, "bladerf2") != 0 && feature == BLADERF_FEATURE_OVERSAMPLE) {
         log_error("BladeRF2 required for %s feature\n", feature2str(feature));
         return BLADERF_ERR_UNSUPPORTED;
@@ -2101,13 +2105,14 @@ int bladerf_enable_feature(struct bladerf *dev, bladerf_feature feature, bool en
 
     const char *board_name = bladerf_get_board_name(dev);
 
+    CHECK_STATUS(validate_board_compatibility(board_name, feature));
+    MUTEX_LOCK(&dev->lock);
     if (enable == false) {
         dev->feature = BLADERF_FEATURE_DEFAULT;
-        return 0;
+    } else {
+        dev->feature = feature;
     }
-
-    CHECK_STATUS(validate_board_compatibility(board_name, feature));
-    dev->feature = feature;
+    MUTEX_UNLOCK(&dev->lock);
 
 error:
     return status;
