@@ -91,6 +91,17 @@ set_global_assignment -name ROUTER_LCELL_INSERTION_AND_LOGIC_DUPLICATION ON
 set_global_assignment -name ROUTER_TIMING_OPTIMIZATION_LEVEL             MAXIMUM
 set_global_assignment -name AUTO_PACKED_REGISTERS_STRATIXII              NORMAL
 set_global_assignment -name OPTIMIZE_TIMING                             "NORMAL COMPILATION"
+if {[string match 5CEBA5* $opts(part)]} {
+    set_global_assignment -name FITTER_EFFORT "STANDARD FIT"
+    set_global_assignment -name OPTIMIZE_POWER_DURING_FITTING "NORMAL COMPILATION"
+    set lvds_rx {U_nios_system|axi_ad9361_0|i_dev_if|i_rx|i_altlvds_rx}
+    set_location_assignment FF_X33_Y1_N2 \
+        -to "${lvds_rx}|auto_generated|rxreg\[1\]"
+    set_location_assignment FF_X33_Y1_N8 \
+        -to "${lvds_rx}|auto_generated|rxreg\[2\]"
+    set_location_assignment FF_X33_Y1_N23 \
+        -to "${lvds_rx}|auto_generated|rxreg\[3\]"
+}
 
 set_instance_assignment -name FAST_INPUT_REGISTER                       ON -to fx3_gpif[*]
 set_instance_assignment -name FAST_INPUT_REGISTER                       ON -to fx3_ctl[4]

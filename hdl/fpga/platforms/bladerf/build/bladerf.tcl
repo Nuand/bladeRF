@@ -74,6 +74,10 @@ set_global_assignment -name ADV_NETLIST_OPT_SYNTH_WYSIWYG_REMAP ON
 set_global_assignment -name ROUTER_CLOCKING_TOPOLOGY_ANALYSIS ON
 set_global_assignment -name ENABLE_DRC_SETTINGS ON
 set_instance_assignment -name FAST_INPUT_REGISTER ON -to lms_rx_data[*]
+if {[string match EP4CE115* $opts(part)]} {
+    set_instance_assignment -name FAST_INPUT_REGISTER OFF -to lms_rx_data[*]
+    set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to fx3_uart_rxd
+}
 set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to fx3_gpif[*]
 set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to lms_tx_data[*]
 set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to fx3_ctl[*]
