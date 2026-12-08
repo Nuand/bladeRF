@@ -232,8 +232,11 @@ if (( build_all || build_release )) && {
     exit 1
 fi
 
-if [[ -z ${BLADERF_BATCH_WORKER:-} && -f "$PROJECT_ROOT/.gitmodules" ]]; then
-    git -C "$PROJECT_ROOT" submodule update --init || exit 1
+if [[ -z ${BLADERF_BATCH_WORKER:-} && -f "$PROJECT_ROOT/.gitmodules" &&
+      ( $board == bladeRF-micro || $build_hosted == 1 ||
+        $build_all == 1 || $build_release == 1 ) ]]; then
+    git -C "$PROJECT_ROOT" submodule update --init --checkout -- \
+        thirdparty/analogdevicesinc/no-OS || exit 1
 fi
 
 if (( build_all || build_release )) || [[ $build_hosted == 1 ]]; then
