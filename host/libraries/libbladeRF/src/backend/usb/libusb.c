@@ -1531,6 +1531,7 @@ int lusb_submit_stream_buffer(void *driver, struct bladerf_stream *stream,
         return 0;
     }
 
+    const uint64_t stop_count = stream->stop_count;
     if (stream_data->num_avail == 0) {
         if (nonblock) {
             log_debug("Non-blocking buffer submission requested, but no "
@@ -1543,7 +1544,8 @@ int lusb_submit_stream_buffer(void *driver, struct bladerf_stream *stream,
             struct timespec deadline;
             status = populate_abs_timeout(&deadline, timeout_ms);
             while (stream_data->num_avail == 0 &&
-                   stream->state == STREAM_RUNNING && status == THREAD_SUCCESS) {
+                   stream->state == STREAM_RUNNING &&
+                   stream->stop_count == stop_count && status == THREAD_SUCCESS) {
                 unsigned int remaining_ms;
                 status = remaining_timeout_ms(&deadline, &remaining_ms);
                 if (status != 0) {
@@ -1558,14 +1560,15 @@ int lusb_submit_stream_buffer(void *driver, struct bladerf_stream *stream,
             }
         } else {
             while (stream_data->num_avail == 0 &&
-                   stream->state == STREAM_RUNNING && status == THREAD_SUCCESS) {
+                   stream->state == STREAM_RUNNING &&
+                   stream->stop_count == stop_count && status == THREAD_SUCCESS) {
                 status = COND_WAIT(&stream->can_submit_buffer,
                         &stream->lock);
             }
         }
     }
 
-    if (stream->state != STREAM_RUNNING) {
+    if (stream->state != STREAM_RUNNING || stream->stop_count != stop_count) {
         if (stream->error_code != 0) {
             return stream->error_code;
         }

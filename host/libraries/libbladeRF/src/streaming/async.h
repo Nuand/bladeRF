@@ -55,6 +55,7 @@ struct bladerf_stream {
 
     /* The following items must be accessed atomically */
     int error_code;
+    uint64_t stop_count;
     bool drain_on_shutdown;
     bool retiring;
     bool backend_start_pending;

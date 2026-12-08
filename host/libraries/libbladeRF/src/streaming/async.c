@@ -123,6 +123,7 @@ int async_init_stream(struct bladerf_stream **stream,
 
     lstream->dev = dev;
     lstream->error_code = 0;
+    lstream->stop_count = 0;
     lstream->drain_on_shutdown = false;
     lstream->retiring = false;
     lstream->backend_start_pending = false;
@@ -224,7 +225,15 @@ int async_run_stream(struct bladerf_stream *stream, bladerf_channel_layout layou
     status = dev->backend->stream(stream, layout);
 
     /* Backend return value takes precedence over stream error status */
-    return status == 0 ? stream->error_code : status;
+    MUTEX_LOCK(&stream->lock);
+    if (status == 0) {
+        status = stream->error_code;
+    }
+    ++stream->stop_count;
+    COND_BROADCAST(&stream->stream_started);
+    COND_BROADCAST(&stream->can_submit_buffer);
+    MUTEX_UNLOCK(&stream->lock);
+    return status;
 }
 
 int async_submit_stream_buffer(struct bladerf_stream *stream,
@@ -239,12 +248,11 @@ int async_submit_stream_buffer(struct bladerf_stream *stream,
     MUTEX_LOCK(&stream->lock);
 
     if (buffer != BLADERF_STREAM_SHUTDOWN) {
+        const uint64_t stop_count = stream->stop_count;
         if (timeout_ms != 0) {
             status = populate_abs_timeout(&deadline, timeout_ms);
         }
-        while (status == 0 &&
-               (stream->retiring || stream->state != STREAM_RUNNING ||
-                (wait_for_start && stream->backend_start_pending))) {
+        while (status == 0) {
             if (stream->retiring) {
                 status = BLADERF_ERR_INVAL;
                 goto error;
@@ -253,12 +261,14 @@ int async_submit_stream_buffer(struct bladerf_stream *stream,
                 status = stream->error_code;
                 goto error;
             }
-            if (!wait_for_start && stream->state != STREAM_IDLE) {
-                status = stream->error_code;
-                if (status == 0) {
-                    status = BLADERF_ERR_UNEXPECTED;
-                }
+            if (!wait_for_start && (stream->stop_count != stop_count ||
+                                    stream->state == STREAM_SHUTTING_DOWN)) {
+                status = BLADERF_ERR_UNEXPECTED;
                 goto error;
+            }
+            if (stream->state == STREAM_RUNNING &&
+                !(wait_for_start && stream->backend_start_pending)) {
+                break;
             }
             if (nonblock && !wait_for_start) {
                 status = BLADERF_ERR_WOULD_BLOCK;
@@ -299,6 +309,9 @@ int async_submit_stream_buffer(struct bladerf_stream *stream,
     }
 
     if (buffer == BLADERF_STREAM_SHUTDOWN) {
+        if (status == 0) {
+            ++stream->stop_count;
+        }
         COND_BROADCAST(&stream->stream_started);
         COND_BROADCAST(&stream->can_submit_buffer);
     }

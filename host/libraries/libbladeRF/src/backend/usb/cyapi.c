@@ -773,7 +773,9 @@ int cyapi_submit_stream_buffer(void *driver, struct bladerf_stream *stream,
     if (timeout_ms && populate_abs_timeout(&timeout_abs, timeout_ms) != 0) {
         return BLADERF_ERR_UNEXPECTED;
     }
-    while (stream->state == STREAM_RUNNING && (!data->ep || !data->num_avail) &&
+    const uint64_t stop_count = stream->stop_count;
+    while (stream->state == STREAM_RUNNING && stream->stop_count == stop_count &&
+           (!data->ep || !data->num_avail) &&
            status == THREAD_SUCCESS) {
         if (nonblock) {
             return BLADERF_ERR_WOULD_BLOCK;
@@ -791,7 +793,8 @@ int cyapi_submit_stream_buffer(void *driver, struct bladerf_stream *stream,
         }
     }
 
-    if (stream->state != STREAM_RUNNING || stream->retiring) {
+    if (stream->state != STREAM_RUNNING || stream->stop_count != stop_count ||
+        stream->retiring) {
         return stream->error_code ? stream->error_code : BLADERF_ERR_INVAL;
     }
     if (status == THREAD_TIMEOUT) {
