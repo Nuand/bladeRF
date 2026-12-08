@@ -267,6 +267,9 @@ static int _rfic_fpga_enable_module(struct bladerf *dev,
     struct bladerf2_board_data *board_data = dev->board_data;
     struct controller_fns const *rfic      = board_data->rfic;
     bladerf_direction dir = BLADERF_CHANNEL_IS_TX(ch) ? BLADERF_TX : BLADERF_RX;
+    const bool rx_x2_configured = dir == BLADERF_RX &&
+        board_data->sync[dir].initialized &&
+        board_data->sync[dir].stream_config.layout == BLADERF_RX_X2;
     uint32_t reg;     /* RFFE register value */
     bool ch_enabled;  /* Channel: initial state */
     bool ch_pending;  /* Channel: target state is not initial state */
@@ -289,8 +292,13 @@ static int _rfic_fpga_enable_module(struct bladerf *dev,
     dir_enabled = _rffe_dir_enabled(reg, dir);
     dir_enable  = ch_enable || _rffe_dir_otherwise_enabled(reg, ch);
     ch_pending  = ch_enabled != ch_enable;
+    if (rx_x2_configured) {
+        ch_pending |= _rffe_dir_otherwise_enabled(reg, ch) != ch_enable;
+        dir_enable = ch_enable;
+    }
     dir_pending = dir_enabled != dir_enable;
-    be_toggle   = !BLADERF_CHANNEL_IS_TX(ch) && ch_enable && !dir_pending;
+    be_toggle   = !BLADERF_CHANNEL_IS_TX(ch) && ch_enable && !dir_pending &&
+                  !rx_x2_configured;
     be_setup    = be_toggle || (dir_pending && dir_enable);
     be_teardown = be_toggle || (dir_pending && !dir_enable);
 
@@ -308,8 +316,15 @@ static int _rfic_fpga_enable_module(struct bladerf *dev,
         }
 
         /* Execute RFIC enable command. */
-        CHECK_STATUS(_rfic_cmd_write(dev, ch, BLADERF_RFIC_COMMAND_ENABLE,
-                                     ch_enable ? 1 : 0));
+        if (rx_x2_configured) {
+            CHECK_STATUS(_rfic_cmd_write(dev, BLADERF_CHANNEL_RX(0),
+                                         BLADERF_RFIC_COMMAND_ENABLE, ch_enable));
+            CHECK_STATUS(_rfic_cmd_write(dev, BLADERF_CHANNEL_RX(1),
+                                         BLADERF_RFIC_COMMAND_ENABLE, ch_enable));
+        } else {
+            CHECK_STATUS(_rfic_cmd_write(dev, ch, BLADERF_RFIC_COMMAND_ENABLE,
+                                         ch_enable ? 1 : 0));
+        }
     }
 
     /* Perform backend teardown */
