@@ -209,6 +209,7 @@ struct bladerf_sync {
     MUTEX *admission;
     COND drained;
     unsigned int active_calls;
+    unsigned int waiting_calls;
     unsigned int rate_controls;
     bool stopping;
     struct bladerf *dev;

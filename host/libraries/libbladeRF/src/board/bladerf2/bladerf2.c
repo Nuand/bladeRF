@@ -549,6 +549,7 @@ static void bladerf2_close(struct bladerf *dev)
             struct controller_fns const *rfic = board_data->rfic;
             bladerf_direction dir;
 
+            board_data->closing = true;
             FOR_EACH_DIRECTION(dir)
             {
                 size_t idx;
@@ -556,9 +557,24 @@ static void bladerf2_close(struct bladerf *dev)
 
                 FOR_EACH_CHANNEL(dir, 1, idx, ch)
                 {
-                    WITH_MUTEX(&board_data->sync_admission[ch], {
-                        sync_deinit(&board_data->sync[ch]);
-                    });
+                    struct bladerf_sync *sync = &board_data->sync[ch];
+                    MUTEX *gate               = &board_data->sync_admission[ch];
+                    MUTEX_LOCK(gate);
+                    sync_deinit(sync);
+                    const bool pending_rate = sync->rate_controls != 0;
+                    if (pending_rate) {
+                        /* A reserved rate change must reacquire the device
+                         * lock. */
+                        MUTEX_UNLOCK(&dev->lock);
+                    }
+                    while (sync->rate_controls || sync->waiting_calls) {
+                        COND_BROADCAST(&sync->drained);
+                        COND_WAIT(&sync->drained, gate);
+                    }
+                    MUTEX_UNLOCK(gate);
+                    if (pending_rate) {
+                        MUTEX_LOCK(&dev->lock);
+                    }
 
                     /* Cancel scheduled retunes here to avoid the device
                      * retuning underneath the user should they open it again in
@@ -1335,6 +1351,7 @@ static int bladerf2_set_sample_rate(struct bladerf *dev,
         MUTEX_LOCK(&sync->lock);
         sync_locked = true;
     }
+    MUTEX_UNLOCK(&board_data->sync_admission[dir]);
 
     board_data->sample_rate_pending = true;
 
@@ -1436,7 +1453,6 @@ error:
     if (sync_locked) {
         MUTEX_UNLOCK(&sync->lock);
     }
-    MUTEX_UNLOCK(&board_data->sync_admission[dir]);
     return status;
 }
 
@@ -2553,6 +2569,10 @@ static int bladerf2_sync_config(struct bladerf *dev,
     bladerf_direction dir = layout & BLADERF_DIRECTION_MASK;
     int status;
 
+    if (board_data->closing) {
+        return BLADERF_ERR_INVAL;
+    }
+
     if (dir == BLADERF_TX && dev->feature == BLADERF_FEATURE_OVERSAMPLE
         && (format == BLADERF_FORMAT_SC16_Q11 || format == BLADERF_FORMAT_SC16_Q11_META)) {
         log_error("16bit TX format unsupported with OVERSAMPLE feature enabled\n");
@@ -2604,26 +2624,8 @@ static int bladerf2_sync_tx(struct bladerf *dev,
 
     struct bladerf2_board_data *board_data = dev->board_data;
 
-    struct bladerf_sync *sync = &board_data->sync[BLADERF_TX];
-    MUTEX *gate = &board_data->sync_admission[BLADERF_TX];
-    MUTEX_LOCK(gate);
-    while (sync->rate_controls) {
-        COND_WAIT(&sync->drained, gate);
-    }
-    if (!sync->initialized || sync->stopping) {
-        MUTEX_UNLOCK(gate);
-        RETURN_INVAL("sync tx", "not initialized");
-    }
-    ++sync->active_calls;
-    MUTEX_UNLOCK(gate);
-
-    int status = sync_tx(sync, samples, num_samples, metadata, timeout_ms);
-    MUTEX_LOCK(gate);
-    if (--sync->active_calls == 0 && (sync->stopping || sync->rate_controls)) {
-        COND_BROADCAST(&sync->drained);
-    }
-    MUTEX_UNLOCK(gate);
-    return status;
+    return sync_tx(&board_data->sync[BLADERF_TX], samples, num_samples,
+                   metadata, timeout_ms);
 }
 
 static int bladerf2_sync_rx(struct bladerf *dev,
@@ -2636,26 +2638,8 @@ static int bladerf2_sync_rx(struct bladerf *dev,
 
     struct bladerf2_board_data *board_data = dev->board_data;
 
-    struct bladerf_sync *sync = &board_data->sync[BLADERF_RX];
-    MUTEX *gate = &board_data->sync_admission[BLADERF_RX];
-    MUTEX_LOCK(gate);
-    while (sync->rate_controls) {
-        COND_WAIT(&sync->drained, gate);
-    }
-    if (!sync->initialized || sync->stopping) {
-        MUTEX_UNLOCK(gate);
-        RETURN_INVAL("sync rx", "not initialized");
-    }
-    ++sync->active_calls;
-    MUTEX_UNLOCK(gate);
-
-    int status = sync_rx(sync, samples, num_samples, metadata, timeout_ms);
-    MUTEX_LOCK(gate);
-    if (--sync->active_calls == 0 && (sync->stopping || sync->rate_controls)) {
-        COND_BROADCAST(&sync->drained);
-    }
-    MUTEX_UNLOCK(gate);
-    return status;
+    return sync_rx(&board_data->sync[BLADERF_RX], samples, num_samples,
+                   metadata, timeout_ms);
 }
 
 static int bladerf2_get_timestamp(struct bladerf *dev,

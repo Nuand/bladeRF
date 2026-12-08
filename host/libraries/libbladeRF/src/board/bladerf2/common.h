@@ -184,6 +184,7 @@ struct bladerf2_board_data {
     struct bladerf_sync sync[2];
     bool sample_rate_pending;
     MUTEX sync_admission[2];
+    bool closing;
     bool backend_pending[2];
 
     /* VCTCXO trim state */

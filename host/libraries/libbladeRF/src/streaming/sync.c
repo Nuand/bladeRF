@@ -539,6 +539,72 @@ static inline unsigned int timestamp_to_msg(struct bladerf_sync *s, uint64_t t)
     return (unsigned int) m;
 }
 
+static int lock_sync_call(struct bladerf_sync *sync,
+                          struct timespec *deadline,
+                          unsigned int timeout_ms)
+{
+    int status = 0;
+    if (deadline != NULL) {
+        status = populate_abs_timeout(deadline, timeout_ms);
+        if (status != 0) {
+            return status;
+        }
+    }
+
+    if (sync->admission != NULL) {
+        MUTEX_LOCK(sync->admission);
+        if (sync->rate_controls) {
+            ++sync->waiting_calls;
+            while (sync->initialized && !sync->stopping &&
+                   sync->rate_controls && status == 0) {
+                if (deadline == NULL) {
+                    status = COND_WAIT(&sync->drained, sync->admission);
+                } else {
+                    status = remaining_timeout_ms(deadline, &timeout_ms);
+                    if (status == 0) {
+                        status = COND_TIMED_WAIT(&sync->drained,
+                                                 sync->admission, timeout_ms);
+                    }
+                }
+            }
+            if (--sync->waiting_calls == 0) {
+                COND_BROADCAST(&sync->drained);
+            }
+        }
+        if (status == THREAD_TIMEOUT) {
+            status = BLADERF_ERR_TIMEOUT;
+        } else if (status > 0) {
+            status = BLADERF_ERR_UNEXPECTED;
+        }
+        if (status == 0 && (!sync->initialized || sync->stopping)) {
+            status = BLADERF_ERR_INVAL;
+        }
+        if (status == 0) {
+            ++sync->active_calls;
+        }
+        MUTEX_UNLOCK(sync->admission);
+    } else if (!sync->initialized) {
+        status = BLADERF_ERR_INVAL;
+    }
+    if (status == 0) {
+        MUTEX_LOCK(&sync->lock);
+    }
+    return status;
+}
+
+static void unlock_sync_call(struct bladerf_sync *sync)
+{
+    MUTEX_UNLOCK(&sync->lock);
+    if (sync->admission != NULL) {
+        MUTEX_LOCK(sync->admission);
+        if (--sync->active_calls == 0 &&
+            (sync->stopping || sync->rate_controls)) {
+            COND_BROADCAST(&sync->drained);
+        }
+        MUTEX_UNLOCK(sync->admission);
+    }
+}
+
 int sync_rx(struct bladerf_sync *s, void *samples, unsigned num_samples,
             struct bladerf_metadata *user_meta, unsigned int timeout_ms)
 {
@@ -556,30 +622,24 @@ int sync_rx(struct bladerf_sync *s, void *samples, unsigned num_samples,
     unsigned int pkt_len_dwords = 0;
     unsigned int worker_timeout_ms = SYNC_WORKER_START_TIMEOUT_MS;
     struct timespec deadline;
-    struct timespec *wait_deadline = NULL;
+    struct timespec *wait_deadline = timeout_ms ? &deadline : NULL;
 
     if (s == NULL || samples == NULL) {
         log_debug("NULL pointer passed to %s\n", __FUNCTION__);
         return BLADERF_ERR_INVAL;
-    } else if (!s->initialized) {
-        return BLADERF_ERR_INVAL;
+    }
+
+    status = lock_sync_call(s, wait_deadline, timeout_ms);
+    if (status != 0) {
+        return status;
     }
 
     if (num_samples % s->meta.samples_per_ts != 0) {
         log_debug("%s: %u samples %% %u channels != 0\n",
                   __FUNCTION__, num_samples, s->meta.samples_per_ts);
-        return BLADERF_ERR_INVAL;
+        status = BLADERF_ERR_INVAL;
+        goto out;
     }
-
-    if (timeout_ms != 0) {
-        status = populate_abs_timeout(&deadline, timeout_ms);
-        if (status != 0) {
-            return status;
-        }
-        wait_deadline = &deadline;
-    }
-
-    MUTEX_LOCK(&s->lock);
 
     if (s->stream_config.format == BLADERF_FORMAT_SC16_Q11_META ||
           s->stream_config.format == BLADERF_FORMAT_SC8_Q7_META ||
@@ -1003,8 +1063,7 @@ int sync_rx(struct bladerf_sync *s, void *samples, unsigned num_samples,
     }
 
 out:
-    MUTEX_UNLOCK(&s->lock);
-
+    unlock_sync_call(s);
     return status;
 }
 
@@ -1204,30 +1263,26 @@ int sync_tx(struct bladerf_sync *s,
         FIELD_INIT(.flush, false), FIELD_INIT(.zero_pad, false),
     };
     struct timespec deadline;
-    struct timespec *wait_deadline = NULL;
+    struct timespec *wait_deadline = timeout_ms ? &deadline : NULL;
 
     log_verbose("%s: called for %u samples.\n", __FUNCTION__, num_samples);
 
-    if (s == NULL || samples == NULL || !s->initialized) {
+    if (s == NULL || samples == NULL) {
         return BLADERF_ERR_INVAL;
+    }
+
+    status = lock_sync_call(s, wait_deadline, timeout_ms);
+    if (status != 0) {
+        return status;
     }
 
     if (s->stream_config.format == BLADERF_FORMAT_PACKET_META &&
         (num_samples > UINT16_MAX ||
          samples2bytes(s, num_samples) + METADATA_HEADER_SIZE >
          samples2bytes(s, s->stream_config.samples_per_buffer))) {
-        return BLADERF_ERR_INVAL;
+        status = BLADERF_ERR_INVAL;
+        goto out;
     }
-
-    if (timeout_ms != 0) {
-        status = populate_abs_timeout(&deadline, timeout_ms);
-        if (status != 0) {
-            return status;
-        }
-        wait_deadline = &deadline;
-    }
-
-    MUTEX_LOCK(&s->lock);
 
     status = handle_tx_parameters(user_meta, s, &op);
     if (status != 0) {
@@ -1586,8 +1641,7 @@ int sync_tx(struct bladerf_sync *s,
     }
 
 out:
-    MUTEX_UNLOCK(&s->lock);
-
+    unlock_sync_call(s);
     return status;
 }
 
