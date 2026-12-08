@@ -541,15 +541,9 @@ static struct bladerf_sync *lock_rate_control(struct bladerf *dev,
     struct bladerf_sync *sync = &dev->rate_streams[ch & BLADERF_DIRECTION_MASK];
     MUTEX_LOCK(sync->admission);
     ++sync->rate_controls;
-    if (sync->active_calls) {
-        MUTEX_UNLOCK(&dev->lock);
-        do {
-            COND_WAIT(&sync->drained, sync->admission);
-        } while (sync->active_calls);
-        MUTEX_UNLOCK(sync->admission);
-        MUTEX_LOCK(&dev->lock);
-    } else {
-        MUTEX_UNLOCK(sync->admission);
+    MUTEX_UNLOCK(sync->admission);
+    if (!assigning_rate) {
+        sync_wait_for_rate_control(sync, &dev->lock);
     }
     return sync;
 }

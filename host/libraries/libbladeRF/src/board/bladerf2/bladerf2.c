@@ -1139,6 +1139,12 @@ static int bladerf2_get_rational_sample_rate(struct bladerf *dev,
     return 0;
 }
 
+static int bladerf2_assign_sample_rate(struct bladerf *dev,
+                                      bladerf_channel ch,
+                                      bladerf_sample_rate rate,
+                                      bool fractional,
+                                      bladerf_sample_rate *actual);
+
 static int bladerf2_set_rational_sample_rate(
     struct bladerf *dev,
     bladerf_channel ch,
@@ -1160,15 +1166,8 @@ static int bladerf2_set_rational_sample_rate(
 
     integer_rate = (bladerf_sample_rate)(rate->integer + rate->num / rate->den);
 
-    if (rate->num % rate->den != 0) {
-        const struct bladerf_range *range;
-        CHECK_STATUS(dev->board->get_sample_rate_range(dev, ch, &range));
-        if (integer_rate == range->max) {
-            return BLADERF_ERR_RANGE;
-        }
-    }
-
-    CHECK_STATUS(dev->board->set_sample_rate(dev, ch, integer_rate,
+    CHECK_STATUS(bladerf2_assign_sample_rate(dev, ch, integer_rate,
+                                             rate->num % rate->den != 0,
                                              &actual_integer_rate));
 
     if (actual != NULL) {
@@ -1328,18 +1327,20 @@ int bladerf2_restore_tx_spdt(struct bladerf *dev)
     return 0;
 }
 
-static int bladerf2_set_sample_rate(struct bladerf *dev,
-                                    bladerf_channel ch,
-                                    bladerf_sample_rate rate,
-                                    bladerf_sample_rate *actual)
+static int bladerf2_assign_sample_rate(struct bladerf *dev,
+                                      bladerf_channel ch,
+                                      bladerf_sample_rate rate,
+                                      bool fractional,
+                                      bladerf_sample_rate *actual)
 {
+check_rate:
     CHECK_BOARD_STATE(STATE_INITIALIZED);
 
     struct bladerf2_board_data *board_data = dev->board_data;
     struct controller_fns const *rfic      = board_data->rfic;
     struct bladerf_range const *range      = NULL;
     bladerf_sample_rate current, rfic_rate;
-    bool old_low, new_low;
+    bool old_low, new_low, unchanged = false;
     bladerf_rfic_rxfir rxfir;
     bladerf_rfic_txfir txfir;
     const bladerf_direction dir =
@@ -1351,7 +1352,8 @@ static int bladerf2_set_sample_rate(struct bladerf *dev,
     /* Range checking */
     CHECK_STATUS(dev->board->get_sample_rate_range(dev, ch, &range));
 
-    if (rate < range->min || rate > range->max) {
+    if (rate < range->min || rate > range->max ||
+        (fractional && rate == range->max)) {
         log_error("Sample rate %.3f MHz is out of range\n"
                   "Available ranges:\n"
                   "  Normal operating range: %.3f MHz to %.3f MHz%s\n"
@@ -1385,17 +1387,44 @@ static int bladerf2_set_sample_rate(struct bladerf *dev,
         (!new_low || (rxfir == BLADERF_RFIC_RXFIR_DEC4 &&
                       txfir == BLADERF_RFIC_TXFIR_INT4))) {
         CHECK_STATUS(rfic->get_sample_rate(dev, ch, &rfic_rate));
-        if (current == rfic_rate) {
-            CHECK_STATUS(bladerf2_restore_tx_spdt(dev));
-            if (actual != NULL) {
-                *actual = current;
+        unchanged = current == rfic_rate;
+    }
+
+    bool rx_waiting_for_fire = false;
+    if ((!unchanged || board_data->pending_tx_spdt) && dev->rate_streams) {
+        if (dir == BLADERF_RX && dev->board->read_trigger) {
+            MUTEX_LOCK(sync->admission);
+            const bool active = sync->active_calls != 0;
+            MUTEX_UNLOCK(sync->admission);
+
+            if (active) {
+                const uint8_t armed = BLADERF_TRIGGER_REG_ARM |
+                                      BLADERF_TRIGGER_REG_LINE;
+                uint8_t trigger;
+                int rc = dev->board->read_trigger(dev, BLADERF_CHANNEL_RX(0),
+                                                  BLADERF_TRIGGER_J51_1, &trigger);
+                if (rc == 0) {
+                    rx_waiting_for_fire =
+                        (trigger & (armed | BLADERF_TRIGGER_REG_FIRE)) == armed;
+                } else if (rc != BLADERF_ERR_UNSUPPORTED) {
+                    return rc;
+                }
             }
-            return 0;
         }
+        if (!rx_waiting_for_fire && sync_wait_for_rate_control(sync, &dev->lock)) {
+            goto check_rate;
+        }
+    }
+    if (unchanged) {
+        CHECK_STATUS(bladerf2_restore_tx_spdt(dev));
+        if (actual != NULL) {
+            *actual = current;
+        }
+        return 0;
     }
 
     MUTEX_LOCK(&board_data->sync_admission[dir]);
-    if (sync->initialized) {
+    if (sync->initialized && !rx_waiting_for_fire) {
         MUTEX_LOCK(&sync->lock);
         sync_locked = true;
     }
@@ -1502,6 +1531,15 @@ error:
         MUTEX_UNLOCK(&sync->lock);
     }
     return status;
+}
+
+
+static int bladerf2_set_sample_rate(struct bladerf *dev,
+                                    bladerf_channel ch,
+                                    bladerf_sample_rate rate,
+                                    bladerf_sample_rate *actual)
+{
+    return bladerf2_assign_sample_rate(dev, ch, rate, false, actual);
 }
 
 

@@ -26,12 +26,14 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
 #include <unistd.h>
 
 #define libusb_bulk_transfer mock_bulk_transfer
 #include "../src/backend/usb/libusb.c"
 #undef libusb_bulk_transfer
 #include "board/bladerf2/common.h"
+#include "ad936x.h"
 #include "streaming/sync_worker.h"
 #include "nios_pkt_16x64.h"
 #include "nios_pkt_8x32.h"
@@ -1071,7 +1073,21 @@ out:
 struct admission_probe {
     struct bladerf *dev;
     bladerf_direction dir;
+    bladerf_sample_rate requested;
+    int release[2];
 };
+
+static void *hold_stream_lock(void *argument)
+{
+    struct admission_probe *probe = argument;
+    struct bladerf_sync *sync = &probe->dev->rate_streams[probe->dir];
+    char byte;
+    MUTEX_LOCK(&sync->lock);
+    REQUIRE(write(probe->release[1], "H", 1) == 1);
+    REQUIRE(read(probe->release[1], &byte, 1) == 1);
+    MUTEX_UNLOCK(&sync->lock);
+    return NULL;
+}
 
 static void *zero_sample_call(void *argument)
 {
@@ -1086,11 +1102,43 @@ static void *zero_sample_call(void *argument)
     return (void *)(intptr_t)status;
 }
 
-static int accept_rate(struct bladerf *dev,
-                       bladerf_channel ch,
-                       bladerf_sample_rate rate,
-                       bladerf_sample_rate *actual)
+static bladerf_sample_rate rfic_rate = 1920000;
+static unsigned int rate_writes;
+
+static int read_probe_clock(struct bladerf *dev, bladerf_channel ch,
+                            bladerf_sample_rate *rate)
 {
+    *rate = rfic_rate;
+    return 0;
+}
+
+static int write_probe_clock(struct bladerf *dev, bladerf_channel ch,
+                             bladerf_sample_rate rate)
+{
+    rfic_rate = rate;
+    ++rate_writes;
+    return 0;
+}
+
+static int read_probe_filters(struct bladerf *dev, bladerf_channel ch,
+                              bladerf_rfic_rxfir *rx, bladerf_rfic_txfir *tx)
+{
+    if (rx) {
+        *rx = BLADERF_RFIC_RXFIR_DEC4;
+    }
+    if (tx) {
+        *tx = BLADERF_RFIC_TXFIR_INT4;
+    }
+    return 0;
+}
+
+static int read_probe_filter_control(struct bladerf *dev, uint16_t address,
+                                     uint64_t *value)
+{
+    REQUIRE(address == AD936X_REG_RX_ENABLE_FILTER_CTRL ||
+            address == AD936X_REG_TX_ENABLE_FILTER_CTRL);
+    /* Both channels, all half-band stages and the 4x FIR are enabled. */
+    *value = UINT64_C(0xdf) << AD936X_SPI_FIRST_BYTE_SHIFT;
     return 0;
 }
 
@@ -1098,7 +1146,7 @@ static void *set_probe_rate(void *argument)
 {
     struct admission_probe *probe = argument;
     return (void *)(intptr_t)bladerf_set_sample_rate(probe->dev, probe->dir,
-                                                     2000000, NULL);
+                                                     probe->requested, NULL);
 }
 
 static void await_admission(struct bladerf_sync *sync, unsigned int *counter)
@@ -1118,39 +1166,51 @@ static void await_admission(struct bladerf_sync *sync, unsigned int *counter)
 static void test_waiting_reconfiguration(struct bladerf *dev)
 {
     struct bladerf2_board_data *bd   = dev->board_data;
+    struct controller_fns controller = rfic_fpga_control;
     const struct backend_fns backend = {
+        .ad9361_spi_read      = read_probe_filter_control,
         .config_gpio_read     = read_zero,
         .config_gpio_write    = accept_format,
+        .read_trigger         = backend_fns_usb_legacy.read_trigger,
         .rffe_control_read    = read_zero,
         .init_stream          = init_idle_stream,
         .deinit_stream        = deinit_idle_stream,
         .submit_stream_buffer = stop_idle_stream,
     };
-    struct board_fns board = *dev->board;
-    board.set_sample_rate  = accept_rate;
-    dev->board             = &board;
+    reset_controllers();
+    controller.get_sample_rate = read_probe_clock;
+    controller.set_sample_rate = write_probe_clock;
+    controller.get_filter      = read_probe_filters;
     dev->backend           = &backend;
     dev->rate_streams      = bd->sync;
     bd->state              = STATE_INITIALIZED;
-    bd->rfic               = &rfic_fpga_control;
+    bd->tuning_mode        = BLADERF_TUNING_MODE_FPGA;
+    bd->rfic               = &controller;
     bd->msg_size           = USB_MSG_SIZE_SS;
     bd->capabilities |= BLADERF_CAP_FPGA_8BIT_SAMPLES;
     enum { rate_only, rejected, same_format, changed_format };
     bool passed = true;
     for (unsigned int dir = BLADERF_RX; dir <= BLADERF_TX; ++dir) {
-        struct admission_probe probe = { dev, dir };
+        bd->sync[dir].admission = &bd->sync_admission[dir];
+        MUTEX_INIT(bd->sync[dir].admission);
+        COND_INIT(&bd->sync[dir].drained);
+    }
+    for (unsigned int dir = BLADERF_RX; dir <= BLADERF_TX; ++dir) {
+        struct admission_probe probe = { .dev = dev, .dir = dir };
         const bladerf_channel_layout layout =
             dir == BLADERF_RX ? BLADERF_RX_X1 : BLADERF_TX_X1;
         struct bladerf_sync *sync = &bd->sync[dir];
-        sync->admission           = &bd->sync_admission[dir];
-        MUTEX_INIT(sync->admission);
-        COND_INIT(&sync->drained);
         REQUIRE(bladerf_sync_config(dev, layout, BLADERF_FORMAT_SC8_Q7, 4, 4096,
                                     1, 1000) == 0);
+        REQUIRE(socketpair(AF_UNIX, SOCK_STREAM, 0, probe.release) == 0);
         for (unsigned int mode = rate_only; mode <= changed_format; ++mode) {
-            pthread_t active, setter, queued;
+            pthread_t holder, active, setter, queued;
             void *result;
-            MUTEX_LOCK(&sync->lock);
+            char byte;
+            const unsigned int writes = rate_writes;
+            probe.requested = rfic_rate == 1920000 ? 2000000 : 1920000;
+            REQUIRE(pthread_create(&holder, NULL, hold_stream_lock, &probe) == 0);
+            REQUIRE(read(probe.release[0], &byte, 1) == 1);
             REQUIRE(pthread_create(&active, NULL, zero_sample_call, &probe) ==
                     0);
             await_admission(sync, &sync->active_calls);
@@ -1163,7 +1223,9 @@ static void test_waiting_reconfiguration(struct bladerf *dev)
             /* Take the device lock as sync_config does, before the setter
              * can reacquire it. The old admitted call can now finish. */
             MUTEX_LOCK(&dev->lock);
-            MUTEX_UNLOCK(&sync->lock);
+            REQUIRE(rate_writes == writes);
+            REQUIRE(write(probe.release[0], "R", 1) == 1);
+            REQUIRE(pthread_join(holder, NULL) == 0);
             REQUIRE(pthread_join(active, &result) == 0 &&
                     (intptr_t)result == 0);
             if (mode != rate_only) {
@@ -1180,16 +1242,24 @@ static void test_waiting_reconfiguration(struct bladerf *dev)
             REQUIRE(pthread_join(setter, &result) == 0 &&
                     (intptr_t)result == 0);
             REQUIRE(pthread_join(queued, &result) == 0);
+            REQUIRE(rate_writes == writes + 1 && rfic_rate == probe.requested);
+            bladerf_sample_rate actual;
+            REQUIRE(bladerf_set_sample_rate(dev, dir, probe.requested,
+                                            &actual) == 0);
+            REQUIRE(actual == probe.requested && rate_writes == writes + 1);
             const int expected = mode >= same_format ? BLADERF_ERR_INVAL : 0;
             printf("dir=%u mode=%u queued=%d expected=%d\n", dir, mode,
                    (int)(intptr_t)result, expected);
             passed &= (intptr_t)result == expected;
             REQUIRE(zero_sample_call(&probe) == NULL);
         }
+        REQUIRE(close(probe.release[0]) == 0 && close(probe.release[1]) == 0);
         REQUIRE(sync_deinit(sync) == 0);
         REQUIRE(perform_format_deconfig(dev, dir) == 0);
-        COND_DESTROY(&sync->drained);
-        MUTEX_DESTROY(sync->admission);
+    }
+    for (unsigned int dir = BLADERF_RX; dir <= BLADERF_TX; ++dir) {
+        COND_DESTROY(&bd->sync[dir].drained);
+        MUTEX_DESTROY(bd->sync[dir].admission);
     }
     REQUIRE(passed);
 }

@@ -2850,10 +2850,10 @@ int CALL_CONV bladerf_get_stream_counters(
  *
  * @note bladeRF2 uses at least 5000 ms for nonzero USB transfer timeouts to
  *       tolerate RFIC reconfiguration. The `timeout_ms` arguments to
- *       bladerf_sync_rx() and bladerf_sync_tx() apply to buffer waits and
- *       waits for a rate change or synchronous stream reconfiguration in the
- *       same direction. If reconfiguration retires the stream while a call
- *       is waiting for admission, that call returns ::BLADERF_ERR_INVAL.
+ *       bladerf_sync_rx() and bladerf_sync_tx() cover buffer waits and waits
+ *       for another synchronous call, a rate change or a reconfiguration in
+ *       the same direction. If reconfiguration retires the stream while a
+ *       call is waiting for admission, that call returns ::BLADERF_ERR_INVAL.
  *
  * @param       dev             Device to configure
  * @param[in]   layout          Stream direction and layout

@@ -229,6 +229,26 @@ struct bladerf_sync {
     struct sync_meta meta;
 };
 
+/* A reserved rate control keeps new calls out while the device lock is
+ * released for a trigger. Return true if device state must be read again. */
+static inline bool sync_wait_for_rate_control(struct bladerf_sync *sync,
+                                              MUTEX *device_lock)
+{
+    MUTEX_LOCK(sync->admission);
+    bool waited = sync->active_calls != 0;
+    if (waited) {
+        MUTEX_UNLOCK(device_lock);
+        do {
+            COND_WAIT(&sync->drained, sync->admission);
+        } while (sync->active_calls);
+    }
+    MUTEX_UNLOCK(sync->admission);
+    if (waited) {
+        MUTEX_LOCK(device_lock);
+    }
+    return waited;
+}
+
 int sync_validate_config(struct bladerf *dev, bladerf_format format,
                          unsigned int num_buffers, unsigned int num_transfers);
 

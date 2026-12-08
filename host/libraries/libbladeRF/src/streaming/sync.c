@@ -697,13 +697,14 @@ static int lock_sync_call(struct bladerf_sync *sync,
 
     if (sync->admission != NULL) {
         MUTEX_LOCK(sync->admission);
-        if (sync->rate_controls || sync->config_state != SYNC_CONFIG_IDLE) {
+        if (sync->active_calls || sync->rate_controls ||
+            sync->config_state != SYNC_CONFIG_IDLE) {
             const uint64_t generation = sync->generation;
             ++sync->waiting_calls;
             while (status == 0 && generation == sync->generation &&
                    (sync->config_state != SYNC_CONFIG_IDLE ||
                     (sync->initialized && !sync->stopping &&
-                     sync->rate_controls))) {
+                     (sync->active_calls || sync->rate_controls)))) {
                 if (deadline == NULL) {
                     status = COND_WAIT(&sync->drained, sync->admission);
                 } else {
@@ -748,7 +749,7 @@ static void unlock_sync_call(struct bladerf_sync *sync)
     if (sync->admission != NULL) {
         MUTEX_LOCK(sync->admission);
         if (--sync->active_calls == 0 &&
-            (sync->stopping || sync->rate_controls)) {
+            (sync->stopping || sync->rate_controls || sync->waiting_calls)) {
             COND_BROADCAST(&sync->drained);
         }
         MUTEX_UNLOCK(sync->admission);
