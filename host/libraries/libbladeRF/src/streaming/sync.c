@@ -1602,6 +1602,24 @@ int sync_tx(struct bladerf_sync *s,
 
                         s->meta.curr_msg_off = 0;
 
+                        if (op.zero_pad && s->meta.msg_num == 0 &&
+                            s->meta.buffer_ends_in_zeros) {
+                            const uint64_t msg_ticks =
+                                s->meta.samples_per_msg / s->meta.samples_per_ts;
+                            const uint64_t buffer_ticks =
+                                msg_ticks * s->meta.msg_per_buf;
+                            const uint64_t gap =
+                                user_meta->timestamp - s->meta.curr_timestamp;
+
+                            /* Skip whole-buffer gaps. Start with a silent GPIF
+                             * message so FIFO prefetch cannot expose payload
+                             * while waiting for the scheduled timestamp. */
+                            if (gap >= buffer_ticks + msg_ticks) {
+                                s->meta.curr_timestamp =
+                                    user_meta->timestamp - msg_ticks;
+                                s->meta.now = false;
+                            }
+                        }
                         if (s->meta.now) {
                             // fifo_reader.vhd defines "constant META_NOW" as all 1's
                             // fifo_reader.vhd also subtracts 1 from the timestamp it receives
@@ -1725,16 +1743,17 @@ int sync_tx(struct bladerf_sync *s,
                         if (s->meta.msg_num >= s->meta.msg_per_buf) {
                             assert(s->meta.msg_num == s->meta.msg_per_buf);
 
+                            /* The LMS6002D holds its last DAC level unless
+                             * each channel ends with three zero frames. */
+                            static const uint32_t zeros[3][2] = { { 0 } };
+                            const size_t tail_bytes =
+                                samples2bytes(s, 3 * s->meta.samples_per_ts);
+                            const uint8_t *end =
+                                s->meta.curr_msg + s->meta.msg_size;
+                            s->meta.buffer_ends_in_zeros =
+                                memcmp(end - tail_bytes, zeros, tail_bytes) == 0;
                             if (op.flush && samples_written == num_samples) {
-                                /* The LMS6002D holds its last DAC level unless
-                                 * each channel ends with three zero frames. */
-                                static const uint32_t zeros[3][2] = { { 0 } };
-                                const size_t tail_bytes =
-                                    samples2bytes(s, 3 * s->meta.samples_per_ts);
-                                const uint8_t *end =
-                                    s->meta.curr_msg + s->meta.msg_size;
-                                op.flush = memcmp(end - tail_bytes, zeros,
-                                                  tail_bytes) != 0;
+                                op.flush = !s->meta.buffer_ends_in_zeros;
                             }
 
                             /* Submit buffer of samples for transmission */

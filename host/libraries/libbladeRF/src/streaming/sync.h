@@ -197,6 +197,7 @@ struct sync_meta {
         struct {
             bool in_burst;
             bool now;
+            bool buffer_ends_in_zeros;
             uint64_t burst_start;
         };
     };

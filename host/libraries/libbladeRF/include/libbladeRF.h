@@ -2509,8 +2509,8 @@ const char * CALL_CONV bladerf_format_to_string(bladerf_format format);
  * Use this flag within a burst (i.e., between the use of
  * ::BLADERF_META_FLAG_TX_BURST_START and ::BLADERF_META_FLAG_TX_BURST_END) to
  * specify that bladerf_sync_tx() should read the bladerf_metadata::timestamp
- * field and zero-pad samples up to the specified timestamp. The provided
- * samples will then be transmitted at that timestamp.
+ * field and transmit the provided samples at that timestamp. libbladeRF sends
+ * zeros for short gaps and schedules a new buffer on the FPGA for long gaps.
  *
  * Use this flag when potentially flushing an entire buffer via the
  * ::BLADERF_META_FLAG_TX_BURST_END would yield an unacceptably large gap in the
