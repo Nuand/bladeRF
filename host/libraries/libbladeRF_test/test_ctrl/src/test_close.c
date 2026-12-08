@@ -162,9 +162,76 @@ static void LIBUSB_CALL close_context(libusb_context *context)
     ++exited;
 }
 
+static struct bladerf_sync *closing_sync;
+static _Thread_local int admission_role;
+static MUTEX admission_progress = PTHREAD_MUTEX_INITIALIZER;
+static COND admission_changed   = PTHREAD_COND_INITIALIZER;
+static unsigned int waiting_roles;
+static bool caller_woke;
+
+int __real_pthread_cond_wait(COND *cond, MUTEX *mutex);
+int __wrap_pthread_cond_wait(COND *cond, MUTEX *mutex)
+{
+    if (admission_role == 0) {
+        return __real_pthread_cond_wait(cond, mutex);
+    }
+    MUTEX_LOCK(&admission_progress);
+    waiting_roles |= admission_role;
+    COND_SIGNAL(&admission_changed);
+    MUTEX_UNLOCK(&admission_progress);
+    int status = __real_pthread_cond_wait(cond, mutex);
+    if (admission_role == 2) {
+        caller_woke = true;
+    }
+    return status;
+}
+
+static void *closing_rate_call(void *argument)
+{
+    admission_role = 1;
+    return (void *)(intptr_t)bladerf_set_sample_rate(
+        argument, BLADERF_CHANNEL_RX(0), 10000000, NULL);
+}
+
+static void *closing_sync_call(void *argument)
+{
+    int16_t samples[2] = { 0 };
+    admission_role     = 2;
+    return (void *)(intptr_t)bladerf_sync_rx(argument, samples, 1, NULL, 0);
+}
+
+static int closing_set_rate(struct bladerf *dev,
+                            bladerf_channel ch,
+                            bladerf_sample_rate rate,
+                            bladerf_sample_rate *actual)
+{
+    return 0;
+}
+
+static int inspect_closing_admission(struct bladerf *dev)
+{
+    MUTEX_LOCK(closing_sync->admission);
+    if (closing_sync->rate_controls != 0 || !caller_woke) {
+        fprintf(stderr,
+                "Close started teardown with %u pending rate controls "
+                "and sync caller wake=%d\n",
+                closing_sync->rate_controls, caller_woke);
+        _exit(EXIT_FAILURE);
+    }
+    MUTEX_UNLOCK(closing_sync->admission);
+    return 0;
+}
+
+static void closed_backend(struct bladerf *dev) {}
+
 void __wrap_sync_deinit(struct bladerf_sync *sync)
 {
     ++deinitialized;
+    if (closing_sync != NULL && sync == closing_sync) {
+        sync->initialized  = false;
+        sync->active_calls = 0;
+        COND_BROADCAST(&sync->drained);
+    }
 }
 
 int __real_gpio_set_value(struct gpio_device *gpio, int32_t number, bool value);
@@ -323,6 +390,51 @@ static int flash_test_control(void *driver, usb_target target, usb_request type,
 
 int main(int argc, char **argv)
 {
+    if (argc == 2 && strcmp(argv[1], "--close-rate-admission") == 0) {
+        const struct board_fns board = { .close           = bladerf2_close,
+                                         .sync_rx         = bladerf2_sync_rx,
+                                         .set_sample_rate = closing_set_rate };
+        const struct backend_fns backend = { .is_fpga_configured =
+                                                 inspect_closing_admission,
+                                             .close = closed_backend };
+        struct bladerf *dev              = calloc(1, sizeof(*dev));
+        struct bladerf2_board_data *data = calloc(1, sizeof(*data));
+        THREAD setter, receiver;
+        void *rate_status, *rx_status;
+        alarm(8);
+        dev->board        = &board;
+        dev->backend      = &backend;
+        dev->board_data   = data;
+        dev->rate_streams = data->sync;
+        data->state       = STATE_INITIALIZED;
+        MUTEX_INIT(&dev->lock);
+        for (int dir = BLADERF_RX; dir <= BLADERF_TX; ++dir) {
+            data->sync[dir].admission = &data->sync_admission[dir];
+            MUTEX_INIT(data->sync[dir].admission);
+            COND_INIT(&data->sync[dir].drained);
+        }
+        closing_sync               = &data->sync[BLADERF_RX];
+        closing_sync->initialized  = true;
+        closing_sync->active_calls = 1;
+        MUTEX_LOCK(&admission_progress);
+        if (THREAD_CREATE(&setter, closing_rate_call, dev) != 0) {
+            return EXIT_FAILURE;
+        }
+        while (!(waiting_roles & 1)) {
+            COND_WAIT(&admission_changed, &admission_progress);
+        }
+        if (THREAD_CREATE(&receiver, closing_sync_call, dev) != 0) {
+            return EXIT_FAILURE;
+        }
+        while (!(waiting_roles & 2)) {
+            COND_WAIT(&admission_changed, &admission_progress);
+        }
+        MUTEX_UNLOCK(&admission_progress);
+        bladerf_close(dev);
+        THREAD_JOIN(setter, &rate_status);
+        THREAD_JOIN(receiver, &rx_status);
+        return rate_status != NULL || (intptr_t)rx_status != BLADERF_ERR_INVAL;
+    }
     if (argc == 2 && (strcmp(argv[1], "--flash-errors") == 0 ||
                       strcmp(argv[1], "--flash-read-range") == 0 ||
                       strcmp(argv[1], "--flash-write-range") == 0)) {

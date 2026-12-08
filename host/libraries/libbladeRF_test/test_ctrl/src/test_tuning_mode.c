@@ -129,10 +129,17 @@ static int get_rate(struct bladerf *dev, bladerf_channel ch,
     return rate_error;
 }
 
+static pthread_barrier_t rate_write_started;
+static bool hold_rate_write;
+
 static int set_rate(struct bladerf *dev, bladerf_channel ch,
                     bladerf_sample_rate rate)
 {
     ++rate_writes;
+    if (hold_rate_write) {
+        pthread_barrier_wait(&rate_write_started);
+        usleep(300000);
+    }
     if (apply_rate) {
         raw_rate = rate;
         return 0;
@@ -197,24 +204,20 @@ struct stream_probe {
     int rx_status, tx_status;
 };
 
-int sync_rx(struct bladerf_sync *sync, void *samples, unsigned int count,
-             struct bladerf_metadata *metadata, unsigned int timeout_ms)
+static void *change_rate(void *argument)
 {
-    return 0;
-}
-
-int sync_tx(struct bladerf_sync *sync, void const *samples, unsigned int count,
-             struct bladerf_metadata *metadata, unsigned int timeout_ms)
-{
-    return 0;
+    struct bladerf_sync *sync = argument;
+    int status = bladerf_set_sample_rate(sync->dev, sync->stream_config.layout,
+                                         20000000, NULL);
+    return (void *)(intptr_t)status;
 }
 
 static void *probe_streams(void *argument)
 {
     struct stream_probe *probe = argument;
     int16_t samples[2] = { 0 };
-    probe->rx_status = bladerf2_sync_rx(probe->dev, samples, 1, NULL, 1000);
-    probe->tx_status = bladerf2_sync_tx(probe->dev, samples, 1, NULL, 1000);
+    probe->rx_status = bladerf2_sync_rx(probe->dev, samples, 0, NULL, 1000);
+    probe->tx_status = bladerf2_sync_tx(probe->dev, samples, 0, NULL, 1000);
     MUTEX_LOCK(&probe->lock);
     probe->done = true;
     COND_SIGNAL(&probe->complete);
@@ -245,15 +248,17 @@ static int unavailable_frequency(struct bladerf *dev,
 int main(int argc, char **argv)
 {
     const struct board_fns board = {
-        .set_tuning_mode = bladerf2_set_tuning_mode,
-        .get_loopback_modes = bladerf2_get_loopback_modes,
-        .get_correction = bladerf2_get_correction,
-        .set_correction = bladerf2_set_correction,
-        .set_sample_rate = bladerf2_set_sample_rate,
+        .sync_tx                  = bladerf2_sync_tx,
+        .sync_rx                  = bladerf2_sync_rx,
+        .set_tuning_mode          = bladerf2_set_tuning_mode,
+        .get_loopback_modes       = bladerf2_get_loopback_modes,
+        .get_correction           = bladerf2_get_correction,
+        .set_correction           = bladerf2_set_correction,
+        .set_sample_rate          = bladerf2_set_sample_rate,
         .set_rational_sample_rate = bladerf2_set_rational_sample_rate,
-        .get_sample_rate = bladerf2_get_sample_rate,
-        .get_sample_rate_range = bladerf2_get_sample_rate_range,
-        .get_quick_tune = bladerf2_get_quick_tune,
+        .get_sample_rate          = bladerf2_get_sample_rate,
+        .get_sample_rate_range    = bladerf2_get_sample_rate_range,
+        .get_quick_tune           = bladerf2_get_quick_tune,
     };
     const struct backend_fns backend = {
         .rffe_control_read = read_route,
@@ -702,15 +707,100 @@ int main(int argc, char **argv)
         MUTEX_DESTROY(&dev.lock);
         return failures != 0;
     }
+    if (argc == 2 && strcmp(argv[1], "--rate-admission-deadline") == 0) {
+        const unsigned int timeouts[] = { 40, 500, 0 };
+        struct sync_worker worker     = { .state = SYNC_WORKER_STATE_RUNNING };
+        int16_t samples[2]            = { 0 };
+        data.rfic                     = &rfic_host_control;
+        dev.rate_streams              = data.sync;
+        raw_rate                      = 10000000;
+        applied_filters               = 0xff;
+        hold_rate_write               = true;
+        alarm(10);
+        pthread_barrier_init(&rate_write_started, NULL, 2);
+        MUTEX_INIT(&worker.state_lock);
+        for (int dir = BLADERF_RX; dir <= BLADERF_TX; ++dir) {
+            struct bladerf_sync *sync = &data.sync[dir];
+            sync_buffer_status buffer;
+            int16_t storage[4]                     = { 0 };
+            void *buffers[]                        = { storage };
+            sync->dev                              = &dev;
+            sync->admission                        = &data.sync_admission[dir];
+            sync->initialized                      = true;
+            sync->stream_config.layout             = dir;
+            sync->stream_config.bytes_per_sample   = sizeof(samples);
+            sync->stream_config.samples_per_buffer = 2;
+            sync->buf_mgmt.buffers                 = buffers;
+            sync->buf_mgmt.num_buffers             = ARRAY_SIZE(buffers);
+            sync->meta.samples_per_ts              = 1;
+            sync->buf_mgmt.status                  = &buffer;
+            sync->worker                           = &worker;
+            MUTEX_INIT(sync->admission);
+            COND_INIT(&sync->drained);
+            MUTEX_INIT(&sync->lock);
+            MUTEX_INIT(&sync->buf_mgmt.lock);
+            COND_INIT(&sync->buf_mgmt.buf_ready);
+            for (size_t i = 0; i < ARRAY_SIZE(timeouts); ++i) {
+                struct timespec start, end;
+                THREAD setter;
+                void *result;
+                const unsigned int timeout = timeouts[i];
+                buffer                     = SYNC_BUFFER_IN_FLIGHT;
+                sync->state                = SYNC_STATE_WAIT_FOR_BUFFER;
+                if (timeout != 500) {
+                    sync->state = SYNC_STATE_BUFFER_READY;
+                }
+                if (THREAD_CREATE(&setter, change_rate, sync) != 0) {
+                    return EXIT_FAILURE;
+                }
+                pthread_barrier_wait(&rate_write_started);
+                clock_gettime(CLOCK_MONOTONIC, &start);
+                int status;
+                if (dir == BLADERF_RX) {
+                    status = bladerf_sync_rx(&dev, samples, 1, NULL, timeout);
+                } else {
+                    status = bladerf_sync_tx(&dev, samples, 1, NULL, timeout);
+                }
+                clock_gettime(CLOCK_MONOTONIC, &end);
+                THREAD_JOIN(setter, &result);
+                int64_t elapsed = (end.tv_sec - start.tv_sec) * INT64_C(1000) +
+                                  (end.tv_nsec - start.tv_nsec) / 1000000;
+                bool valid = status == BLADERF_ERR_TIMEOUT &&
+                             elapsed >= timeout - 2 && elapsed < timeout + 150;
+                if (timeout == 0) {
+                    valid = status == 0 && elapsed >= 150;
+                }
+                printf("dir=%d timeout=%u status=%d elapsed=%" PRId64 " ms\n",
+                       dir, timeout, status, elapsed);
+                failures +=
+                    !valid || (intptr_t)result != BLADERF_ERR_UNEXPECTED;
+            }
+            COND_DESTROY(&sync->buf_mgmt.buf_ready);
+            MUTEX_DESTROY(&sync->buf_mgmt.lock);
+            MUTEX_DESTROY(&sync->lock);
+            COND_DESTROY(&sync->drained);
+            MUTEX_DESTROY(sync->admission);
+        }
+        MUTEX_DESTROY(&worker.state_lock);
+        pthread_barrier_destroy(&rate_write_started);
+        MUTEX_DESTROY(&dev.lock);
+        return failures != 0;
+    }
     if (argc == 2 && strcmp(argv[1], "--stream-admission") == 0) {
         struct stream_probe probe = { .dev = &dev };
         THREAD thread;
         int wait_status = 0;
-        data.sync[BLADERF_RX].initialized = true;
-        data.sync[BLADERF_TX].initialized = true;
+        for (int dir = BLADERF_RX; dir <= BLADERF_TX; ++dir) {
+            data.sync[dir].initialized         = true;
+            data.sync[dir].meta.samples_per_ts = 1;
+            MUTEX_INIT(&data.sync[dir].lock);
+        }
 #ifdef BLADERF_TEST_STREAM_ADMISSION
-        MUTEX_INIT(&data.sync_admission[BLADERF_RX]);
-        MUTEX_INIT(&data.sync_admission[BLADERF_TX]);
+        for (int dir = BLADERF_RX; dir <= BLADERF_TX; ++dir) {
+            data.sync[dir].admission = &data.sync_admission[dir];
+            MUTEX_INIT(data.sync[dir].admission);
+            COND_INIT(&data.sync[dir].drained);
+        }
 #endif
         MUTEX_INIT(&probe.lock);
         COND_INIT(&probe.complete);
@@ -733,9 +823,13 @@ int main(int argc, char **argv)
         }
         pthread_cond_destroy(&probe.complete);
         MUTEX_DESTROY(&probe.lock);
+        MUTEX_DESTROY(&data.sync[BLADERF_RX].lock);
+        MUTEX_DESTROY(&data.sync[BLADERF_TX].lock);
 #ifdef BLADERF_TEST_STREAM_ADMISSION
-        MUTEX_DESTROY(&data.sync_admission[BLADERF_RX]);
-        MUTEX_DESTROY(&data.sync_admission[BLADERF_TX]);
+        for (int dir = BLADERF_RX; dir <= BLADERF_TX; ++dir) {
+            COND_DESTROY(&data.sync[dir].drained);
+            MUTEX_DESTROY(data.sync[dir].admission);
+        }
 #endif
         MUTEX_DESTROY(&dev.lock);
         if (failures != 0) {

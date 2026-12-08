@@ -143,7 +143,7 @@ if(BUILD_AD936X)
             target_link_libraries(libbladeRF_test_close
                 bladerf_test_cleanup ad936x ${LIBUSB_LIBRARIES}
                 ${CMAKE_THREAD_LIBS_INIT}
-                "-Wl,--wrap=gpio_set_value,--wrap=sync_deinit")
+                "-Wl,--wrap=gpio_set_value,--wrap=sync_deinit,--wrap=pthread_cond_wait")
             set_target_properties(libbladeRF_test_close PROPERTIES
                 LINK_FLAGS "-Wl,--gc-sections")
         endif()
@@ -175,6 +175,10 @@ if(BUILD_AD936X)
         target_compile_definitions(libbladeRF_test_tuning_mode PRIVATE
             BLADERF_TEST_STREAM_ADMISSION)
         target_sources(libbladeRF_test_tuning_mode PRIVATE
+            ${libbladeRF_SOURCE_DIR}/src/streaming/sync.c
+            ${libbladeRF_SOURCE_DIR}/src/streaming/sync_worker.c
+            ${libbladeRF_SOURCE_DIR}/src/streaming/async.c
+            ${libbladeRF_SOURCE_DIR}/src/helpers/timeout.c
             ${BLADERF_FPGA_COMMON_SOURCE_DIR}/ad936x_params.c
             ${BLADERF_FPGA_COMMON_SOURCE_DIR}/bladerf2_common.c
             ${BLADERF_HOST_COMMON_SOURCE_DIR}/range.c)
