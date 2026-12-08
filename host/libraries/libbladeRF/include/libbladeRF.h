@@ -2392,6 +2392,9 @@ const char * CALL_CONV bladerf_format_to_string(bladerf_format format);
  */
 #define BLADERF_META_STATUS_UNDERRUN (1 << 1)
 
+/** An RX hardware sample-buffer underflow was reported by the FPGA. */
+#define BLADERF_META_STATUS_RX_HW_UNDERFLOW (1 << 2)
+
 /*
  * Metadata flags
  *
@@ -2481,8 +2484,8 @@ const char * CALL_CONV bladerf_format_to_string(bladerf_format format);
 #define BLADERF_META_FLAG_RX_NOW (1 << 31)
 
 /**
- * This flag is asserted in bladerf_metadata.status by the hardware when an
- * underflow is detected in the sample buffering system on the device.
+ * Raw RX message flag for a device sample-buffer underflow. bladerf_sync_rx()
+ * translates this to ::BLADERF_META_STATUS_RX_HW_UNDERFLOW in metadata.status.
  */
 #define BLADERF_META_FLAG_RX_HW_UNDERFLOW (1 << 0)
 
@@ -2531,7 +2534,8 @@ struct bladerf_metadata {
      * calls will write this field.
      *
      * Possible status flags include ::BLADERF_META_STATUS_OVERRUN and
-     * ::BLADERF_META_STATUS_UNDERRUN.
+     * ::BLADERF_META_STATUS_UNDERRUN and
+     * ::BLADERF_META_STATUS_RX_HW_UNDERFLOW.
      */
     uint32_t status;
 

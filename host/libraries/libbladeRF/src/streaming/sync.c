@@ -713,9 +713,11 @@ int sync_rx(struct bladerf_sync *s, void *samples, unsigned num_samples,
                             metadata_get_flags(s->meta.curr_msg);
 
                         user_meta->status |= s->meta.msg_flags &
-                           (BLADERF_META_FLAG_RX_HW_UNDERFLOW |
-                              BLADERF_META_FLAG_RX_HW_MINIEXP1 |
+                           (BLADERF_META_FLAG_RX_HW_MINIEXP1 |
                               BLADERF_META_FLAG_RX_HW_MINIEXP2);
+                        if (s->meta.msg_flags & BLADERF_META_FLAG_RX_HW_UNDERFLOW) {
+                            user_meta->status |= BLADERF_META_STATUS_RX_HW_UNDERFLOW;
+                        }
 
                         s->meta.curr_msg_off = 0;
 
