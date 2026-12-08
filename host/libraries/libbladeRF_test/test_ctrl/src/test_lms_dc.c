@@ -25,6 +25,7 @@
 
 #include "backend/backend.h"
 #include "board/board.h"
+#include "board/bladerf1/calibration.h"
 #include "lms.h"
 
 static uint8_t registers[256];
@@ -43,8 +44,74 @@ static int lms_write(struct bladerf *dev, uint8_t address, uint8_t value)
     return 0;
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
+    if (argc == 2 && strcmp(argv[1], "--calibration") == 0) {
+        struct dc_cal_entry entries[] = {
+            { 300000000, -128, 96, -64, 48, 32, -24, 16, -12 },
+            { 301000000, -128, 96, -64, 48, 32, -24, 16, -12 },
+            { 302000000, 100, -60, 50, -30, -25, 15, -10, 6 },
+            { 303000000, 100, -60, 50, -30, -25, 15, -10, 6 },
+        };
+        const struct dc_cal_entry expected[] = {
+            { 299000000, -128, 96, -64, 48, 32, -24, 16, -12 },
+            { 300000000, -128, 96, -64, 48, 32, -24, 16, -12 },
+            { 300500000, -128, 96, -64, 48, 32, -24, 16, -12 },
+            { 301500000, -14, 18, -7, 9, 3, -4, 3, -3 },
+            { 301750000, 43, -21, 21, -10, -10, 5, -3, 1 },
+            { 302000000, 100, -60, 50, -30, -25, 15, -10, 6 },
+            { 302500000, 100, -60, 50, -30, -25, 15, -10, 6 },
+            { 304000000, 100, -60, 50, -30, -25, 15, -10, 6 },
+        };
+        struct dc_cal_tbl tbl = {
+            .version = 2,
+            .n_entries = ARRAY_SIZE(entries),
+            .entries = entries,
+        };
+        unsigned int failures = 0;
+        for (size_t n = ARRAY_SIZE(entries); n != 0; n /= 4) {
+            tbl.n_entries = n;
+            for (tbl.curr_idx = 0; tbl.curr_idx < n; ++tbl.curr_idx) {
+                for (size_t i = 0; i < ARRAY_SIZE(expected); ++i) {
+                    struct dc_cal_entry actual = { .freq = 0 };
+                    const struct dc_cal_entry *want = &expected[i];
+                    if (n == 1) {
+                        want = &entries[0];
+                    }
+                    dc_cal_tbl_entry(&tbl, expected[i].freq, &actual);
+#define CHECK_FIELD(field)                                                   \
+    if (actual.field != want->field) {                                       \
+        fprintf(stderr, "%u Hz %s: got %d, expected %d\n",                    \
+                expected[i].freq, #field, actual.field, want->field);         \
+        ++failures;                                                         \
+    }
+                    CHECK_FIELD(dc_i);
+                    CHECK_FIELD(dc_q);
+                    CHECK_FIELD(max_dc_i);
+                    CHECK_FIELD(max_dc_q);
+                    CHECK_FIELD(mid_dc_i);
+                    CHECK_FIELD(mid_dc_q);
+                    CHECK_FIELD(min_dc_i);
+                    CHECK_FIELD(min_dc_q);
+#undef CHECK_FIELD
+                }
+            }
+        }
+        entries[0].freq = 3800000000U;
+        entries[1].freq = 3800000002U;
+        entries[0].dc_i = INT16_MIN;
+        entries[1].dc_i = INT16_MAX;
+        tbl.n_entries = 2;
+        tbl.curr_idx = 0;
+        struct dc_cal_entry actual = { .freq = 0 };
+        dc_cal_tbl_entry(&tbl, 3800000001U, &actual);
+        if (actual.dc_i != 0) {
+            fprintf(stderr, "High-frequency midpoint: got %d, expected 0\n",
+                    actual.dc_i);
+            ++failures;
+        }
+        return failures != 0;
+    }
     static const struct backend_fns backend = {
         .lms_read = lms_read,
         .lms_write = lms_write,

@@ -76,9 +76,11 @@ endif()
 
 if(UNIX AND NOT APPLE)
     add_executable(libbladeRF_test_lms_dc
-        src/test_lms_dc.c ${BLADERF_FPGA_COMMON_SOURCE_DIR}/lms.c)
+        src/test_lms_dc.c ${BLADERF_FPGA_COMMON_SOURCE_DIR}/lms.c
+        ${libbladeRF_SOURCE_DIR}/src/board/bladerf1/calibration.c)
     target_include_directories(libbladeRF_test_lms_dc PRIVATE
         ${libbladeRF_SOURCE_DIR}/src
+        ${libbladeRF_BINARY_DIR}/src
         ${BLADERF_FW_COMMON_INCLUDE_DIR}
         ${BLADERF_FPGA_COMMON_INCLUDE_DIR})
     target_compile_options(libbladeRF_test_lms_dc PRIVATE
@@ -88,6 +90,32 @@ if(UNIX AND NOT APPLE)
 endif()
 
 if(BUILD_AD936X)
+    if(UNIX AND NOT APPLE)
+        foreach(fixture rfic_queue tuning_mode)
+            add_executable(libbladeRF_test_${fixture}
+                src/test_${fixture}.c ${BLADERF_HOST_COMMON_SOURCE_DIR}/log.c
+                ${BLADERF_HOST_COMMON_SOURCE_DIR}/conversions.c
+                ${libbladeRF_SOURCE_DIR}/src/bladerf.c
+                ${libbladeRF_SOURCE_DIR}/src/board/bladerf2/common.c)
+            target_include_directories(libbladeRF_test_${fixture} PRIVATE
+                $<TARGET_PROPERTY:ad936x,INCLUDE_DIRECTORIES>
+                ${libbladeRF_SOURCE_DIR}/src
+                ${libbladeRF_BINARY_DIR}/src
+                ${BLADERF_FW_COMMON_INCLUDE_DIR}
+                ${BLADERF_FPGA_COMMON_INCLUDE_DIR}
+                ${LIBUSB_INCLUDE_DIRS})
+            target_compile_options(libbladeRF_test_${fixture} PRIVATE
+                -ffunction-sections -fdata-sections)
+            target_compile_definitions(libbladeRF_test_${fixture} PRIVATE
+                LOGGING_ENABLED=1)
+            target_link_libraries(libbladeRF_test_${fixture}
+                ${CMAKE_THREAD_LIBS_INIT})
+            set_target_properties(libbladeRF_test_${fixture} PROPERTIES
+                LINK_FLAGS "-Wl,--gc-sections")
+        endforeach()
+        target_sources(libbladeRF_test_tuning_mode PRIVATE
+            ${BLADERF_FPGA_COMMON_SOURCE_DIR}/ad936x_params.c)
+    endif()
     add_executable(libbladeRF_test_rfic_port
         src/test_rfic_port.c
         ${BLADERF_FPGA_COMMON_SOURCE_DIR}/ad936x_helpers.c

@@ -37,7 +37,11 @@ add_executable(libbladeRF_test_sync ${SRC})
 target_link_libraries(libbladeRF_test_sync ${TEST_SYNC_LIBS})
 
 if(UNIX AND NOT APPLE)
-    add_executable(libbladeRF_test_sync_ts_remaining src/test_ts_remaining.c)
+    add_executable(libbladeRF_test_sync_ts_remaining src/test_ts_remaining.c
+        ${BLADERF_HOST_COMMON_SOURCE_DIR}/log.c
+        ${BLADERF_HOST_COMMON_SOURCE_DIR}/conversions.c)
+    target_link_libraries(libbladeRF_test_sync_ts_remaining
+        ${CMAKE_THREAD_LIBS_INIT})
     target_include_directories(libbladeRF_test_sync_ts_remaining PRIVATE
         ${libbladeRF_SOURCE_DIR}/src
         ${libbladeRF_BINARY_DIR}/src

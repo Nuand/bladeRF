@@ -1631,6 +1631,71 @@ TEST_F(hil, scheduled_bursts) {
     }
 }
 
+TEST_F(hil, DISABLED_signed_rx_gain) {
+    for (auto *device : devices) {
+        for (auto mode : {BLADERF_TUNING_MODE_HOST, BLADERF_TUNING_MODE_FPGA}) {
+            ASSERT_EQ(0, bladerf_set_tuning_mode(device, mode));
+            configure(device, 5000000);
+            ASSERT_FALSE(HasFatalFailure());
+            for (int lane = 0; lane < 2; ++lane) {
+                const auto channel = BLADERF_CHANNEL_RX(lane);
+                ASSERT_EQ(0, bladerf_set_frequency(device, channel, 5000000000ULL));
+                ASSERT_EQ(0, bladerf_enable_module(device, channel, true));
+                for (int expected : {-12, -6, 0, 12}) {
+                    ASSERT_EQ(0, bladerf_set_gain(device, channel, expected));
+                    int actual = 0;
+                    ASSERT_EQ(0, bladerf_get_gain(device, channel, &actual));
+                    EXPECT_EQ(expected, actual) << "channel=" << lane;
+                }
+                ASSERT_EQ(0, bladerf_enable_module(device, channel, false));
+            }
+        }
+    }
+}
+
+TEST_F(hil, DISABLED_tx_metadata_flags) {
+    std::array<int16_t, 8192> zeros{};
+    for (auto *device : devices) {
+        for (const auto format : {BLADERF_FORMAT_SC16_Q11_META,
+                                  BLADERF_FORMAT_SC8_Q7_META}) {
+            for (const auto layout : {BLADERF_TX_X1, BLADERF_TX_X2}) {
+                SCOPED_TRACE("format=" + std::to_string(format) +
+                             " layout=" + std::to_string(layout));
+                ASSERT_EQ(0, bladerf_sync_config(device, layout, format,
+                                                 16, 8192, 8, 3000));
+                ASSERT_EQ(0, bladerf_enable_module(device,
+                             BLADERF_CHANNEL_TX(0), true));
+                if (layout == BLADERF_TX_X2) {
+                    ASSERT_EQ(0, bladerf_enable_module(device,
+                                 BLADERF_CHANNEL_TX(1), true));
+                }
+                EXPECT_EQ(BLADERF_ERR_INVAL, bladerf_sync_tx(
+                              device, zeros.data(), 0, nullptr, 3000));
+                bladerf_metadata meta{};
+                meta.flags = BLADERF_META_FLAG_TX_NOW;
+                EXPECT_EQ(BLADERF_ERR_INVAL, bladerf_sync_tx(
+                              device, zeros.data(), 0, &meta, 3000));
+                meta.flags = BLADERF_META_FLAG_TX_BURST_END;
+                EXPECT_EQ(BLADERF_ERR_INVAL, bladerf_sync_tx(
+                              device, zeros.data(), 0, &meta, 3000));
+                for (unsigned repeat = 0; repeat < 2; ++repeat) {
+                    meta.flags = BLADERF_META_FLAG_TX_NOW |
+                                 BLADERF_META_FLAG_TX_BURST_START |
+                                 BLADERF_META_FLAG_TX_BURST_END;
+                    EXPECT_EQ(0, bladerf_sync_tx(device, zeros.data(), 4096,
+                                                 &meta, 3000));
+                }
+                ASSERT_EQ(0, bladerf_enable_module(device,
+                             BLADERF_CHANNEL_TX(0), false));
+                if (layout == BLADERF_TX_X2) {
+                    ASSERT_EQ(0, bladerf_enable_module(device,
+                                 BLADERF_CHANNEL_TX(1), false));
+                }
+            }
+        }
+    }
+}
+
 TEST_F(hil, stream_reuse) {
     std::array<int16_t, 8192> zeros{};
     for (auto *device : devices) {
