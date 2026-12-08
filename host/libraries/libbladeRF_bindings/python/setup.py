@@ -34,7 +34,7 @@ setup(
     ],
     keywords='bladerf sdr cffi radio libbladerf',
     packages=find_packages(include=['bladerf*']),
-    install_requires=['cffi>=1.12'],
+    install_requires=['cffi>=1.12', 'aenum>=3.1.17; python_version < "3.6"'],
     extras_require={'numpy': ['numpy']},
     entry_points={
         'console_scripts': [

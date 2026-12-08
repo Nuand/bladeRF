@@ -30,6 +30,11 @@ from sys import platform
 from threading import RLock
 from time import monotonic
 
+try:
+    from enum import IntFlag
+except ImportError:
+    from aenum import IntFlag
+
 from ._cdef import header
 
 ffi = cffi.FFI()
@@ -320,7 +325,7 @@ def allocate_buffer(num_samples, fmt=Format.SC16_Q11):
     return bytearray(sample_buffer_size(num_samples, fmt))
 
 
-class MetadataFlags(enum.IntFlag):
+class MetadataFlags(IntFlag):
     NONE = 0
     TX_BURST_START = 1 << 0
     TX_BURST_END = 1 << 1
@@ -329,7 +334,7 @@ class MetadataFlags(enum.IntFlag):
     RX_NOW = 1 << 31
 
 
-class MetadataStatus(enum.IntFlag):
+class MetadataStatus(IntFlag):
     NONE = 0
     OVERRUN = 1 << 0
     UNDERRUN = 1 << 1
