@@ -23,6 +23,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from array import array
 from email.parser import Parser
 from pathlib import Path
 from unittest import mock
@@ -329,6 +330,64 @@ class GainCalibrationTest(unittest.TestCase):
 
 
 class StreamHelperTest(unittest.TestCase):
+    def interleave_geometry(self):
+        layout = _bladerf.ChannelLayout.RX_X2
+        fmt = _bladerf.Format.SC16_Q11
+        buffer = bytearray(32)
+        cases = (
+            (layout, fmt, 10, buffer),
+            (layout, fmt, 3, buffer),
+            (_bladerf.ChannelLayout.TX_X1, _bladerf.Format.SC8_Q7_META, 7, buffer),
+            (layout, _bladerf.Format.SC16_Q11_META, 2, buffer),
+            (layout, fmt, -1, buffer),
+            (layout, fmt, 1 << (8 * _bladerf.ffi.sizeof("unsigned int")), buffer),
+            (layout, fmt, 2.5, buffer),
+            (99, fmt, 2, buffer),
+            (layout, 99, 2, buffer),
+            (layout, fmt, 2, bytes(buffer)),
+            (layout, fmt, 2, memoryview(buffer)[::2]),
+        )
+        device = _device()
+        with mock.patch.object(_bladerf, "libbladeRF") as lib:
+            for name in ("interleave_stream_buffer", "deinterleave_stream_buffer"):
+                dispatch = getattr(lib, "bladerf_" + name)
+                dispatch.return_value = 0
+                for case in cases:
+                    with self.subTest(operation=name, geometry=case[:3]):
+                        with self.assertRaises((TypeError, ValueError, OverflowError,
+                                                BufferError)):
+                            getattr(device, name)(*case)
+                with self.subTest(operation=name, dispatch="rejected"):
+                    dispatch.assert_not_called()
+
+    def interleave_roundtrip(self):
+        device = _device()
+        metadata = (_bladerf.Format.SC16_Q11_META, _bladerf.Format.SC8_Q7_META,
+                    _bladerf.Format.PACKET_META)
+        for fmt in _bladerf.Format:
+            width = _bladerf.sample_buffer_size(1, fmt)
+            header = bytes(range(16)) if fmt in metadata else b""
+            a, b, c, d = (bytes([n]) * width for n in range(1, 5))
+            tail = b"unused"
+            planar = header + a + b + c + d + tail
+            data = array("H")
+            data.frombytes(planar)
+            samples = memoryview(data)
+            count = (len(header) // width) + 4
+            with self.subTest(fmt=fmt):
+                device.interleave_stream_buffer(
+                    _bladerf.ChannelLayout.TX_X2, fmt.value, count, samples)
+                self.assertEqual(samples.tobytes(), header + a + c + b + d + tail)
+                rows = samples.cast("B", shape=(2, len(planar) // 2))
+                device.deinterleave_stream_buffer(
+                    _bladerf.ChannelLayout.RX_X2.value, fmt, count, rows)
+                self.assertEqual(samples.tobytes(), planar)
+                device.interleave_stream_buffer(
+                    _bladerf.ChannelLayout.TX_X1, fmt, count - 1, samples)
+                device.deinterleave_stream_buffer(
+                    _bladerf.ChannelLayout.RX_X2, fmt, len(header) // width if header else 2, samples)
+                self.assertEqual(samples.tobytes(), planar)
+
     def test_rational_rates_and_stream_helpers(self):
         calls = []
 
