@@ -88,6 +88,10 @@ static int nios_access_quiet(struct bladerf *dev, uint8_t *buf)
 {
     struct bladerf_usb *usb = dev->backend_data;
     int status;
+    uint8_t target;
+    uint16_t address;
+    bool write;
+    nios_pkt_16x64_unpack(buf, &target, &write, &address, NULL);
 
     print_buf("NIOS II REQ:", buf, NIOS_PKT_LEN);
 
@@ -98,13 +102,24 @@ static int nios_access_quiet(struct bladerf *dev, uint8_t *buf)
         return status;
     }
 
-    /* Retrieve the request */
-    status = usb->fn->bulk_transfer(usb->driver, PERIPHERAL_EP_IN, buf,
-                                    NIOS_PKT_LEN, PERIPHERAL_TIMEOUT_MS);
-
-    print_buf("NIOS II res:", buf, NIOS_PKT_LEN);
-
-    return status;
+    for (unsigned int attempt = 0; attempt < 2; ++attempt) {
+        uint8_t response_target;
+        uint16_t response_address;
+        bool response_write;
+        status = usb->fn->bulk_transfer(usb->driver, PERIPHERAL_EP_IN, buf,
+                                        NIOS_PKT_LEN, PERIPHERAL_TIMEOUT_MS);
+        if (status != 0) {
+            return status;
+        }
+        nios_pkt_16x64_unpack(buf, &response_target, &response_write,
+                              &response_address, NULL);
+        if (buf[NIOS_PKT_16x64_IDX_MAGIC] == NIOS_PKT_16x64_MAGIC &&
+            response_target == target && response_write == write &&
+            response_address == address) {
+            return 0;
+        }
+    }
+    return BLADERF_ERR_UNEXPECTED;
 }
 
 static int nios_8x8_read(struct bladerf *dev, uint8_t id,
