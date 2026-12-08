@@ -4,11 +4,13 @@ This tool is intended to aid in development and testing.  bladeRF-cli can be use
 ## Dependencies ##
 - [libbladeRF][libbladeRF]
 - [help2man][help2man] (optional)
+- [libedit][libedit] (optional)
 - [libtecla][libtecla] (optional)
 - [pandoc][pandoc] (optional)
 
 [libbladeRF]: ../../libraries/libbladeRF (libbladeRF)
 [help2man]: https://www.gnu.org/software/help2man/ (help2man)
+[libedit]: https://www.thrysoee.dk/editline/ (libedit)
 [libtecla]: http://www.astro.caltech.edu/~mcs/tecla/ (libtecla)
 [pandoc]: http://johnmacfarlane.net/pandoc/ (pandoc)
 
@@ -19,6 +21,7 @@ more information.
 
 | Option                                        | Description
 | --------------------------------------------- |:---------------------------------------------------------------------------------------------------------|
+| -DENABLE_LIBEDIT=\<ON/OFF\>                  | Enable libedit support in bladeRF-cli. Default: ON if libedit is detected. |
 | -DENABLE_LIBTECLA=\<ON/OFF\>                  | Enable libtecla support in the bladeRF-cli program. Default: ON if libtecla is detected, OFF otherwise.  |
 | -DBUILD_BLADERF_CLI_DOCUMENTATION=\<ON/OFF\>  | Builds a man page for the bladeRF-cli utility, using help2man.  Default: equal to BUILD_DOCUMENTATION    |
 

@@ -83,6 +83,7 @@ more information.
 | -DENABLE_BACKEND_CYAPI=\<ON/OFF\>a        | Enables (Windows-only) Cypress driver/library based backend in libbladeRF. Default: ON if the FX3 SDK is available, OFF otherwise. |
 | -DENABLE_BACKEND_DUMMY=\<ON/OFF\>         | Enables dummy backend support in libbladeRF.  Only useful for some developers.  Default: OFF                                       |
 | -DENABLE_LIBTECLA=\<ON/OFF\>              | Enable libtecla support in the bladeRF-cli program. Default: ON if libtecla is detected, OFF otherwise.                            |
+| -DENABLE_LIBEDIT=\<ON/OFF\>               | Enable libedit support in the bladeRF-cli program. Default: ON if libedit is detected, OFF otherwise.                              |
 | -DINSTALL_UDEV_RULES=\<ON/OFF\>           | Install udev rules to /etc/udev/rules.d/. Default: ON for Linux, OFF default otherwise.                                            |
 | -DUDEV_RULES_PATH=\</path/to/udev/rules\> | Override the path for installing udev rules.  Default: /etc/udev/rules.d                                                           |
 | -DBLADERF_GROUP=\<group\>                 | Sets the group associated with the bladeRF in the installed udev rules. Default: ```plugdev```                                     |

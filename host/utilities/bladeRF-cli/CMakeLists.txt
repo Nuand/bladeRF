@@ -49,7 +49,8 @@ option(ENABLE_LIBTECLA
         "Enable the use of libtecla, if available.")
 
 option(ENABLE_LIBEDIT
-        "Enable the use of libtecla, if available.")
+        "Enable the use of libedit, if available."
+        ${LIBEDIT_FOUND})
 
 option(BUILD_BLADERF_CLI_DOCUMENTATION
         "Build bladeRF-cli man page. Requires help2man."
