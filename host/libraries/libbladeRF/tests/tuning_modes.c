@@ -32,6 +32,7 @@
 #include "../src/backend/usb/libusb.c"
 #undef libusb_bulk_transfer
 #include "board/bladerf2/common.h"
+#include "streaming/sync_worker.h"
 #include "nios_pkt_16x64.h"
 #include "nios_pkt_8x32.h"
 
@@ -494,6 +495,258 @@ static int read_idle_rffe(struct bladerf *dev, uint32_t *value)
     return 0;
 }
 
+static int tx_done[2], tx_completion_error;
+static bool tx_queued;
+static unsigned int tx_completions;
+static uint32_t tx_completion_gpio;
+
+static int run_queued_tx(struct bladerf_stream *stream,
+                         bladerf_channel_layout layout)
+{
+    struct pollfd event = { .fd = tx_done[0], .events = POLLIN };
+    char done;
+    REQUIRE(poll(&event, 1, 5000) == 1);
+    REQUIRE(read(event.fd, &done, sizeof(done)) == sizeof(done));
+    MUTEX_LOCK(&stream->lock);
+    stream->state = STREAM_DONE;
+    MUTEX_UNLOCK(&stream->lock);
+    return 0;
+}
+
+static int submit_queued_tx(struct bladerf_stream *stream,
+                            void *buffer,
+                            size_t *length,
+                            unsigned int timeout,
+                            bool nonblock)
+{
+    if (buffer == BLADERF_STREAM_SHUTDOWN) {
+        if (tx_queued) {
+            REQUIRE(stream->drain_on_shutdown);
+            ++tx_completions;
+            tx_completion_gpio = stream_gpio;
+            stream->error_code = tx_completion_error;
+            tx_queued          = false;
+            REQUIRE(write(tx_done[1], "d", 1) == 1);
+        }
+    } else {
+        REQUIRE(!tx_queued && *length != 0);
+        tx_queued = true;
+    }
+    return 0;
+}
+
+static void test_tx_format_order(struct bladerf *dev)
+{
+    struct bladerf2_board_data *bd = dev->board_data;
+    struct bladerf_sync *sync      = &bd->sync[BLADERF_TX];
+    struct backend_fns backend     = backend_fns_usb;
+    const bladerf_format formats[] = { BLADERF_FORMAT_SC16_Q11,
+                                       BLADERF_FORMAT_SC8_Q7,
+                                       BLADERF_FORMAT_SC16_Q11_META,
+                                       BLADERF_FORMAT_SC8_Q7_META };
+    const int16_t samples[8192]    = { 0 };
+    bool passed                    = true;
+    backend.config_gpio_read       = read_stream_gpio;
+    backend.config_gpio_write      = write_stream_gpio;
+    backend.rffe_control_read      = read_idle_rffe;
+    backend.init_stream            = init_idle_stream;
+    backend.deinit_stream          = deinit_idle_stream;
+    backend.stream                 = run_queued_tx;
+    backend.submit_stream_buffer   = submit_queued_tx;
+    dev->backend                   = &backend;
+    bd->state                      = STATE_INITIALIZED;
+    bd->capabilities |= BLADERF_CAP_FPGA_8BIT_SAMPLES;
+    bd->rfic        = &rfic_fpga_control;
+    bd->msg_size    = USB_MSG_SIZE_SS;
+    sync->admission = &bd->sync_admission[BLADERF_TX];
+    MUTEX_INIT(sync->admission);
+    COND_INIT(&sync->drained);
+    REQUIRE(pipe(tx_done) == 0);
+    for (size_t i = 0; i < ARRAY_SIZE(formats); ++i) {
+        REQUIRE(bladerf_sync_config(dev, BLADERF_TX_X1, BLADERF_FORMAT_SC16_Q11,
+                                    4, 4096, 2, 1000) == 0);
+        REQUIRE(bladerf_sync_tx(dev, samples, 4096, NULL, 1000) == 0);
+        REQUIRE(tx_queued);
+        const uint32_t old_gpio    = stream_gpio;
+        struct sync_worker *worker = sync->worker;
+        REQUIRE(bladerf_sync_config(dev, BLADERF_TX_X1, formats[i], 4, 4096, 4,
+                                    1000) == BLADERF_ERR_INVAL);
+        bd->module_format[BLADERF_RX] = BLADERF_FORMAT_SC16_Q11_META;
+        REQUIRE(bladerf_sync_config(dev, BLADERF_TX_X1, BLADERF_FORMAT_SC8_Q7,
+                                    4, 4096, 2, 1000) == BLADERF_ERR_INVAL);
+        bd->module_format[BLADERF_RX] = (bladerf_format)-1;
+        REQUIRE(tx_queued && sync->worker == worker && stream_gpio == old_gpio);
+        tx_completion_error = 0;
+        if (i == 3) {
+            tx_completion_error = BLADERF_ERR_TIMEOUT;
+        }
+        int status = bladerf_sync_config(dev, BLADERF_TX_X1, formats[i], 4,
+                                         4096, 2, 1000);
+        fprintf(stderr,
+                "format %d old=0x%x completion=0x%x final=0x%x status=%d\n",
+                formats[i], old_gpio, tx_completion_gpio, stream_gpio, status);
+        passed &= !tx_queued && tx_completions == i + 1 &&
+                  old_gpio == tx_completion_gpio;
+        if (tx_completion_error == 0) {
+            passed &=
+                status == 0 && bd->module_format[BLADERF_TX] == formats[i];
+        } else {
+            passed &= status == tx_completion_error && !sync->initialized &&
+                      stream_gpio == old_gpio &&
+                      bd->module_format[BLADERF_TX] == (bladerf_format)-1;
+        }
+        REQUIRE(bladerf_sync_config(dev, BLADERF_TX_X1, formats[i], 4, 4096, 2,
+                                    1000) == 0);
+    }
+    REQUIRE(bladerf_sync_config(dev, BLADERF_TX_X1, BLADERF_FORMAT_SC16_Q11, 4,
+                                4096, 2, 1000) == 0);
+    REQUIRE(bladerf_sync_tx(dev, samples, 4096, NULL, 1000) == 0 && tx_queued);
+    struct bladerf_stream *stream = sync->worker->stream;
+    MUTEX_LOCK(&stream->lock);
+    stream->error_code = BLADERF_ERR_TIMEOUT;
+    tx_queued          = false;
+    REQUIRE(write(tx_done[1], "d", 1) == 1);
+    MUTEX_UNLOCK(&stream->lock);
+    REQUIRE(sync_worker_wait_for_state(sync->worker, SYNC_WORKER_STATE_IDLE,
+                                       1000) == 0);
+    REQUIRE(bladerf_sync_config(dev, BLADERF_TX_X1, BLADERF_FORMAT_SC16_Q11, 4,
+                                4096, 2, 1000) == 0);
+    sync_deinit(sync);
+    close(tx_done[0]);
+    close(tx_done[1]);
+    COND_DESTROY(&sync->drained);
+    MUTEX_DESTROY(sync->admission);
+    REQUIRE(passed);
+}
+
+struct admission_probe {
+    struct bladerf *dev;
+    bladerf_direction dir;
+};
+
+static void *zero_sample_call(void *argument)
+{
+    struct admission_probe *probe = argument;
+    uint32_t storage[8]           = { 0 };
+    int status;
+    if (probe->dir == BLADERF_RX) {
+        status = bladerf_sync_rx(probe->dev, storage, 0, NULL, 5000);
+    } else {
+        status = bladerf_sync_tx(probe->dev, storage, 0, NULL, 5000);
+    }
+    return (void *)(intptr_t)status;
+}
+
+static int accept_rate(struct bladerf *dev,
+                       bladerf_channel ch,
+                       bladerf_sample_rate rate,
+                       bladerf_sample_rate *actual)
+{
+    return 0;
+}
+
+static void *set_probe_rate(void *argument)
+{
+    struct admission_probe *probe = argument;
+    return (void *)(intptr_t)bladerf_set_sample_rate(probe->dev, probe->dir,
+                                                     2000000, NULL);
+}
+
+static void await_admission(struct bladerf_sync *sync, unsigned int *counter)
+{
+    for (unsigned int i = 0; i < 2000; ++i) {
+        MUTEX_LOCK(sync->admission);
+        bool waiting = *counter != 0;
+        MUTEX_UNLOCK(sync->admission);
+        if (waiting) {
+            return;
+        }
+        usleep(1000);
+    }
+    REQUIRE(false);
+}
+
+static void test_waiting_reconfiguration(struct bladerf *dev)
+{
+    struct bladerf2_board_data *bd   = dev->board_data;
+    const struct backend_fns backend = {
+        .config_gpio_read     = read_zero,
+        .config_gpio_write    = accept_format,
+        .rffe_control_read    = read_zero,
+        .init_stream          = init_idle_stream,
+        .deinit_stream        = deinit_idle_stream,
+        .submit_stream_buffer = stop_idle_stream,
+    };
+    struct board_fns board = *dev->board;
+    board.set_sample_rate  = accept_rate;
+    dev->board             = &board;
+    dev->backend           = &backend;
+    dev->rate_streams      = bd->sync;
+    bd->state              = STATE_INITIALIZED;
+    bd->rfic               = &rfic_fpga_control;
+    bd->msg_size           = USB_MSG_SIZE_SS;
+    bd->capabilities |= BLADERF_CAP_FPGA_8BIT_SAMPLES;
+    enum { rate_only, rejected, same_format, changed_format };
+    bool passed = true;
+    for (unsigned int dir = BLADERF_RX; dir <= BLADERF_TX; ++dir) {
+        struct admission_probe probe = { dev, dir };
+        const bladerf_channel_layout layout =
+            dir == BLADERF_RX ? BLADERF_RX_X1 : BLADERF_TX_X1;
+        struct bladerf_sync *sync = &bd->sync[dir];
+        sync->admission           = &bd->sync_admission[dir];
+        MUTEX_INIT(sync->admission);
+        COND_INIT(&sync->drained);
+        REQUIRE(bladerf_sync_config(dev, layout, BLADERF_FORMAT_SC8_Q7, 4, 4096,
+                                    1, 1000) == 0);
+        for (unsigned int mode = rate_only; mode <= changed_format; ++mode) {
+            pthread_t active, setter, queued;
+            void *result;
+            MUTEX_LOCK(&sync->lock);
+            REQUIRE(pthread_create(&active, NULL, zero_sample_call, &probe) ==
+                    0);
+            await_admission(sync, &sync->active_calls);
+            REQUIRE(pthread_create(&setter, NULL, set_probe_rate, &probe) == 0);
+            await_admission(sync, &sync->rate_controls);
+            REQUIRE(pthread_create(&queued, NULL, zero_sample_call, &probe) ==
+                    0);
+            await_admission(sync, &sync->waiting_calls);
+
+            /* Take the device lock as sync_config does, before the setter
+             * can reacquire it. The old admitted call can now finish. */
+            MUTEX_LOCK(&dev->lock);
+            MUTEX_UNLOCK(&sync->lock);
+            REQUIRE(pthread_join(active, &result) == 0 &&
+                    (intptr_t)result == 0);
+            if (mode != rate_only) {
+                bladerf_format format  = mode == changed_format
+                                             ? BLADERF_FORMAT_SC16_Q11
+                                             : BLADERF_FORMAT_SC8_Q7;
+                unsigned int transfers = mode == rejected ? 4 : 1;
+                int configured = dev->board->sync_config(dev, layout, format, 4,
+                                                         4096, transfers, 1000);
+                REQUIRE(configured ==
+                        (mode == rejected ? BLADERF_ERR_INVAL : 0));
+            }
+            MUTEX_UNLOCK(&dev->lock);
+            REQUIRE(pthread_join(setter, &result) == 0 &&
+                    (intptr_t)result == 0);
+            REQUIRE(pthread_join(queued, &result) == 0);
+            const int expected = mode >= same_format ? BLADERF_ERR_INVAL : 0;
+            printf("dir=%u mode=%u queued=%d expected=%d\n", dir, mode,
+                   (int)(intptr_t)result, expected);
+            passed &= (intptr_t)result == expected;
+            REQUIRE(zero_sample_call(&probe) == NULL);
+        }
+        MUTEX_LOCK(sync->admission);
+        sync_deinit(sync);
+        MUTEX_UNLOCK(sync->admission);
+        REQUIRE(perform_format_deconfig(dev, dir) == 0);
+        COND_DESTROY(&sync->drained);
+        MUTEX_DESTROY(sync->admission);
+    }
+    REQUIRE(passed);
+}
+
 static void test_rejected_sync_config(struct bladerf *dev)
 {
     struct bladerf2_board_data *bd = dev->board_data;
@@ -753,6 +1006,16 @@ int main(int argc, char **argv)
     unsetenv("BLADERF_DEFAULT_TUNING_MODE");
     unsetenv("BLADERF_MICRO2_RX_SWITCHOVER_FREQ");
     bladerf_log_set_verbosity(BLADERF_LOG_LEVEL_CRITICAL);
+    if (argc == 2 && strcmp(argv[1], "--tx-format-order") == 0) {
+        test_tx_format_order(&dev);
+        MUTEX_DESTROY(&dev.lock);
+        return 0;
+    }
+    if (argc == 2 && strcmp(argv[1], "--waiting-reconfiguration") == 0) {
+        test_waiting_reconfiguration(&dev);
+        MUTEX_DESTROY(&dev.lock);
+        return 0;
+    }
     if (argc == 2 && strcmp(argv[1], "--rejected-sync-config") == 0) {
         test_rejected_sync_config(&dev);
         return 0;
