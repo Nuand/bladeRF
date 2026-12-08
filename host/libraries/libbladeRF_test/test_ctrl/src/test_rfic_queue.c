@@ -495,8 +495,7 @@ int main(int argc, char **argv)
         }
         return 0;
     }
-    const bool dormant = argc == 2 && strcmp(argv[1], "--dormant-disable") == 0;
-    if (dormant || (argc == 2 && strcmp(argv[1], "--rx-enable") == 0)) {
+    if (argc == 2 && strcmp(argv[1], "--rx-enable") == 0) {
         const struct backend_fns backend = {
             .rffe_control_read = read_rffe,
             .enable_module = enable_backend,
@@ -521,11 +520,10 @@ int main(int argc, char **argv)
                                     _get_rffe_control_bit_for_ch(channel + 2);
                             }
                         }
-                        data.sync[dir].initialized = enable || dormant;
+                        data.sync[dir].initialized = true;
                         data.sync[dir].stream_config.layout = dir | (mimo << 1);
-                        data.module_format[dir] = data.sync[dir].initialized ? BLADERF_FORMAT_SC16_Q11 : (bladerf_format)-1;
+                        data.module_format[dir] = BLADERF_FORMAT_SC16_Q11;
                         bladerf_format expected_format = BLADERF_FORMAT_SC16_Q11;
-                        const bool retire = dormant && !enable;
                         if (!enable) {
                             expected_format = (bladerf_format)-1;
                         }
@@ -538,7 +536,7 @@ int main(int argc, char **argv)
                                 status = _rfic_fpga_enable_module(&dev, channel, enable);
                             }
                             if (status != 0 || backend_changes || primes ||
-                                unexpected_callbacks || sync_deinits != (unsigned int)retire ||
+                                unexpected_callbacks || sync_deinits != (unsigned int)!enable ||
                                 data.sync[dir].initialized != (bool)enable ||
                                 data.module_format[dir] != expected_format) {
                                 fprintf(stderr, "mode=%d dir=%d mimo=%d enable=%d "

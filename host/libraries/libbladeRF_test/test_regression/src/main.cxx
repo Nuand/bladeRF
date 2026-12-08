@@ -2169,6 +2169,24 @@ TEST_F(hil, stream_counters) {
 }
 
 #ifdef BLADERF_TEST_STREAM_CONFIG
+TEST_F(hil, dormant_stream_disable)
+{
+    for (size_t i = 0; i < devices.size(); ++i) {
+        const std::string selector = "*:serial=" + serials[i];
+        bladerf_close(devices[i]);
+        devices[i] = nullptr;
+        for (const auto *mode : {"host", "fpga"}) {
+            for (const auto *option : {"--idle-rx-disable", "--idle-tx-disable"}) {
+                const std::string cmd = std::string("BLADERF_DEFAULT_TUNING_MODE=")
+                    + mode + " timeout 20 " + shell_quote(BLADERF_TEST_STREAM_CONFIG)
+                    + " " + shell_quote(selector) + " " + option;
+                EXPECT_EQ(0, std::system(cmd.c_str())) << mode << " " << option;
+            }
+        }
+        ASSERT_EQ(0, bladerf_open(&devices[i], selector.c_str()));
+    }
+}
+
 TEST_F(hil, triggered_rate_change) {
     for (size_t i = 0; i < devices.size(); ++i) {
         const std::string selector = "*:serial=" + serials[i];
