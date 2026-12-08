@@ -69,11 +69,21 @@ static uint32_t gpio, rffe;
 static const uint32_t tx_switches =
     (RFFE_CONTROL_SPDT_MASK << RFFE_CONTROL_TX_SPDT_1) |
     (RFFE_CONTROL_SPDT_MASK << RFFE_CONTROL_TX_SPDT_2);
-static unsigned int restore_fault;
+static unsigned int restore_fault, route_reads, route_writes, bandwidth_updates;
+static int route_error, bandwidth_error;
+
+static int bandwidth_route_read(struct bladerf *dev, uint32_t *value)
+{
+    ++route_reads;
+    *value = rffe;
+    return route_error;
+}
+
 static bladerf_sample_rate calibration_rate;
 
 static int calibration_write(struct bladerf *dev, uint32_t value)
 {
+    ++route_writes;
     if (restore_fault && (value & tx_switches) != 0) {
         if (restore_fault == 2) {
             rffe = value;
@@ -89,8 +99,18 @@ int32_t __wrap_ad9361_set_rx_fir_config(struct ad9361_rf_phy *phy,
 { return 0; }
 int32_t __wrap_ad9361_set_rx_fir_en_dis(struct ad9361_rf_phy *phy, uint8_t enable)
 { assert((rffe & tx_switches) == 0); return 0; }
-int32_t __wrap_ad9361_set_rx_rf_bandwidth(struct ad9361_rf_phy *phy, uint32_t bw)
-{ assert((rffe & tx_switches) == 0); return 0; }
+int32_t __wrap_ad9361_update_rf_bandwidth(struct ad9361_rf_phy *phy,
+                                          uint32_t rx,
+                                          uint32_t tx)
+{
+    assert((rffe & tx_switches) == 0);
+    ++bandwidth_updates;
+    if (bandwidth_error == 0) {
+        phy->current_rx_bw_Hz = rx;
+        phy->current_tx_bw_Hz = tx;
+    }
+    return bandwidth_error;
+}
 int32_t __wrap_ad9361_set_rx_sampling_freq(struct ad9361_rf_phy *phy, uint32_t rate)
 {
     assert((rffe & tx_switches) == 0);
@@ -671,6 +691,133 @@ int main(int argc, char **argv)
         printf("micro lists: %u/%u passed\n", cases - failures, cases);
         return failures != 0;
     }
+    if (argc == 2 && strcmp(argv[1], "--bandwidth-idempotence") == 0) {
+        struct bladerf *dev = NULL;
+        assert(bladerf_open_with_devinfo(&dev, NULL) == 0);
+        struct bladerf2_board_data *bd = dev->board_data;
+        struct backend_fns be          = backend;
+        struct controller_fns host     = __real_rfic_host_control;
+        host.standby                   = standby;
+        be.rffe_control_read           = bandwidth_route_read;
+        be.rffe_control_write          = calibration_write;
+        dev->backend                   = &be;
+        bd->rfic                       = &host;
+        bd->tuning_mode                = BLADERF_TUNING_MODE_HOST;
+        bd->phy                        = calloc(1, sizeof(*bd->phy));
+        assert(bd->phy != NULL);
+
+        const uint32_t tx0      = RFFE_CONTROL_SPDT_LOWBAND
+                                  << RFFE_CONTROL_TX_SPDT_1;
+        const uint32_t tx1      = RFFE_CONTROL_SPDT_HIGHBAND
+                                  << RFFE_CONTROL_TX_SPDT_2;
+        const uint32_t routes[] = { tx0, tx1, tx0 | tx1, 0, 0 };
+        const uint32_t enabled  = (1u << RFFE_CONTROL_ENABLE) |
+                                  (1u << RFFE_CONTROL_TXNRX) |
+                                  (1u << RFFE_CONTROL_MIMO_TX_EN_0) |
+                                  (1u << RFFE_CONTROL_MIMO_TX_EN_1);
+        const struct {
+            uint32_t request, normalized;
+            bool ad9363;
+        } values[]         = { { 9000000, 9000000, false },
+                               { 0, 200000, false },
+                               { UINT32_MAX, 56000000, false },
+                               { 38000000, 20000000, true } };
+        unsigned int cases = 0, failures = 0;
+        for (bladerf_channel ch = 0; ch < 4; ++ch) {
+            for (size_t r = 0; r < ARRAY_SIZE(routes); ++r) {
+                route_error = r == 4 ? BLADERF_ERR_UNSUPPORTED : 0;
+                for (size_t i = 0; i < ARRAY_SIZE(values); ++i) {
+                    bd->phy->dev_sel =
+                        values[i].ad9363 ? ID_AD9363A : ID_AD9361;
+                    bd->phy->current_rx_bw_Hz = 2000000;
+                    bd->phy->current_tx_bw_Hz = 2000000;
+                    uint32_t *current = BLADERF_CHANNEL_IS_TX(ch)
+                                            ? &bd->phy->current_tx_bw_Hz
+                                            : &bd->phy->current_rx_bw_Hz;
+                    *current          = values[i].normalized;
+                    uint32_t actual = 0, readback = 0;
+                    rffe        = routes[r] | enabled;
+                    route_reads = route_writes = bandwidth_updates = 0;
+                    int status = bladerf_set_bandwidth(
+                        dev, ch, values[i].request, &actual);
+                    int repeat = bladerf_set_bandwidth(dev, ch ^ 2,
+                                                       values[i].request, NULL);
+                    bool ok =
+                        status == 0 && repeat == 0 && actual == *current &&
+                        bladerf_get_bandwidth(dev, ch, &readback) == 0 &&
+                        readback == values[i].normalized && route_reads == 0 &&
+                        route_writes == 0 && bandwidth_updates == 0;
+                    const unsigned int noop_writes = route_writes;
+                    route_reads = route_writes = 0;
+                    actual                     = 0;
+                    status = bladerf_set_bandwidth(dev, ch, 4000000, &actual);
+                    ok &=
+                        status == route_error && rffe == (routes[r] | enabled);
+                    if (route_error == 0) {
+                        ok &= actual == 4000000 && *current == actual &&
+                              route_writes == 2 && bandwidth_updates == 1;
+                    } else {
+                        ok &= actual == 0 && *current == values[i].normalized &&
+                              route_writes == 0 && bandwidth_updates == 0;
+                    }
+                    if (!ok) {
+                        fprintf(stderr,
+                                "bandwidth ch=%d route=%zu request=%u "
+                                "no-op writes=%u changed status=%d actual=%u\n",
+                                ch, r, values[i].request, noop_writes, status,
+                                actual);
+                        ++failures;
+                    }
+                    ++cases;
+                }
+            }
+
+            route_error = 0;
+            for (unsigned int fault = 1; fault <= 2; ++fault) {
+                bd->phy->current_rx_bw_Hz = bd->phy->current_tx_bw_Hz = 2000000;
+                rffe              = tx0 | tx1 | enabled;
+                bandwidth_updates = 0;
+                restore_fault     = fault;
+                uint32_t actual   = 0;
+                int status = bladerf_set_bandwidth(dev, ch, 5000000, &actual);
+                bool ok    = status == BLADERF_ERR_TIMEOUT && actual == 0 &&
+                             bandwidth_updates == 1 &&
+                             bd->pending_tx_spdt == (tx0 | tx1);
+                restore_fault = 0;
+                route_reads = route_writes = 0;
+                status = bladerf_set_bandwidth(dev, ch ^ 2, 5000000, &actual);
+                ok &= status == 0 && actual == 5000000 && route_reads == 1 &&
+                      route_writes == (fault == 1) && bandwidth_updates == 1 &&
+                      bd->pending_tx_spdt == 0 && rffe == (tx0 | tx1 | enabled);
+                if (!ok) {
+                    fprintf(stderr,
+                            "bandwidth retry ch=%d fault=%u writes=%u\n", ch,
+                            fault, route_writes);
+                    ++failures;
+                }
+                ++cases;
+            }
+            bandwidth_updates = 0;
+            bandwidth_error   = -ETIMEDOUT;
+            uint32_t actual   = 0;
+            int status = bladerf_set_bandwidth(dev, ch, 6000000, &actual);
+            uint32_t readback = 0;
+            bool ok = status < 0 &&
+                      status == errno_ad9361_to_bladerf(bandwidth_error) &&
+                      actual == 0 && bandwidth_updates == 1 &&
+                      bladerf_get_bandwidth(dev, ch, &readback) == 0 &&
+                      readback == 5000000 && rffe == (tx0 | tx1 | enabled);
+            bandwidth_error = 0;
+            status          = bladerf_set_bandwidth(dev, ch, 6000000, &actual);
+            failures += !ok || status != 0 || actual != 6000000 ||
+                        bandwidth_updates != 2;
+            ++cases;
+        }
+        bladerf_close(dev);
+        printf("bandwidth idempotence: %u/%u passed\n", cases - failures,
+               cases);
+        return failures != 0;
+    }
     if (argc == 2 && strcmp(argv[1], "--calibration-route-retry") == 0) {
         struct controller_fns host = __real_rfic_host_control;
         struct backend_fns be = backend;
@@ -692,6 +839,10 @@ int main(int argc, char **argv)
                     struct bladerf *dev = NULL;
                     assert(bladerf_open_with_devinfo(&dev, NULL) == 0);
                     struct bladerf2_board_data *bd = dev->board_data;
+                    if (setting == 1) {
+                        bd->phy = calloc(1, sizeof(*bd->phy));
+                        assert(bd->phy != NULL);
+                    }
                     bd->rfic = &host;
                     bd->tuning_mode = BLADERF_TUNING_MODE_HOST;
                     dev->backend = &be;

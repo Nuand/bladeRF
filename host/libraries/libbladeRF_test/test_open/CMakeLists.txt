@@ -52,7 +52,7 @@ if(BUILD_AD936X AND UNIX AND NOT APPLE)
             spi_flash_read_fpga_size spi_flash_read_vctcxo_trim
             ina219_init default_tuning_mode rfic_host_control rfic_fpga_control
             set_ad9361_port_by_freq ad9361_set_rx_fir_config ad9361_set_rx_fir_en_dis
-            ad9361_set_rx_rf_bandwidth ad9361_set_rx_sampling_freq)
+            ad9361_update_rf_bandwidth ad9361_set_rx_sampling_freq)
         target_link_libraries(libbladeRF_test_device_cleanup
             "-Wl,--wrap=${symbol}")
     endforeach()
