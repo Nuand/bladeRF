@@ -101,16 +101,37 @@ set_output_delay -clock [get_clocks altera_reserved_tck] 20 [get_ports altera_re
 
 # Exceptions
 
-# The dcfifo which goes from the C4 TX domain to the PCLK domain seems to have an issue with the clear signal.  It isn't generally a issue so ignore it?
-set_false_path -from {reset_synchronizer:U_tx_reset|sync} -to {tx_*fifo:U_tx_*_fifo|common_dcfifo:U_common_dcfifo|dcfifo*:auto_generated|dffpipe_3dc:wraclr|dffe*a[0]}
-set_false_path -from {reset_synchronizer:U_tx_reset|sync} -to {tx_*fifo:U_tx_*_fifo|common_dcfifo:U_common_dcfifo|dcfifo*:auto_generated|dffpipe_3dc:wraclr|dffe*a[0]}
-
 # False path between hold_time and compare_time due to the way the FSM is setup
 set_false_path -from {*x_tamer|hold_time[*]} -to {*x_tamer|compare_time[*]}
 
-# Asynchronous clear on the RX FIFO when disabling RX
-set_false_path -from {fx3_gpif*rx_enable} -to {rx_meta_fifo*:wraclr|*}
-set_false_path -from {fx3_gpif*rx_enable} -to {rx_fifo*:wraclr|*}
+foreach {from_pattern fifo_pattern} {
+    {reset_synchronizer:U_tx_reset|sync}
+    {tx_*fifo:U_tx_*_fifo|common_dcfifo:U_common_dcfifo|dcfifo*:auto_generated|dffpipe_3dc:wraclr|dffe*a[0]}
+    {fx3_gpif*rx_enable} {rx_meta_fifo*:wraclr|*}
+    {fx3_gpif*rx_enable} {rx_fifo*:wraclr|*}
+} {
+    set fifo_registers [get_registers -nowarn $fifo_pattern]
+    if {[get_collection_size $fifo_registers]} {
+        set reset_source [get_registers -nowarn $from_pattern]
+        if {![get_collection_size $reset_source]} {
+            error "Missing FIFO reset source: $from_pattern"
+        }
+        foreach_in_collection fifo_register $fifo_registers {
+            set fifo_cell [get_node_info -cell $fifo_register]
+            set clear_pins [get_pins -nowarn -compatibility_mode "[get_cell_info -name $fifo_cell]|clrn"]
+            if {[get_collection_size $clear_pins] != 1} {
+                error "Missing FIFO asynchronous-clear pin: $fifo_pattern"
+            }
+            foreach_in_collection pin $clear_pins {
+                if {[get_pin_info -suffix $pin] ne "clrn" ||
+                    [get_pin_info -parent_cell $pin] ne $fifo_cell} {
+                    error "Incorrect FIFO asynchronous-clear pin: $fifo_pattern"
+                }
+            }
+            set_false_path -from $reset_source -to $clear_pins
+        }
+    }
+}
 
 # Expansion ports
 set_false_path -from * -to [get_ports {exp_spi_clock exp_spi_mosi exp_gpio[*] mini_exp1 mini_exp2}]

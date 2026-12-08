@@ -136,7 +136,7 @@ architecture arch of common_dcfifo is
 
     attribute ALTERA_ATTRIBUTE  : string;
 
-    attribute ALTERA_ATTRIBUTE of arch  : architecture is "-name SDC_STATEMENT ""set_false_path -to [get_registers {*fifo_gen:U_dcfifo_mixed_widths|dcfifo_*:auto_generated|dffpipe_*:wraclr|dffe*a[0]}] """;
+    attribute ALTERA_ATTRIBUTE of arch  : architecture is "-name SDC_STATEMENT ""set bladerf_fifo_clear_pins [get_pins -nowarn -compatibility_mode {*U_common_dcfifo|*mixed_fifo_gen:U_dcfifo_mixed_widths|auto_generated|wraclr|dffe*a[0]|clrn}]; if {[get_collection_size $bladerf_fifo_clear_pins]} {set_false_path -to $bladerf_fifo_clear_pins} """;
 
     function valid_width_ratio( width : natural; width_r : natural ) return boolean is
         variable r  : natural := 0;
