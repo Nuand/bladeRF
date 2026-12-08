@@ -580,14 +580,8 @@ bool _rfic_cmd_rd_frequency(struct rfic_state *state,
                             uint64_t *frequency)
 {
     if (BLADERF_CHANNEL_IS_TX(channel)) {
-        if (state->frequency_invalid[BLADERF_TX]) {
-            return false;
-        }
         CHECK_BOOL(ad9361_get_tx_lo_freq(state->phy, frequency));
     } else {
-        if (state->frequency_invalid[BLADERF_RX]) {
-            return false;
-        }
         CHECK_BOOL(ad9361_get_rx_lo_freq(state->phy, frequency));
     }
 

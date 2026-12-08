@@ -143,10 +143,101 @@ index fb41cec..b82d6f3 100644
  	//	ad9361_spi_write(spi, REG_DIGITAL_IO_CTRL, pd->port_ctrl.digital_io_ctrl);
  	ad9361_spi_write(spi, REG_LVDS_INVERT_CTRL1, pd->port_ctrl.lvds_invert[0]);
  	ad9361_spi_write(spi, REG_LVDS_INVERT_CTRL2, pd->port_ctrl.lvds_invert[1]);
-@@ -4785,4 +4854,23 @@
+@@ -4564,15 +4634,19 @@
+ static int32_t ad9361_fastlock_readval(struct spi_device *spi, bool tx,
+-	uint32_t profile, uint32_t word)
++	uint32_t profile, uint32_t word)
+ {
+-	uint32_t offs = 0;
++	uint32_t offs = 0;
++	int32_t ret;
+
+-	if (tx)
+-		offs = REG_TX_FAST_LOCK_SETUP - REG_RX_FAST_LOCK_SETUP;
++	if (tx)
++		offs = REG_TX_FAST_LOCK_SETUP - REG_RX_FAST_LOCK_SETUP;
+
+-	ad9361_spi_write(spi, REG_RX_FAST_LOCK_PROGRAM_ADDR + offs,
+-		RX_FAST_LOCK_PROFILE_ADDR(profile) |
+-		RX_FAST_LOCK_PROFILE_WORD(word));
++	ret = ad9361_spi_write(spi, REG_RX_FAST_LOCK_PROGRAM_ADDR + offs,
++		RX_FAST_LOCK_PROFILE_ADDR(profile) |
++		RX_FAST_LOCK_PROFILE_WORD(word));
+
++	if (ret < 0)
++		return ret;
++
+-	return ad9361_spi_read(spi, REG_RX_FAST_LOCK_PROGRAM_READ + offs);
++	return ad9361_spi_read(spi, REG_RX_FAST_LOCK_PROGRAM_READ + offs);
  }
 
-+int32_t ad9361_fastlock_exit_foreign(struct ad9361_rf_phy *phy, bool tx)
+@@ -4668,2 +4742,16 @@ int32_t ad9361_fastlock_store
+-	uint32_t offs = 0, x, y;
++	uint32_t offs = 0, x, y;
++	int32_t ret = ad9361_fastlock_sync_profile(phy, tx);
++
++	if (ret < 0)
++		return ret;
++	if (phy->fastlock.current_profile[tx]) {
++		uint32_t active = phy->fastlock.current_profile[tx] - 1;
++
++		if (active == profile)
++			return 0;
++		ret = ad9361_fastlock_save(phy, tx, active, val);
++		if (ret < 0)
++			return ret;
++		return ad9361_fastlock_load(phy, tx, profile, val);
++	}
+
+@@ -4769,15 +4838,30 @@ static int32_t ad9361_fastlock_prepare
+-	else if (!prepare && is_prepared) {
+-		ad9361_spi_write(phy->spi, REG_RX_FAST_LOCK_SETUP + offs, 0);
+-
+-		/* Workaround: Exiting Fastlock Mode */
+-		ad9361_spi_writef(phy->spi, REG_RX_FORCE_ALC + offs, FORCE_ALC_ENABLE, 1);
+-		ad9361_spi_writef(phy->spi, REG_RX_FORCE_VCO_TUNE_1 + offs, FORCE_VCO_TUNE, 1);
+-		ad9361_spi_writef(phy->spi, REG_RX_FORCE_ALC + offs, FORCE_ALC_ENABLE, 0);
+-		ad9361_spi_writef(phy->spi, REG_RX_FORCE_VCO_TUNE_1 + offs, FORCE_VCO_TUNE, 0);
+-
+-		ad9361_trx_vco_cal_control(phy, tx, true);
+-		ad9361_spi_writef(phy->spi, REG_ENSM_CONFIG_2, ready_mask, 0);
+-
+-		phy->fastlock.current_profile[tx] = 0;
+-	}
++	else if (!prepare && (is_prepared || phy->fastlock.exit_pending[tx])) {
++		int32_t ret, status;
++		unsigned int pll = tx ? TX_RFPLL : RX_RFPLL;
++		phy->fastlock.exit_pending[tx] = true;
++		ret = ad9361_spi_write(phy->spi, REG_RX_FAST_LOCK_SETUP + offs, 0);
++		if (ret < 0)
++			return ret;
++		phy->fastlock.current_profile[tx] = 0;
++		phy->clks[pll]->rate = 0;
++
++		/* Workaround: Exiting Fastlock Mode */
++		ret = ad9361_spi_writef(phy->spi, REG_RX_FORCE_ALC + offs, FORCE_ALC_ENABLE, 1);
++		if (!ret)
++			ret = ad9361_spi_writef(phy->spi, REG_RX_FORCE_VCO_TUNE_1 + offs, FORCE_VCO_TUNE, 1);
++		status = ad9361_spi_writef(phy->spi, REG_RX_FORCE_ALC + offs, FORCE_ALC_ENABLE, 0);
++		if (!ret)
++			ret = status;
++		status = ad9361_spi_writef(phy->spi, REG_RX_FORCE_VCO_TUNE_1 + offs, FORCE_VCO_TUNE, 0);
++		if (!ret)
++			ret = status;
++		status = ad9361_trx_vco_cal_control(phy, tx, true);
++		if (!ret)
++			ret = status;
++		status = ad9361_spi_writef(phy->spi, REG_ENSM_CONFIG_2, ready_mask, 0);
++		if (!ret)
++			ret = status;
++		phy->fastlock.exit_pending[tx] = ret < 0;
++		return ret;
++	}
+
+@@ -4785,4 +4854,32 @@
+ }
+
++int32_t ad9361_fastlock_sync_profile(struct ad9361_rf_phy *phy, bool tx)
 +{
 +    uint32_t offset = 0;
 +    int32_t setup;
@@ -158,15 +249,34 @@ index fb41cec..b82d6f3 100644
 +    if (setup < 0) {
 +        return setup;
 +    }
-+    if (!(setup & RX_FAST_LOCK_MODE_ENABLE)) {
-+        return 0;
++    phy->fastlock.current_profile[tx] = 0;
++    if (setup & RX_FAST_LOCK_MODE_ENABLE) {
++        phy->fastlock.current_profile[tx] = (setup >> 5) + 1;
 +    }
-+    phy->fastlock.current_profile[tx] = (setup >> 5) + 1;
++    return 0;
++}
++
++int32_t ad9361_fastlock_exit_foreign(struct ad9361_rf_phy *phy, bool tx)
++{
++    int32_t ret = ad9361_fastlock_sync_profile(phy, tx);
++    if (ret < 0) {
++        return ret;
++    }
 +    return ad9361_fastlock_prepare(phy, tx, 0, false);
 +}
 +
  /**
   * Fastlock recall.
+@@ -4857,3 +4988,7 @@ int32_t ad9361_fastlock_save
+-	for (i = 0; i < RX_FAST_LOCK_CONFIG_WORD_NUM; i++)
+-		values[i] = ad9361_fastlock_readval(phy->spi, tx, profile, i);
++	for (i = 0; i < RX_FAST_LOCK_CONFIG_WORD_NUM; i++) {
++		int32_t value = ad9361_fastlock_readval(phy->spi, tx, profile, i);
++		if (value < 0)
++			return value;
++		values[i] = value;
++	}
+
 @@ -4893,26 +4981,49 @@ int32_t ad9361_mcs(struct ad9361_rf_phy *phy, int32_t step)
  			MCS_REFCLK_SCALE_EN, 1);
  		break;
@@ -238,6 +348,53 @@ index fb41cec..b82d6f3 100644
  		for (i = 0; i < num; i++)
  			tx[i] = phy->filt_tx_path_clks[i];
  #endif
+@@ -6387,6 +6522,7 @@
+ {
+-	struct ad9361_rf_phy *phy = clk_priv->phy;
+-	uint32_t fract, integer;
+-	uint8_t buf[5];
+-	uint32_t reg, div_mask, vco_div, profile;
++	struct ad9361_rf_phy *phy = clk_priv->phy;
++	uint32_t fract, integer;
++	uint8_t buf[5];
++	uint32_t reg, div_mask, vco_div, profile;
++	int32_t ret;
+
+@@ -6414,14 +6549,23 @@
+
+-		buf[0] = ad9361_fastlock_readval(phy->spi, tx, profile, 4);
+-		buf[1] = ad9361_fastlock_readval(phy->spi, tx, profile, 3);
+-		buf[2] = ad9361_fastlock_readval(phy->spi, tx, profile, 2);
+-		buf[3] = ad9361_fastlock_readval(phy->spi, tx, profile, 1);
+-		buf[4] = ad9361_fastlock_readval(phy->spi, tx, profile, 0);
+-		vco_div = ad9361_fastlock_readval(phy->spi, tx, profile, 12) & 0xF;
++		for (uint32_t i = 0; i < ARRAY_SIZE(buf); ++i) {
++			ret = ad9361_fastlock_readval(phy->spi, tx, profile, 4 - i);
++			if (ret < 0)
++				return ret;
++			buf[i] = ret;
++		}
++		ret = ad9361_fastlock_readval(phy->spi, tx, profile, 12);
++		if (ret < 0)
++			return ret;
++		vco_div = ret & 0xF;
+
+-	}
+-	else {
++	}
++	else {
+-		ad9361_spi_readm(clk_priv->spi, reg, &buf[0], ARRAY_SIZE(buf));
+-		vco_div = ad9361_spi_readf(clk_priv->spi, REG_RFPLL_DIVIDERS, div_mask);
++		ret = ad9361_spi_readm(clk_priv->spi, reg, &buf[0], ARRAY_SIZE(buf));
++		if (ret < 0)
++			return ret;
++		ret = ad9361_spi_readf(clk_priv->spi, REG_RFPLL_DIVIDERS, div_mask);
++		if (ret < 0)
++			return ret;
++		vco_div = ret;
+-	}
++	}
+
 diff --git a/ad9361/sw/ad9361.h b/ad9361/sw/ad9361.h
 index 376978d..03aea32 100644
 --- a/ad9361/sw/ad9361.h
@@ -271,6 +428,16 @@ index 376978d..03aea32 100644
  	DAC_FREQ,
  	T2_FREQ,
  	T1_FREQ,
+@@ -3282,5 +3296,6 @@
+ struct ad9361_fastlock {
+-	uint8_t save_profile;
+-	uint8_t current_profile[2];
+-	struct ad9361_fastlock_entry entry[2][8];
++	uint8_t save_profile;
++	uint8_t current_profile[2];
++	struct ad9361_fastlock_entry entry[2][8];
++	bool exit_pending[2];
+ };
 @@ -3310,6 +3324,10 @@ struct ad9361_rf_phy {
  	enum dev_id		dev_sel;
  	uint8_t 		id_no;
@@ -282,8 +449,9 @@ index 376978d..03aea32 100644
  	struct clk 		*clk_refin;
  	struct clk 		*clks[NUM_AD9361_CLKS];
  	struct refclk_scale *ref_clk_scale[NUM_AD9361_CLKS];
-@@ -3480,2 +3498,3 @@
+@@ -3480,2 +3498,4 @@
  int32_t ad9361_fastlock_recall(struct ad9361_rf_phy *phy, bool tx, uint32_t profile);
++int32_t ad9361_fastlock_sync_profile(struct ad9361_rf_phy *phy, bool tx);
 +int32_t ad9361_fastlock_exit_foreign(struct ad9361_rf_phy *phy, bool tx);
  int32_t ad9361_fastlock_load(struct ad9361_rf_phy *phy, bool tx,
 diff --git a/ad9361/sw/ad9361_api.c b/ad9361/sw/ad9361_api.c
@@ -469,6 +637,34 @@ index f565163..180315d 100644
  /**
   * Set the Enable State Machine (ENSM) mode.
   * @param phy The AD9361 current state structure.
+@@ -763,4 +871,11 @@
+ {
+-	*lo_freq_hz = ad9361_from_clk(clk_get_rate(phy,
+-										phy->ref_clk_scale[RX_RFPLL]));
++	int32_t ret = ad9361_fastlock_sync_profile(phy, false);
++	uint32_t rate;
++	if (ret < 0)
++		return ret;
++
++	rate = clk_get_rate(phy, phy->ref_clk_scale[RX_RFPLL]);
++	if (rate > ad9361_to_clk(MAX_CARRIER_FREQ_HZ))
++		return (int32_t)rate;
++	*lo_freq_hz = ad9361_from_clk(rate);
+
+@@ -1394,4 +1509,11 @@
+ {
+-	*lo_freq_hz = ad9361_from_clk(clk_get_rate(phy,
+-										phy->ref_clk_scale[TX_RFPLL]));
++	int32_t ret = ad9361_fastlock_sync_profile(phy, true);
++	uint32_t rate;
++	if (ret < 0)
++		return ret;
++
++	rate = clk_get_rate(phy, phy->ref_clk_scale[TX_RFPLL]);
++	if (rate > ad9361_to_clk(MAX_CARRIER_FREQ_HZ))
++		return (int32_t)rate;
++	*lo_freq_hz = ad9361_from_clk(rate);
+
 @@ -1797,8 +1905,14 @@ int32_t ad9361_set_no_ch_mode(struct ad9361_rf_phy *phy, uint8_t no_ch_mode)
  	phy->clks[TX_RFPLL]->rate = ad9361_rfpll_recalc_rate(phy->ref_clk_scale[TX_RFPLL]);
  

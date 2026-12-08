@@ -64,7 +64,7 @@ struct rfic_state {
     bladerf_rfic_rxfir rxfir;
     bladerf_rfic_txfir txfir;
 
-    /* Frequency retrieval is invalid due to fastlock shenanigans */
+    /* Restore the default frequency at standby after a foreign retune. */
     bool frequency_invalid[NUM_MODULES];
 
     bool tx_mute_active[2];
@@ -109,9 +109,8 @@ bool rfic_command_write_immed(bladerf_rfic_command command,
  *
  * If anything affecting the tuning frequency of the RFIC is performed
  * without using the ad9361_* functions, call this function to indicate
- * that the state is invalid. Attempts to get the LO frequency will fail,
- * until the LO frequency is set with a BLADERF_RFIC_COMMAND_FREQUENCY
- * command.
+ * that standby must restore the default LO frequency. Frequency queries
+ * read the active hardware profile.
  *
  * @param[in]  module  The module
  */
