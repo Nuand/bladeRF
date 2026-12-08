@@ -33,6 +33,32 @@ COMPONENT_REGRESSION=OFF
 trap 'pwd >/dev/null; cmake -E remove_directory "$COMPONENT_BUILD"' EXIT HUP INT TERM
 
 case "$COMPONENT_MODE" in
+    timing)
+        COMPONENT_TIMING_GATE=$(sed -n '/^    if ! awk /,/^    echo ""/p' \
+            "$COMPONENT_ROOT/hdl/quartus/build_bladerf.sh" | sed '$d')
+        COMPONENT_FAILURES=0
+        for COMPONENT_CASE in valid negative missing_slack; do
+            printf 'Slack : 0.100\n' > "$COMPONENT_BUILD/timing.sta.summary"
+            COMPONENT_EXPECTED=1
+            case "$COMPONENT_CASE" in
+                valid) COMPONENT_EXPECTED=0 ;;
+                negative) printf 'Slack : -0.001\n' > "$COMPONENT_BUILD/timing.sta.summary" ;;
+                missing_slack) : > "$COMPONENT_BUILD/timing.sta.summary" ;;
+            esac
+            COMPONENT_RESULT=0
+            BUILD_OUTPUT_DIR="$COMPONENT_BUILD" BUILD_NAME=timing \
+                sh -c "$COMPONENT_TIMING_GATE" \
+                > "$COMPONENT_BUILD/$COMPONENT_CASE.log" 2>&1 || COMPONENT_RESULT=$?
+            if [ "$COMPONENT_RESULT" -ne "$COMPONENT_EXPECTED" ]; then
+                printf 'FAIL: timing case=%s exit=%s expected=%s\n' \
+                    "$COMPONENT_CASE" "$COMPONENT_RESULT" "$COMPONENT_EXPECTED" >&2
+                COMPONENT_FAILURES=$((COMPONENT_FAILURES + 1))
+            fi
+        done
+        test "$COMPONENT_FAILURES" -eq 0
+        printf 'PASS: timing report negative controls\n'
+        exit
+        ;;
     all)
         COMPONENT_PREFIX="$COMPONENT_BUILD/install" \
             sh "$0" library
