@@ -974,7 +974,9 @@ int usb_submit_stream_buffer(struct bladerf_stream *stream, void *buffer,
 static void usb_deinit_stream(struct bladerf_stream *stream)
 {
     struct bladerf_usb *usb = stream->dev->backend_data;
-    usb->fn->deinit_stream(usb->driver, stream);
+    if (stream->backend_data != NULL) {
+        usb->fn->deinit_stream(usb->driver, stream);
+    }
 }
 
 /*
