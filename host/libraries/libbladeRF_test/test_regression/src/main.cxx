@@ -1409,6 +1409,10 @@ TEST_F(hil, quick_tune_refresh) {
                                 }
                             }
                         }
+                        bladerf_frequency readback = 0;
+                        ASSERT_EQ(0, bladerf_get_frequency(tuned, channel,
+                                                          &readback));
+                        EXPECT_NEAR(double(frequency), double(readback), 10);
                         uint8_t fastlock_setup;
                         ASSERT_EQ(0, bladerf_get_rfic_register(tuned, setup_address,
                                                                &fastlock_setup));
@@ -2905,7 +2909,25 @@ TEST(TEST_LIBBLADERF, rx_enable_latency) {
 }
 #endif
 
+#ifdef BLADERF_TEST_QUICK_READBACK
+TEST(TEST_LIBBLADERF, quick_readback) {
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_QUICK_READBACK "\""));
+}
+#endif
+
 #ifdef BLADERF_TEST_STREAM_EVENTS
+TEST(TEST_LIBBLADERF, async_submission) {
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_STREAM_EVENTS
+                              "\" --submit-stop"));
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_STREAM_EVENTS
+                              "\" --submit-idle"));
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_STREAM_EVENTS
+                              "\" --submit-multiple"));
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_STREAM_EVENTS
+                              "\" --submit-before-stop"));
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_STREAM_EVENTS
+                              "\" --sync-startup"));
+}
 TEST(TEST_LIBBLADERF, stream_events) {
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_STREAM_EVENTS "\""));
 }

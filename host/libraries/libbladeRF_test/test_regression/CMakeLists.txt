@@ -85,7 +85,7 @@ set(LIBBLADERF_REGRESSION_TARGETS
     libbladeRF_test_flash_id)
 
 foreach(fixture ctrl sync_init sync_ts_remaining device_cleanup rfic_port lms_dc config_lock
-                rfic_queue tuning_mode stream_events nios_vctcxo)
+                rfic_queue tuning_mode stream_events nios_vctcxo quick_readback)
     if(TARGET libbladeRF_test_${fixture})
         list(APPEND BLADERF_HIL_HOST_TARGETS libbladeRF_test_${fixture})
         string(TOUPPER "${fixture}" fixture_name)
@@ -189,6 +189,7 @@ string(CONCAT BLADERF_HIL_FILTER
     "libbladeRF.rfic_responses:libbladeRF.rx_enable_idempotent:"
     "libbladeRF.rx_enable_latency:libbladeRF.rx_enable_retry:"
     "libbladeRF.stream_events:libbladeRF.stream_disconnect:"
+    "libbladeRF.async_submission:libbladeRF.quick_readback:"
     "libbladeRF.rx_reorder_backpressure:"
     "libbladeRF.tx_reconfigure_drain:libbladeRF.rx_startup_order:"
     "libbladeRF.rx_startup_error:"
