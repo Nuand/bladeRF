@@ -134,7 +134,8 @@ struct backend_fns {
 
     /* Device startup and reset */
     int (*device_reset)(struct bladerf *dev);
-    int (*jump_to_bootloader)(struct bladerf *dev);
+    /* Report a command attempt even if its reply was lost. */
+    int (*jump_to_bootloader)(struct bladerf *dev, bool *command_attempted);
 
     /* Platform information */
     int (*get_cal)(struct bladerf *dev, char *cal);

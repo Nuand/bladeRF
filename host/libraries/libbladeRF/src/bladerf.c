@@ -221,6 +221,7 @@ void bladerf_close(struct bladerf *dev)
 
 int bladerf_jump_to_bootloader(struct bladerf *dev)
 {
+    bool command_attempted = false;
     int status;
 
     if (!dev->backend->jump_to_bootloader) {
@@ -229,9 +230,12 @@ int bladerf_jump_to_bootloader(struct bladerf *dev)
 
     MUTEX_LOCK(&dev->lock);
 
-    status = dev->backend->jump_to_bootloader(dev);
-    if (status == 0 || status == BLADERF_ERR_NODEV || status == BLADERF_ERR_IO ||
-        status == BLADERF_ERR_TIMEOUT || status == BLADERF_ERR_UNEXPECTED) {
+    status = dev->backend->jump_to_bootloader(dev, &command_attempted);
+    const bool ambiguous = status == BLADERF_ERR_IO ||
+                           status == BLADERF_ERR_TIMEOUT ||
+                           status == BLADERF_ERR_UNEXPECTED;
+    if (status == 0 || status == BLADERF_ERR_NODEV ||
+        (command_attempted && ambiguous)) {
         dev->invalidated = true;
     }
 

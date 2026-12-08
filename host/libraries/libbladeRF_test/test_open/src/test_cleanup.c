@@ -179,6 +179,11 @@ static int reset(struct bladerf *dev)
                reset_error == BLADERF_ERR_UNEXPECTED;
     return reset_error;
 }
+static int jump_to_bootloader(struct bladerf *dev, bool *command_attempted)
+{
+    *command_attempted = true;
+    return reset(dev);
+}
 static int vid_pid(struct bladerf *dev, uint16_t *vid, uint16_t *pid)
 { *vid = 0x2cf0; *pid = classic ? 0x5246 : 0x5250; return 0; }
 static int speed(struct bladerf *dev, bladerf_dev_speed *value)
@@ -292,7 +297,7 @@ static const struct backend_fns backend = {
     .ad56x1_vctcxo_trim_dac_read = read_trim,
     .ad56x1_vctcxo_trim_dac_write = write_trim, .retune2 = retune,
     .load_fpga = load, .adf400x_write = write_pll, .device_reset = reset,
-    .jump_to_bootloader = reset, .wishbone_master_read = read_counter,
+    .jump_to_bootloader = jump_to_bootloader, .wishbone_master_read = read_counter,
     .lms_read = read_lms, .lms_write = write_lms, .retune = retune_classic,
     .set_agc_dc_correction = agc_correction,
 };

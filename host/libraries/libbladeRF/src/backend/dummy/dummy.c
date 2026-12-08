@@ -132,8 +132,10 @@ static int dummy_device_reset(struct bladerf *dev)
     return 0;
 }
 
-static int dummy_jump_to_bootloader(struct bladerf *dev)
+static int dummy_jump_to_bootloader(struct bladerf *dev,
+                                    bool *command_attempted)
 {
+    *command_attempted = true;
     return 0;
 }
 
