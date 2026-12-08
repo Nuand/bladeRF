@@ -29,10 +29,15 @@
 
 #include "libbladeRF.h"
 #include "bladeRF2.h"
+#include "bladeRF1.h"
 #include "backend/backend.h"
+#include "backend/backend_config.h"
+#include "backend/usb/usb.h"
+#include "bladeRF.h"
 #include "board/board.h"
 #include "board/bladerf2/common.h"
 #include "board/bladerf1/flash.h"
+#include "board/bladerf1/calibration.h"
 
 
 static int load_error, read_error;
@@ -47,9 +52,12 @@ static int fail_init;
 static unsigned int load_calls;
 static int fail_allocation, fail_version, fail_config;
 static bool autoload;
+static bool classic, calibration;
+static unsigned int images_allocated, images_freed, tables_loaded;
 static uint32_t gpio, rffe;
 static uint16_t trim;
 static char image_path[] = "/tmp/bladerf-cleanup-XXXXXX";
+static char calibration_path[] = "/tmp/bladerf-calibration-XXXXXX";
 static bladerf_rfic_init_state rfic_state;
 
 static int ready(struct bladerf *dev) { return 1; }
@@ -70,7 +78,7 @@ static int reset(struct bladerf *dev)
     return reset_error;
 }
 static int vid_pid(struct bladerf *dev, uint16_t *vid, uint16_t *pid)
-{ *vid = 0x2cf0; *pid = 0x5250; return 0; }
+{ *vid = 0x2cf0; *pid = classic ? 0x5246 : 0x5250; return 0; }
 static int speed(struct bladerf *dev, bladerf_dev_speed *value)
 { *value = BLADERF_DEVICE_SPEED_SUPER; return 0; }
 static int firmware(struct bladerf *dev, struct bladerf_version *v)
@@ -99,6 +107,22 @@ static int retune(struct bladerf *dev, bladerf_channel ch, uint64_t ts,
 { ++close_io; if (departed) ++departed_io; return 0; }
 static int load(struct bladerf *dev, const uint8_t *image, size_t size)
 { ++load_calls; if (load_error) return load_error; configured = 1; fpga_minor = 16; return 0; }
+static int read_lms(struct bladerf *dev, uint8_t address, uint8_t *value)
+{
+    *value = 0;
+    if (address == 0x20) *value = 32;
+    if (address == 0x25) *value = 12;
+    return 0;
+}
+static int write_lms(struct bladerf *dev, uint8_t address, uint8_t value)
+{ return 0; }
+static int retune_classic(struct bladerf *dev, bladerf_channel ch, uint64_t ts,
+    uint16_t nint, uint32_t nfrac, uint8_t freqsel, uint8_t vcocap,
+    bool low_band, uint8_t xb_gpio, bool quick_tune)
+{ ++close_io; if (departed) ++departed_io; return 0; }
+static int agc_correction(struct bladerf *dev, int16_t q_max, int16_t i_max,
+    int16_t q_mid, int16_t i_mid, int16_t q_low, int16_t i_low)
+{ return 0; }
 
 static const struct backend_fns backend = {
     .get_vid_pid = vid_pid, .close = close_backend, .is_fw_ready = ready,
@@ -109,6 +133,9 @@ static const struct backend_fns backend = {
     .rffe_control_write = write_rffe, .ad56x1_vctcxo_trim_dac_read = read_trim,
     .ad56x1_vctcxo_trim_dac_write = write_trim, .retune2 = retune,
     .load_fpga = load, .adf400x_write = write_pll, .device_reset = reset,
+    .jump_to_bootloader = reset,
+    .lms_read = read_lms, .lms_write = write_lms, .retune = retune_classic,
+    .set_agc_dc_correction = agc_correction,
 };
 
 void *__real_calloc(size_t count, size_t size);
@@ -122,14 +149,26 @@ int __wrap_backend_open(struct bladerf *dev, struct bladerf_devinfo *info)
 int __wrap_config_load_options_file(struct bladerf *dev)
 { return fail_config; }
 char *__wrap_file_find(const char *name)
-{ if (autoload) return strdup(image_path); return NULL; }
+{
+    if (calibration && (strstr(name, "_dc_rx.tbl") ||
+                        strstr(name, "_dc_tx.tbl"))) {
+        return strdup(calibration_path);
+    }
+    if (autoload) return strdup(image_path);
+    return NULL;
+}
 int __wrap_spi_flash_read_flash_id(struct bladerf *dev, uint8_t *mid, uint8_t *did)
 { *mid = 0; *did = 0; return 0; }
 int __wrap_spi_flash_decode_flash_architecture(struct bladerf *dev,
                                               bladerf_fpga_size *size)
-{ dev->flash_arch->status = STATUS_SUCCESS; return 0; }
+{
+    dev->flash_arch->status = STATUS_SUCCESS;
+    dev->flash_arch->psize_bytes = 256;
+    dev->flash_arch->tsize_bytes = 4 * 1024 * 1024;
+    return 0;
+}
 int __wrap_spi_flash_read_fpga_size(struct bladerf *dev, bladerf_fpga_size *size)
-{ *size = BLADERF_FPGA_A4; return 0; }
+{ *size = classic ? BLADERF_FPGA_40KLE : BLADERF_FPGA_A4; return 0; }
 int __wrap_spi_flash_read_vctcxo_trim(struct bladerf *dev, uint16_t *value)
 { *value = 0x1ffc; return 0; }
 int __wrap_ina219_init(struct bladerf *dev, float resistance)
@@ -185,8 +224,238 @@ int __wrap_file_read_buffer(const char *name, uint8_t **buffer, size_t *size)
     return status;
 }
 
+struct bladerf_image *__real_bladerf_alloc_image(struct bladerf *dev,
+    bladerf_image_type type, uint32_t address, uint32_t length);
+struct bladerf_image *__wrap_bladerf_alloc_image(struct bladerf *dev,
+    bladerf_image_type type, uint32_t address, uint32_t length)
+{
+    struct bladerf_image *image =
+        __real_bladerf_alloc_image(dev, type, address, length);
+    if (image != NULL) ++images_allocated;
+    return image;
+}
+void __real_bladerf_free_image(struct bladerf_image *image);
+void __wrap_bladerf_free_image(struct bladerf_image *image)
+{
+    if (image != NULL) ++images_freed;
+    __real_bladerf_free_image(image);
+}
+int __real_dc_cal_tbl_image_load(struct bladerf *dev, struct dc_cal_tbl **table,
+                                const char *path);
+int __wrap_dc_cal_tbl_image_load(struct bladerf *dev, struct dc_cal_tbl **table,
+                                const char *path)
+{
+    int status = __real_dc_cal_tbl_image_load(dev, table, path);
+    if (status == 0 && *table != NULL) {
+        assert((*table)->n_entries == 1);
+        assert((*table)->entries[0].dc_i == 7);
+        ++tables_loaded;
+    }
+    return status;
+}
+
+#ifdef ENABLE_BACKEND_USB
+static int setting_error, jump_error;
+static unsigned int settings, jumps, usb_closed, wrong_order;
+static bool null_selected;
+static int usb_setting(void *driver, uint8_t setting)
+{
+    ++settings;
+    if (departed) ++departed_io;
+    assert(setting == USB_IF_NULL);
+    if (setting_error != 0) return setting_error;
+    null_selected = true;
+    return 0;
+}
+static int usb_control(void *driver, usb_target target, usb_request type,
+    usb_direction direction, uint8_t request, uint16_t value, uint16_t index,
+    void *buffer, uint32_t length, uint32_t timeout)
+{
+    assert(target == USB_TARGET_DEVICE && type == USB_REQUEST_VENDOR);
+    assert(direction == USB_DIR_HOST_TO_DEVICE);
+    assert(request == BLADE_USB_CMD_JUMP_TO_BOOTLOADER);
+    ++jumps;
+    if (!null_selected) ++wrong_order;
+    departed = true;
+    return jump_error;
+}
+static void usb_closed_driver(void *driver) { ++usb_closed; }
+static const struct usb_fns usb_driver = {
+    .change_setting = usb_setting, .control_transfer = usb_control,
+    .close = usb_closed_driver,
+};
+extern const struct backend_fns backend_fns_usb, backend_fns_usb_legacy;
+#endif
+
 int main(int argc, char **argv)
 {
+    if (argc == 2 && strcmp(argv[1], "--calibration-bounds") == 0) {
+        const size_t lengths[] = {0, 23, 31, 32, 43, 44, 63, 64};
+        const uint32_t counts[] = {0, 1, 2, UINT32_MAX};
+        const size_t minimum_lengths[2][4] = {
+            {SIZE_MAX, 32, 40, SIZE_MAX}, {SIZE_MAX, 44, 64, SIZE_MAX}};
+        unsigned int cases = 0, failures = 0;
+        for (unsigned int version = 1; version <= 2; ++version) {
+            for (unsigned int n = 0; n < 4; ++n) {
+                for (unsigned int l = 0; l < 8; ++l) {
+                    uint8_t payload[64] = {0};
+                    const size_t length = lengths[l];
+                    payload[0] = 0xb1;
+                    payload[1] = 0x1a;
+                    payload[6] = version;
+                    payload[10] = counts[n];
+                    payload[11] = counts[n] >> 8;
+                    payload[12] = counts[n] >> 16;
+                    payload[13] = counts[n] >> 24;
+                    uint8_t *buffer = malloc(length + (length == 0));
+                    assert(buffer != NULL);
+                    memcpy(buffer, payload, length);
+                    struct dc_cal_tbl *table = dc_cal_tbl_load(buffer, length);
+                    const bool valid = length >= minimum_lengths[version - 1][n];
+                    if ((table != NULL) != valid) {
+                        fprintf(stderr, "calibration version=%u count=%u "
+                                "length=%zu accepted=%d\n", version, counts[n],
+                                length, table != NULL);
+                        ++failures;
+                    }
+                    dc_cal_tbl_free(&table);
+                    free(buffer);
+                    ++cases;
+                }
+            }
+        }
+        struct bladerf dev;
+        struct bladerf_flash_arch flash;
+        struct dc_cal_tbl *table = NULL;
+        memset(&dev, 0, sizeof(dev));
+        memset(&flash, 0, sizeof(flash));
+        flash.psize_bytes = 256;
+        flash.tsize_bytes = 4 * 1024 * 1024;
+        dev.flash_arch = &flash;
+        struct bladerf_image *image = bladerf_alloc_image(
+            NULL, BLADERF_IMAGE_TYPE_RX_DC_CAL, UINT32_MAX, 32);
+        assert(image != NULL);
+        image->data[0] = 0xb1;
+        image->data[1] = 0x1a;
+        image->data[6] = 2;
+        image->data[10] = 1;
+        int fd = mkstemp(calibration_path);
+        assert(fd >= 0 && close(fd) == 0);
+        assert(bladerf_image_write(NULL, image, calibration_path) == 0);
+        bladerf_free_image(image);
+        int status = __real_dc_cal_tbl_image_load(&dev, &table, calibration_path);
+        if (status != BLADERF_ERR_INVAL || table != NULL) ++failures;
+        dc_cal_tbl_free(&table);
+        assert(unlink(calibration_path) == 0);
+        ++cases;
+        printf("calibration bounds: %u/%u cases passed\n", cases - failures, cases);
+        return failures != 0;
+    }
+#ifdef ENABLE_BACKEND_USB
+    if (argc == 2 && strcmp(argv[1], "--bootloader-usb") == 0) {
+        const struct backend_fns *backends[] = {
+            &backend_fns_usb, &backend_fns_usb_legacy};
+        const int results[][2] = {{0, 0}, {0, BLADERF_ERR_NODEV},
+            {0, BLADERF_ERR_TIMEOUT}, {BLADERF_ERR_IO, 0},
+            {BLADERF_ERR_UNSUPPORTED, 0}};
+        unsigned int failures = 0;
+        bladerf_log_set_verbosity(BLADERF_LOG_LEVEL_CRITICAL);
+        for (unsigned int b = 0; b < 2; ++b) {
+            for (unsigned int i = 0; i < 5; ++i) {
+                struct bladerf dev;
+                struct bladerf_usb *usb = calloc(1, sizeof(*usb));
+                assert(usb != NULL);
+                memset(&dev, 0, sizeof(dev));
+                MUTEX_INIT(&dev.lock);
+                usb->fn = &usb_driver;
+                dev.backend = backends[b];
+                dev.backend_data = usb;
+                departed = null_selected = false;
+                settings = jumps = usb_closed = wrong_order = departed_io = 0;
+                setting_error = results[i][0];
+                jump_error = results[i][1];
+                int expected = jump_error;
+                if (setting_error != 0) expected = setting_error;
+                int status = bladerf_jump_to_bootloader(&dev);
+                bool failed = status != expected || settings != 1 ||
+                    jumps != (setting_error == 0) || wrong_order != 0;
+                dev.backend->close(&dev);
+                failed |= departed_io != 0 || usb_closed != 1;
+                if (failed) {
+                    fprintf(stderr, "bootloader USB backend=%u case=%u "
+                            "status=%d settings=%u jumps=%u order=%u late=%u\n",
+                            b, i, status, settings, jumps, wrong_order, departed_io);
+                    ++failures;
+                }
+                MUTEX_DESTROY(&dev.lock);
+            }
+        }
+        printf("bootloader USB: %u/10 cases passed\n", 10 - failures);
+        return failures != 0;
+    }
+#endif
+    if (argc == 2 && (strcmp(argv[1], "--calibration") == 0 ||
+                     strcmp(argv[1], "--calibration-errors") == 0)) {
+        const bool errors = strcmp(argv[1], "--calibration-errors") == 0;
+        const int results[] = {0, BLADERF_ERR_IO, BLADERF_ERR_MEM};
+        unsigned int failures = 0;
+        struct bladerf_image *image = bladerf_alloc_image(
+            NULL, BLADERF_IMAGE_TYPE_RX_DC_CAL, UINT32_MAX, 44);
+        assert(image != NULL);
+        image->data[0] = 0xb1;
+        image->data[1] = 0x1a;
+        image->data[6] = 2;
+        image->data[10] = 1;
+        image->data[25] = 0xca;
+        image->data[26] = 0x9a;
+        image->data[27] = 0x3b;
+        image->data[28] = 7;
+        int fd = mkstemp(calibration_path);
+        assert(fd >= 0 && close(fd) == 0);
+        assert(bladerf_image_write(NULL, image, calibration_path) == 0);
+        bladerf_free_image(image);
+        classic = calibration = true;
+        bladerf_log_set_verbosity(BLADERF_LOG_LEVEL_ERROR);
+        if (errors) {
+            assert(unsetenv("BLADERF_FORCE_NO_FPGA_PRESENT") == 0);
+        } else {
+            assert(setenv("BLADERF_FORCE_NO_FPGA_PRESENT", "1", 1) == 0);
+        }
+        for (unsigned int i = 0; i < sizeof(results) / sizeof(results[0]); ++i) {
+            struct bladerf *dev = NULL;
+            configured = 0;
+            read_error = results[i];
+            images_allocated = images_freed = tables_loaded = 0;
+            assert(bladerf_open_with_devinfo(&dev, NULL) == 0);
+            int gain_status = 0;
+            if (!errors && read_error == 0) {
+                size_t bytes;
+                assert(bladerf_get_fpga_bytes(dev, &bytes) == 0);
+                fd = mkstemp(image_path);
+                assert(fd >= 0 && ftruncate(fd, bytes) == 0 && close(fd) == 0);
+                gpio = 1;
+                assert(bladerf_load_fpga(dev, image_path) == 0);
+                gain_status = bladerf_set_gain_mode(
+                    dev, BLADERF_CHANNEL_RX(0), BLADERF_GAIN_AUTOMATIC);
+                assert(unlink(image_path) == 0);
+            }
+            bladerf_close(dev);
+            unsigned int expected = 2;
+            if (read_error != 0) expected = 0;
+            if (tables_loaded != expected || images_allocated != images_freed ||
+                gain_status != 0) {
+                fprintf(stderr, "calibration read=%d loaded=%u expected=%u "
+                        "images=%u/%u agc=%d\n", read_error, tables_loaded,
+                        expected, images_allocated, images_freed, gain_status);
+                ++failures;
+            }
+        }
+        assert(calls == closed);
+        assert(unlink(calibration_path) == 0);
+        printf("calibration %s: %u/3 cases passed\n",
+               argv[1], 3 - failures);
+        return failures != 0;
+    }
     if (argc == 2 && strcmp(argv[1], "--allocation") == 0) {
         unsigned int failures = 0;
         for (int allocation = 1; allocation <= 3; ++allocation) {
@@ -215,7 +484,9 @@ int main(int argc, char **argv)
         printf("open allocation cleanup: %u/3 cases passed\n", 3 - failures);
         return failures != 0;
     }
-    if (argc == 2 && strcmp(argv[1], "--reset") == 0) {
+    if (argc == 2 && (strcmp(argv[1], "--reset") == 0 ||
+                     strcmp(argv[1], "--bootloader") == 0)) {
+        const bool bootloader = strcmp(argv[1], "--bootloader") == 0;
         const int results[] = {0, BLADERF_ERR_NODEV, BLADERF_ERR_IO,
             BLADERF_ERR_TIMEOUT, BLADERF_ERR_UNEXPECTED,
             BLADERF_ERR_UNSUPPORTED, BLADERF_ERR_INVAL};
@@ -227,7 +498,13 @@ int main(int argc, char **argv)
             configured = 1;
             assert(bladerf_open_with_devinfo(&dev, NULL) == 0);
             reset_error = results[i];
-            assert(bladerf_device_reset(dev) == reset_error);
+            int status;
+            if (bootloader) {
+                status = bladerf_jump_to_bootloader(dev);
+            } else {
+                status = bladerf_device_reset(dev);
+            }
+            assert(status == reset_error);
             const bool reset_accepted = departed;
             departed_io = close_io = 0;
             bladerf_close(dev);
@@ -243,7 +520,7 @@ int main(int argc, char **argv)
             assert(close_io != 0);
         }
         assert(calls == closed);
-        printf("reset close: %u/7 cases passed\n", 7 - failures);
+        printf("%s close: %u/7 cases passed\n", argv[1], 7 - failures);
         return failures != 0;
     }
     if (argc != 1) {
