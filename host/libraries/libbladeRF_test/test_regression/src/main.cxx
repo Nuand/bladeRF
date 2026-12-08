@@ -4008,6 +4008,12 @@ TEST(TEST_LIBBLADERF, rx_dc_fields) {
                               "\" --rx-dc-fields"));
 }
 
+TEST(TEST_LIBBLADERF, fir_rate_readback)
+{
+    ASSERT_EQ(
+        0, std::system("\"" BLADERF_TEST_TUNING_MODE "\" --fir-rate-readback"));
+}
+
 TEST(TEST_LIBBLADERF, sample_rate_limits) {
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_TUNING_MODE
                               "\" --sample-rate-limits"));
