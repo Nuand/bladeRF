@@ -560,7 +560,23 @@ static void test_rejected_sync_config(struct bladerf *dev)
     puts("PASS: rejected sync configurations preserve RX/TX workers, GPIO and reload guards");
 }
 
-static void test_reload(struct bladerf *dev, bool configured)
+static int unexpected_filter_read(struct bladerf *dev,
+                                  bladerf_channel ch,
+                                  bladerf_rfic_rxfir *rx,
+                                  bladerf_rfic_txfir *tx)
+{
+    return BLADERF_ERR_UNEXPECTED;
+}
+
+static int unexpected_filter_write(struct bladerf *dev,
+                                   bladerf_channel ch,
+                                   bladerf_rfic_rxfir rx,
+                                   bladerf_rfic_txfir tx)
+{
+    return BLADERF_ERR_UNEXPECTED;
+}
+
+static void test_reload(struct bladerf *dev, bool configured, bool partial)
 {
     struct bladerf2_board_data *bd = dev->board_data;
     struct backend_fns backend = backend_fns_usb;
@@ -664,6 +680,51 @@ static void test_reload(struct bladerf *dev, bool configured)
     REQUIRE(host_calls == 0 && fpga_calls == 0);
     corrupt_byte = -1;
 
+    if (partial) {
+        const struct controller_fns sentinel = {
+            .command_mode = RFIC_COMMAND_FPGA,
+            .get_filter   = unexpected_filter_read,
+            .set_filter   = unexpected_filter_write,
+        };
+        transfer_result = LIBUSB_ERROR_TIMEOUT;
+        REQUIRE(dev->board->load_fpga(dev, &image, length) ==
+                BLADERF_ERR_TIMEOUT);
+        REQUIRE(load_phase == 3 && bd->state == STATE_FPGA_LOADED &&
+                bd->rfic == NULL);
+        struct bladerf_version version;
+        REQUIRE(bladerf_fpga_version(dev, &version) == 0 &&
+                version.minor == 16);
+
+        /* A sentinel makes accidental controller dispatch observable. */
+        bd->rfic = &sentinel;
+        bladerf_rfic_rxfir rx;
+        bladerf_rfic_txfir tx;
+        float temperature;
+        const char *name;
+        const int statuses[] = {
+            bladerf_get_rfic_rx_fir(dev, &rx),
+            bladerf_get_rfic_tx_fir(dev, &tx),
+            bladerf_set_rfic_rx_fir(dev, BLADERF_RFIC_RXFIR_DEC4),
+            bladerf_set_rfic_tx_fir(dev, BLADERF_RFIC_TXFIR_INT4),
+            bladerf_get_rfic_temperature(dev, &temperature),
+            bladerf_get_gain_stages(dev, BLADERF_CHANNEL_RX(0), &name, 1),
+            bladerf_get_rf_ports(dev, BLADERF_CHANNEL_TX(0), &name, 1),
+        };
+        bd->rfic        = NULL;
+        transfer_result = 0;
+        REQUIRE(dev->board->load_fpga(dev, &image, length) == BLADERF_ERR_IO);
+        REQUIRE(load_phase == 4);
+        unsigned int failures = 0;
+        for (size_t j = 0; j < ARRAY_SIZE(statuses); ++j) {
+            if (statuses[j] != BLADERF_ERR_NOT_INIT) {
+                fprintf(stderr, "Partial reload RFIC request %zu returned %d\n",
+                        j, statuses[j]);
+                ++failures;
+            }
+        }
+        REQUIRE(failures == 0);
+    }
+
     load_error = BLADERF_ERR_TIMEOUT;
     REQUIRE(dev->board->load_fpga(dev, &image, length) == BLADERF_ERR_TIMEOUT);
     REQUIRE(load_phase == 1 && bd->state == STATE_FIRMWARE_LOADED);
@@ -699,7 +760,8 @@ int main(int argc, char **argv)
     test_wire(&dev);
     test_advertised(&dev);
     test_readiness_and_legacy(&dev);
-    test_reload(&dev, argc == 2 && strcmp(argv[1], "--configured-reload") == 0);
+    test_reload(&dev, argc == 2 && strcmp(argv[1], "--configured-reload") == 0,
+                argc == 2 && strcmp(argv[1], "--partial-reload-rfic") == 0);
     MUTEX_DESTROY(&dev.lock);
     printf("PASS: %u simulated bulk transfers; no hardware accessed\n", transfers);
     return 0;
