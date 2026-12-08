@@ -83,7 +83,11 @@ int stream_condition_destroy(pthread_cond_t *condition);
 #undef free
 #include "bladerf.c"
 #include "streaming/sync.c"
+static int scheduled_run(struct bladerf_stream *stream,
+                         bladerf_channel_layout layout);
+#define async_run_stream scheduled_run
 #include "streaming/sync_worker.c"
+#undef async_run_stream
 #undef libusb_alloc_transfer
 #undef libusb_free_transfer
 
@@ -352,6 +356,35 @@ static int submit_timed_wait(pthread_cond_t *condition, pthread_mutex_t *mutex,
     return posix_cond_timedwait(condition, mutex, timeout);
 }
 
+static bool hold_primed_worker, primed_stop;
+static unsigned int primed_starts;
+
+static int scheduled_run(struct bladerf_stream *stream,
+                         bladerf_channel_layout layout)
+{
+    if (hold_primed_worker) {
+        pthread_mutex_lock(&submit_gate);
+        while (!primed_stop) {
+            if (posix_cond_timedwait(&submit_changed, &submit_gate, 1000)) {
+                pthread_mutex_unlock(&submit_gate);
+                return BLADERF_ERR_TIMEOUT;
+            }
+        }
+        pthread_mutex_unlock(&submit_gate);
+    }
+    return async_run_stream(stream, layout);
+}
+
+static int primed_backend(struct bladerf_stream *stream,
+                          bladerf_channel_layout layout)
+{
+    ++primed_starts;
+    MUTEX_LOCK(&stream->lock);
+    stream->state = STREAM_DONE;
+    MUTEX_UNLOCK(&stream->lock);
+    return 0;
+}
+
 static int stream_backend(struct bladerf_stream *stream,
                           bladerf_channel_layout layout)
 {
@@ -362,8 +395,15 @@ static int stream_backend(struct bladerf_stream *stream,
 static int submit_backend(struct bladerf_stream *stream, void *buffer,
                           size_t *length, unsigned int timeout, bool nonblock)
 {
-    return lusb_submit_stream_buffer(NULL, stream, buffer, length, timeout,
-                                     nonblock);
+    int status = lusb_submit_stream_buffer(NULL, stream, buffer, length,
+                                           timeout, nonblock);
+    if (hold_primed_worker && buffer == BLADERF_STREAM_SHUTDOWN) {
+        pthread_mutex_lock(&submit_gate);
+        primed_stop = true;
+        pthread_cond_signal(&submit_changed);
+        pthread_mutex_unlock(&submit_gate);
+    }
+    return status;
 }
 
 static int submit_board(struct bladerf_stream *stream, void *buffer,
@@ -790,6 +830,32 @@ int main(int argc, char **argv)
     MUTEX_INIT(&stream.lock);
     COND_INIT(&stream.can_submit_buffer);
     unsigned int failures = 0;
+    if (argc == 2 && strcmp(argv[1], "--primed-teardown") == 0) {
+        const struct backend_fns functions = {
+            .init_stream          = init_backend,
+            .deinit_stream        = deinit_backend,
+            .stream               = primed_backend,
+            .submit_stream_buffer = submit_backend,
+        };
+        const struct board_fns board = {
+            .get_fw_version   = firmware_version,
+            .get_capabilities = capabilities,
+        };
+        struct bladerf_sync sync = { .initialized = false };
+        dev.backend              = &functions;
+        dev.board                = &board;
+        hold_primed_worker       = true;
+        assert(sync_init(&sync, &dev, BLADERF_RX_X1, BLADERF_FORMAT_SC16_Q11, 4,
+                         8192, USB_MSG_SIZE_SS, 2, 0) == 0);
+        assert(sync_prime_stream(&sync, 1000) == 0);
+        assert(sync.active_calls == 0);
+        const int status = sync_deinit(&sync);
+        printf("primed RX teardown: status=%d post-stop backend starts=%u\n",
+               status, primed_starts);
+        COND_DESTROY(&stream.can_submit_buffer);
+        MUTEX_DESTROY(&stream.lock);
+        return status != 0 || primed_starts != 0;
+    }
     if (argc == 2 && strcmp(argv[1], "--rx-restart-order") == 0) {
         struct libusb_transfer third = { .dev_handle = NULL };
         struct libusb_transfer fourth = { .dev_handle = NULL };
