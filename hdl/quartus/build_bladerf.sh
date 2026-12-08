@@ -536,6 +536,11 @@ quartus_sh --64bit \
            -force    "${force}" \
            -seed     "${seed}"
 
+if [[ ${flow} == "full" ]]; then
+    quartus_sta --64bit -t "$SCRIPT_DIR/check_fifo_timing.tcl" \
+        "$PROJECT_NAME" "$rev"
+fi
+
 popd
 
 if [[ ${flow} == "full" ]]; then

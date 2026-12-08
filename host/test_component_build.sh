@@ -187,6 +187,11 @@ EOF
         done
         test "$COMPONENT_FAILURES" -eq 0
         printf 'PASS: timing report negative controls\n'
+        "${BLADERF_TEST_TCLSH:-tclsh}" \
+            "$COMPONENT_ROOT/host/test_fifo_timing.tcl" \
+            "$COMPONENT_ROOT/hdl/quartus/check_fifo_timing.tcl" \
+            "$COMPONENT_BUILD" \
+            "$COMPONENT_ROOT/hdl/fpga/ip/altera/common_dcfifo/common_dcfifo.vhd"
         exit
         ;;
     all)
