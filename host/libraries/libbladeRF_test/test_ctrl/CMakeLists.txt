@@ -67,6 +67,13 @@ include_directories(${INCLUDES})
 add_executable(libbladeRF_test_ctrl ${SRC})
 target_link_libraries(libbladeRF_test_ctrl ${LIBS})
 
+if(UNIX)
+    add_executable(libbladeRF_test_config_lock src/test_config_lock.c)
+    target_include_directories(libbladeRF_test_config_lock PRIVATE
+        ${libbladeRF_SOURCE_DIR}/src)
+    target_link_libraries(libbladeRF_test_config_lock ${LIBS})
+endif()
+
 if(UNIX AND NOT APPLE)
     add_executable(libbladeRF_test_lms_dc
         src/test_lms_dc.c ${BLADERF_FPGA_COMMON_SOURCE_DIR}/lms.c)
