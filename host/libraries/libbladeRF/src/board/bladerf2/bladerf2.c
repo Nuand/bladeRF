@@ -856,9 +856,30 @@ static int bladerf2_enable_module(struct bladerf *dev,
     if (_get_rffe_control_bit_for_ch(ch) < 0) {
         return BLADERF_ERR_INVAL;
     }
+    struct bladerf_sync *sync = &board_data->sync[dir];
     if (enable) {
+        if (dev->feature == BLADERF_FEATURE_OVERSAMPLE && dev->rate_streams) {
+            MUTEX_LOCK(sync->admission);
+            const bool active = sync->active_calls != 0;
+            MUTEX_UNLOCK(sync->admission);
+            if (active) {
+                uint32_t reg;
+                CHECK_STATUS(dev->backend->rffe_control_read(dev, &reg));
+                const bool rx_x2 = sync->initialized &&
+                                   sync->stream_config.layout == BLADERF_RX_X2;
+                if (!_rffe_ch_enabled(reg, ch) ||
+                    !_rffe_dir_enabled(reg, dir) ||
+                    (rx_x2 && !_rffe_dir_otherwise_enabled(reg, ch)) ||
+                    board_data->backend_pending[dir] ||
+                    board_data->enable_retune_pending[dir] ||
+                    (dir == BLADERF_TX && board_data->pending_tx_spdt)) {
+                    CHECK_STATUS(sync_wait_for_rate_control(sync, dev, NULL,
+                                                            NULL));
+                    CHECK_BOARD_STATE(STATE_INITIALIZED);
+                }
+            }
+        }
         if (board_data->dormant_x1_peer_mask[dir] == (1u << ch)) {
-            struct bladerf_sync *sync = &board_data->sync[dir];
             const struct stream_config *config = &sync->stream_config;
             int status = dev->board->sync_config(
                 dev, config->layout, config->format, sync->buf_mgmt.num_buffers,
@@ -875,7 +896,6 @@ static int bladerf2_enable_module(struct bladerf *dev,
     if (board_data->dormant_x1_peer_mask[dir] == (1u << ch)) {
         board_data->dormant_x1_peer_mask[dir] = 0;
     }
-    struct bladerf_sync *sync = &board_data->sync[dir];
     sync_config_changing(sync, true);
     int status = board_data->rfic->enable_module(dev, ch, enable);
     sync_config_changing(sync, false);
@@ -1392,26 +1412,10 @@ check_rate:
 
     bool rx_waiting_for_fire = false;
     if ((!unchanged || board_data->pending_tx_spdt) && dev->rate_streams) {
-        if (dir == BLADERF_RX && dev->board->read_trigger) {
-            MUTEX_LOCK(sync->admission);
-            const bool active = sync->active_calls != 0;
-            MUTEX_UNLOCK(sync->admission);
-
-            if (active) {
-                const uint8_t armed = BLADERF_TRIGGER_REG_ARM |
-                                      BLADERF_TRIGGER_REG_LINE;
-                uint8_t trigger;
-                int rc = dev->board->read_trigger(dev, BLADERF_CHANNEL_RX(0),
-                                                  BLADERF_TRIGGER_J51_1, &trigger);
-                if (rc == 0) {
-                    rx_waiting_for_fire =
-                        (trigger & (armed | BLADERF_TRIGGER_REG_FIRE)) == armed;
-                } else if (rc != BLADERF_ERR_UNSUPPORTED) {
-                    return rc;
-                }
-            }
-        }
-        if (!rx_waiting_for_fire && sync_wait_for_rate_control(sync, &dev->lock)) {
+        bool recheck = false;
+        CHECK_STATUS(sync_wait_for_rate_control(sync, dev, &recheck,
+                                                &rx_waiting_for_fire));
+        if (recheck) {
             goto check_rate;
         }
     }

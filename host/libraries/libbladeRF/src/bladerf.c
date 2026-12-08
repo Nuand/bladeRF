@@ -542,9 +542,6 @@ static struct bladerf_sync *lock_rate_control(struct bladerf *dev,
     MUTEX_LOCK(sync->admission);
     ++sync->rate_controls;
     MUTEX_UNLOCK(sync->admission);
-    if (!assigning_rate) {
-        sync_wait_for_rate_control(sync, &dev->lock);
-    }
     return sync;
 }
 
@@ -854,6 +851,11 @@ int bladerf_set_frequency(struct bladerf *dev,
 {
     int status;
     struct bladerf_sync *gate = lock_rate_control(dev, ch, false);
+    if (gate) {
+        bool rx_waiting_for_fire = false;
+        CHECK_STATUS(sync_wait_for_rate_control(gate, dev, NULL,
+                                                &rx_waiting_for_fire));
+    }
 
     CHECK_STATUS(dev->board->set_frequency(dev, ch, frequency));
     /* The bladeRF2 gain tables are per channel, but the LO is per direction. */
@@ -2227,20 +2229,49 @@ int bladerf_get_feature(struct bladerf *dev, bladerf_feature* feature)
 /* Calibration */
 /******************************************************************************/
 
-static int set_gain_calibration_locked(struct bladerf *dev,
-                                       bladerf_channel ch,
-                                       struct bladerf_gain_cal_tbl next,
-                                       bool preserve_mode)
+static int set_gain_calibration_locked(
+    struct bladerf *dev,
+    bladerf_channel ch,
+    const struct bladerf_gain_cal_tbl *loaded,
+    bool enable,
+    struct bladerf_sync *gate)
 {
-    struct bladerf_gain_cal_tbl previous = dev->gain_tbls[ch];
-    const bladerf_frequency crossover =
-        gain_cal_rx_crossover(dev->gain_tbls, 0);
+    struct bladerf_gain_cal_tbl previous, next;
+    bool change_route, recheck;
     bladerf_frequency frequency = 0;
     bool restore_route          = false;
     int status;
 
+    if (ch < 0 || ch >= NUM_GAIN_CAL_TBLS) {
+        return BLADERF_ERR_INVAL;
+    }
+    do {
+        previous = dev->gain_tbls[ch];
+        if (loaded) {
+            next = *loaded;
+        } else {
+            if (previous.state == BLADERF_GAIN_CAL_UNINITIALIZED) {
+                log_warning("%s: Gain calibration not loaded\n", __FUNCTION__);
+                return 0;
+            }
+            next         = previous;
+            next.enabled = enable;
+        }
+        struct bladerf_gain_cal_tbl tables[NUM_GAIN_CAL_TBLS];
+        memcpy(tables, dev->gain_tbls, sizeof(tables));
+        tables[ch]   = next;
+        change_route = gain_cal_rx_crossover(tables, 0) !=
+                       gain_cal_rx_crossover(dev->gain_tbls, 0);
+        recheck = false;
+        if (change_route && gate) {
+            bool rx_waiting_for_fire = false;
+            CHECK_STATUS(sync_wait_for_rate_control(gate, dev, &recheck,
+                                                    &rx_waiting_for_fire));
+        }
+    } while (recheck);
+
     dev->gain_tbls[ch] = next;
-    if (gain_cal_rx_crossover(dev->gain_tbls, 0) != crossover) {
+    if (change_route) {
         if (dev->pending_rx_route) {
             bladerf_timestamp now;
             CHECK_STATUS(dev->board->get_timestamp(dev, BLADERF_RX, &now));
@@ -2254,8 +2285,11 @@ static int set_gain_calibration_locked(struct bladerf *dev,
         restore_route = true;
         CHECK_STATUS(dev->board->set_frequency(dev, ch, frequency));
     }
-    CHECK_STATUS(set_gain_locked(dev, ch, next.gain_target, preserve_mode,
+    CHECK_STATUS(set_gain_locked(dev, ch, next.gain_target, loaded != NULL,
                                  &dev->gain_tbls[ch]));
+    if (loaded) {
+        gain_cal_tbl_free(&previous);
+    }
     return 0;
 
 error:
@@ -2342,9 +2376,7 @@ int bladerf_load_gain_calibration(struct bladerf *dev, bladerf_channel ch, const
     }
 
     CHECK_STATUS(load_gain_calibration(dev, ch, full_path_bin, &loaded));
-    struct bladerf_gain_cal_tbl previous = dev->gain_tbls[ch];
-    CHECK_STATUS(set_gain_calibration_locked(dev, ch, loaded, true));
-    gain_cal_tbl_free(&previous);
+    CHECK_STATUS(set_gain_calibration_locked(dev, ch, &loaded, true, gate));
 
 error:
     if (status != 0) {
@@ -2367,13 +2399,7 @@ int bladerf_enable_gain_calibration(struct bladerf *dev, bladerf_channel ch, boo
     int status = 0;
 
     struct bladerf_sync *gate = lock_rate_control(dev, ch, false);
-    if (dev->gain_tbls[ch].state == BLADERF_GAIN_CAL_UNINITIALIZED) {
-        log_warning("%s: Gain calibration not loaded\n", __FUNCTION__);
-    } else {
-        struct bladerf_gain_cal_tbl next = dev->gain_tbls[ch];
-        next.enabled                     = en;
-        status = set_gain_calibration_locked(dev, ch, next, false);
-    }
+    status = set_gain_calibration_locked(dev, ch, NULL, en, gate);
     unlock_rate_control(dev, gate);
     return status;
 }

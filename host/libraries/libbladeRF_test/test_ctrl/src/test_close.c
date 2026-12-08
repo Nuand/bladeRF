@@ -205,9 +205,8 @@ static int closing_set_rate(struct bladerf *dev,
                             bladerf_sample_rate rate,
                             bladerf_sample_rate *actual)
 {
-    sync_wait_for_rate_control(&dev->rate_streams[ch & BLADERF_DIRECTION_MASK],
-                               &dev->lock);
-    return 0;
+    return sync_wait_for_rate_control(
+        &dev->rate_streams[ch & BLADERF_DIRECTION_MASK], dev, NULL, NULL);
 }
 
 static int inspect_closing_admission(struct bladerf *dev)

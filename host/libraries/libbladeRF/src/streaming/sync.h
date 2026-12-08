@@ -27,6 +27,7 @@
 
 #include <libbladeRF.h>
 
+#include "board/board.h"
 #include "thread.h"
 
 /* These parameters are only written during sync_init */
@@ -229,24 +230,45 @@ struct bladerf_sync {
     struct sync_meta meta;
 };
 
-/* A reserved rate control keeps new calls out while the device lock is
- * released for a trigger. Return true if device state must be read again. */
-static inline bool sync_wait_for_rate_control(struct bladerf_sync *sync,
-                                              MUTEX *device_lock)
+/* A rate reservation keeps new calls out if the device lock is released.
+ * Clock changes can proceed before a trigger. Topology changes must drain. */
+static inline int sync_wait_for_rate_control(struct bladerf_sync *sync,
+                                             struct bladerf *dev,
+                                             bool *recheck,
+                                             bool *rx_waiting_for_fire)
 {
     MUTEX_LOCK(sync->admission);
+    if (rx_waiting_for_fire && sync == &dev->rate_streams[BLADERF_RX] &&
+        sync->active_calls && dev->board->read_trigger) {
+        MUTEX_UNLOCK(sync->admission);
+        uint8_t trigger;
+        const uint8_t armed = BLADERF_TRIGGER_REG_ARM | BLADERF_TRIGGER_REG_LINE;
+        int rc = dev->board->read_trigger(dev, BLADERF_CHANNEL_RX(0),
+                                          BLADERF_TRIGGER_J51_1, &trigger);
+        if (rc == 0 && (trigger & (armed | BLADERF_TRIGGER_REG_FIRE)) == armed) {
+            *rx_waiting_for_fire = true;
+            return 0;
+        }
+        if (rc != 0 && rc != BLADERF_ERR_UNSUPPORTED) {
+            return rc;
+        }
+        MUTEX_LOCK(sync->admission);
+    }
     bool waited = sync->active_calls != 0;
     if (waited) {
-        MUTEX_UNLOCK(device_lock);
+        MUTEX_UNLOCK(&dev->lock);
         do {
             COND_WAIT(&sync->drained, sync->admission);
         } while (sync->active_calls);
     }
     MUTEX_UNLOCK(sync->admission);
     if (waited) {
-        MUTEX_LOCK(device_lock);
+        MUTEX_LOCK(&dev->lock);
     }
-    return waited;
+    if (recheck) {
+        *recheck = waited;
+    }
+    return 0;
 }
 
 int sync_validate_config(struct bladerf *dev, bladerf_format format,
