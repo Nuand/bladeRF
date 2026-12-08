@@ -30,39 +30,36 @@ int main(int argc, char *argv[])
         return EXIT_FAILURE;
     }
 
-    if (argc > 1 && strcmp(argv[1], "--invalid-formats") == 0) {
-        if (strcmp(bladerf_get_board_name(dev), "bladerf1") == 0) {
-            const bladerf_format formats[] = {
-                BLADERF_FORMAT_SC8_Q7, BLADERF_FORMAT_SC8_Q7_META
-            };
-            for (size_t i = 0; i < sizeof(formats) / sizeof(formats[0]); ++i) {
-                status = bladerf_sync_config(dev, BLADERF_RX_X1, formats[i],
-                                             64, 16384, 16, 3500);
-                if (status != BLADERF_ERR_UNSUPPORTED) {
-                    fprintf(stderr, "Unexpected SC8 sync status: %d\n", status);
-                    status = EXIT_FAILURE;
-                    goto out;
-                }
-                status = bladerf_init_stream(&stream, dev, unused_callback,
-                                             &buffers, 64,
-                                             formats[i], 16384, 16, NULL);
-                if (status != BLADERF_ERR_UNSUPPORTED) {
-                    fprintf(stderr, "Unexpected SC8 async status: %d\n", status);
-                    status = EXIT_FAILURE;
-                    goto out;
-                }
+    if (strcmp(bladerf_get_board_name(dev), "bladerf1") == 0) {
+        const bladerf_format formats[] = {
+            BLADERF_FORMAT_SC8_Q7, BLADERF_FORMAT_SC8_Q7_META
+        };
+        for (size_t i = 0; i < sizeof(formats) / sizeof(formats[0]); ++i) {
+            status = bladerf_sync_config(dev, BLADERF_RX_X1, formats[i],
+                                         64, 16384, 16, 3500);
+            if (status != BLADERF_ERR_UNSUPPORTED) {
+                fprintf(stderr, "Unexpected SC8 sync status: %d\n", status);
+                status = EXIT_FAILURE;
+                goto out;
+            }
+            status = bladerf_init_stream(&stream, dev, unused_callback,
+                                         &buffers, 64,
+                                         formats[i], 16384, 16, NULL);
+            if (status != BLADERF_ERR_UNSUPPORTED) {
+                fprintf(stderr, "Unexpected SC8 async status: %d\n", status);
+                status = EXIT_FAILURE;
+                goto out;
             }
         }
+    }
 
-        status = bladerf_init_stream(&stream, dev, unused_callback, &buffers, 64,
-                                     BLADERF_FORMAT_SC16_Q11_PACKED, 16384, 16,
-                                     NULL);
-        if (status != BLADERF_ERR_UNSUPPORTED) {
-            fprintf(stderr, "Unexpected packed async status: %d\n", status);
-            status = EXIT_FAILURE;
-            goto out;
-        }
-
+    status = bladerf_init_stream(&stream, dev, unused_callback, &buffers, 64,
+                                 BLADERF_FORMAT_SC16_Q11_PACKED, 16384, 16,
+                                 NULL);
+    if (status != BLADERF_ERR_UNSUPPORTED) {
+        fprintf(stderr, "Unexpected packed async status: %d\n", status);
+        status = EXIT_FAILURE;
+        goto out;
     }
 
     status = bladerf_sync_config(dev, BLADERF_MODULE_RX,

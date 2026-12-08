@@ -1385,6 +1385,17 @@ TEST_F(hil, stream_timeouts)
     }
 }
 
+static int get_test_board(std::string &board) {
+    struct bladerf *dev = nullptr;
+    int result = bladerf_open(&dev, nullptr);
+    if (result != 0) {
+        return result;
+    }
+    board = bladerf_get_board_name(dev);
+    bladerf_close(dev);
+    return 0;
+}
+
 TEST(TEST_LIBBLADERF, version) {
     status = std::system("./output/libbladeRF_test_version");
     ASSERT_EQ(0, status);
@@ -1449,11 +1460,21 @@ TEST(TEST_LIBBLADERF, tune_timing) {
 }
 
 TEST(TEST_LIBBLADERF, rx_discont) {
+    std::string board;
+    ASSERT_EQ(0, get_test_board(board));
     status = std::system("./output/libbladeRF_test_rx_discont -b 16 -i 1000");
     ASSERT_EQ(0, status);
-    status = std::system("./output/libbladeRF_test_rx_discont -b 8 -i 1000");
-    ASSERT_EQ(0, status);
+    if (board != "bladerf1") {
+        status = std::system("./output/libbladeRF_test_rx_discont -b 8 -i 1000");
+        ASSERT_EQ(0, status);
+    }
 }
+
+#ifdef BLADERF_TEST_LOOPBACK_ERRORS
+TEST(TEST_LIBBLADERF, digital_loopback_worker_errors) {
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_LOOPBACK_ERRORS "\""));
+}
+#endif
 
 TEST(TEST_LIBBLADERF, unused_sync) {
     status = std::system("./output/libbladeRF_test_unused_sync");
@@ -1526,6 +1547,8 @@ TEST(TEST_LIBBLADERF, rx_scheduled) {
 }
 
 TEST(TEST_LIBBLADERF, digital_loopback) {
+    std::string board;
+    ASSERT_EQ(0, get_test_board(board));
     std::string command;
     std::string sample_formats[] = {"8", "16"};
     std::string loopback_modes[] = {"fw", "fpga", "rfic"};
@@ -1535,6 +1558,10 @@ TEST(TEST_LIBBLADERF, digital_loopback) {
 
     for (int i = 0; i < num_formats; i++) {
         for (int j = 0; j < num_loopback_modes; j++) {
+            if (board == "bladerf1" &&
+                (sample_formats[i] == "8" || loopback_modes[j] == "rfic")) {
+                continue;
+            }
             command = "./output/libbladeRF_test_digital_loopback -c 20000000";
             command += " -b " + sample_formats[i];
             command += " -l " + loopback_modes[j];
@@ -1565,6 +1592,8 @@ TEST(TEST_LIBBLADERF, sync) {
 }
 
 TEST(TEST_LIBBLADERF, rx_meta) {
+    std::string board;
+    ASSERT_EQ(0, get_test_board(board));
     std::string command;
     std::string sample_formats[] = {"8", "16"};
     std::string mimo_enable[] = {"", "-m"};
@@ -1574,6 +1603,10 @@ TEST(TEST_LIBBLADERF, rx_meta) {
 
     for (int i = 0; i < num_formats; i++) {
         for (int j = 0; j < num_mimo_states; j++) {
+            if (board == "bladerf1" &&
+                (sample_formats[i] == "8" || mimo_enable[j] == "-m")) {
+                continue;
+            }
             command = "./output/libbladeRF_test_rx_meta";
             command += " -b " + sample_formats[i];
             command += " " + mimo_enable[j];
@@ -1606,6 +1639,11 @@ TEST(TEST_LIBBLADERF, scheduled_retune) {
 }
 
 TEST(TEST_LIBBLADERF, gain_calibration) {
+    std::string board;
+    ASSERT_EQ(0, get_test_board(board));
+    if (board == "bladerf1") {
+        GTEST_SKIP() << "Gain calibration requires bladeRF 2.0";
+    }
     status = std::system("./output/libbladeRF_test_gain_calibration");
     ASSERT_EQ(0, status);
 }

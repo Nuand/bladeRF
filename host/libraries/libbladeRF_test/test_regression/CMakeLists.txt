@@ -33,6 +33,12 @@ set(SRC
     ${BLADERF_HOST_COMMON_SOURCE_DIR}/conversions.c
 )
 add_executable(${PROJECT_NAME} ${SRC})
+
+if(TARGET libbladeRF_test_loopback_errors)
+    add_dependencies(${PROJECT_NAME} libbladeRF_test_loopback_errors)
+    target_compile_definitions(${PROJECT_NAME} PRIVATE
+        BLADERF_TEST_LOOPBACK_ERRORS="$<TARGET_FILE:libbladeRF_test_loopback_errors>")
+endif()
 target_compile_definitions(${PROJECT_NAME} PRIVATE
     BLADERF_HIL_CAPTURE_DIR="${CMAKE_BINARY_DIR}/hil-captures"
     BLADERF_TEST_GTEST_SOURCE="${googletest_SOURCE_DIR}"
@@ -43,19 +49,6 @@ if(TARGET libbladeRF_test_rx_switchover)
     target_compile_definitions(${PROJECT_NAME} PRIVATE
         BLADERF_TEST_RX_SWITCHOVER="$<TARGET_FILE:libbladeRF_test_rx_switchover>")
 endif()
-
-set(LIBBLADERF_REGRESSION_TARGETS
-    ${PROJECT_NAME}
-    libbladeRF_test_version libbladeRF_test_c libbladeRF_test_cpp
-    libbladeRF_test_parse libbladeRF_test_interleaver libbladeRF_test_open
-    libbladeRF_test_freq_hop libbladeRF_test_peripheral_timing
-    libbladeRF_test_repeated_stream libbladeRF_test_quick_retune
-    libbladeRF_test_tune_timing libbladeRF_test_rx_discont
-    libbladeRF_test_unused_sync libbladeRF_test_ctrl
-    libbladeRF_test_timestamps libbladeRF_test_digital_loopback
-    libbladeRF_test_async libbladeRF_test_sync libbladeRF_test_rx_meta
-    libbladeRF_test_scheduled_retune libbladeRF_test_gain_calibration
-    libbladeRF_test_flash_id)
 
 add_custom_target(test
                   COMMAND ${CMAKE_COMMAND} -E echo ""
@@ -74,6 +67,19 @@ add_custom_target(test_hdl
                   COMMAND ${PROJECT_NAME} --gtest_filter="hdl*" --gtest_output="json"
                   DEPENDS ${PROJECT_NAME}
                   WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+
+set(LIBBLADERF_REGRESSION_TARGETS
+    ${PROJECT_NAME}
+    libbladeRF_test_version libbladeRF_test_c libbladeRF_test_cpp
+    libbladeRF_test_parse libbladeRF_test_interleaver libbladeRF_test_open
+    libbladeRF_test_freq_hop libbladeRF_test_peripheral_timing
+    libbladeRF_test_repeated_stream libbladeRF_test_quick_retune
+    libbladeRF_test_tune_timing libbladeRF_test_rx_discont
+    libbladeRF_test_unused_sync libbladeRF_test_ctrl
+    libbladeRF_test_timestamps libbladeRF_test_digital_loopback
+    libbladeRF_test_async libbladeRF_test_sync libbladeRF_test_rx_meta
+    libbladeRF_test_scheduled_retune libbladeRF_test_gain_calibration
+    libbladeRF_test_flash_id)
 
 add_custom_target(test_libbladeRF
                   COMMAND ${PROJECT_NAME} --gtest_filter="libbladeRF*" --gtest_output="json"
