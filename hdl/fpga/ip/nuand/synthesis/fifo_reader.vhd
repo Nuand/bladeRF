@@ -605,7 +605,8 @@ begin
                         fifo_future.packet_control.data <= fifo_current.packet_data_cache;
                     elsif( fifo_current.samples_left = 1) then
                         fifo_future.packet_control.data <= fifo_data(31 downto 0);
-                        fifo_future.packet_data_cache   <= fifo_data(63 downto 32);
+                        fifo_future.packet_data_cache <= std_logic_vector(
+                            resize(shift_right(unsigned(fifo_data), 32), 32));
                     end if;
                 else
                     fifo_future.packet_control.data <= fifo_data(31 downto 0);
@@ -660,7 +661,8 @@ begin
                                 fifo_future.eight_bit_sample_sel <= not fifo_current.eight_bit_sample_sel;
                             elsif (highly_packed_mode_en = '1' and NUM_STREAMS = 2) then
                                 fifo_future.packed_cycle <= (fifo_current.packed_cycle + 1);
-                                fifo_future.packed_buffer <= fifo_data(fifo_data'high downto fifo_data'high-47);
+                                fifo_future.packed_buffer <= std_logic_vector(
+                                    resize(shift_right(unsigned(fifo_data), 16), 48));
                                 if fifo_current.packed_cycle = 3 then
                                     fifo_future.packed_cycle <= 0;
                                     fifo_future.fifo_read <= '0';
