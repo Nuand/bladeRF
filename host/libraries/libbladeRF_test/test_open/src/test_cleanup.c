@@ -448,7 +448,10 @@ static int usb_setting(void *driver, uint8_t setting)
     ++settings;
     if (departed) ++departed_io;
     assert(setting == USB_IF_NULL);
-    if (setting_error != 0) return setting_error;
+    if (setting_error != 0) {
+        departed = setting_error == BLADERF_ERR_NODEV;
+        return setting_error;
+    }
     null_selected = true;
     return 0;
 }
@@ -461,13 +464,22 @@ static int usb_control(void *driver, usb_target target, usb_request type,
     assert(request == BLADE_USB_CMD_JUMP_TO_BOOTLOADER);
     ++jumps;
     if (!null_selected) ++wrong_order;
-    departed = true;
+    departed = jump_error == 0 || jump_error == BLADERF_ERR_NODEV;
     return jump_error;
+}
+static int usb_speed(void *driver, bladerf_dev_speed *value)
+{
+    if (departed) {
+        ++departed_io;
+        return BLADERF_ERR_NODEV;
+    }
+    *value = BLADERF_DEVICE_SPEED_SUPER;
+    return 0;
 }
 static void usb_closed_driver(void *driver) { ++usb_closed; }
 static const struct usb_fns usb_driver = {
     .change_setting = usb_setting, .control_transfer = usb_control,
-    .close = usb_closed_driver,
+    .close = usb_closed_driver, .get_speed = usb_speed,
 };
 extern const struct backend_fns backend_fns_usb, backend_fns_usb_legacy;
 #endif
@@ -1052,45 +1064,76 @@ int main(int argc, char **argv)
         return failures != 0;
     }
 #ifdef ENABLE_BACKEND_USB
-    if (argc == 2 && strcmp(argv[1], "--bootloader-usb") == 0) {
+    bool check_stage = argc == 2 && strcmp(argv[1], "--bootloader-stage") == 0;
+    if (check_stage || (argc == 2 && strcmp(argv[1], "--bootloader-usb") == 0)) {
         const struct backend_fns *backends[] = {
             &backend_fns_usb, &backend_fns_usb_legacy};
-        const int results[][2] = {{0, 0}, {0, BLADERF_ERR_NODEV},
-            {0, BLADERF_ERR_TIMEOUT}, {BLADERF_ERR_IO, 0},
-            {BLADERF_ERR_UNSUPPORTED, 0}};
+        const struct {
+            int prepare, command;
+            bool invalidate;
+        } cases[] = {
+            { 0, 0, true },
+            { 0, BLADERF_ERR_NODEV, true },
+            { 0, BLADERF_ERR_TIMEOUT, true },
+            { BLADERF_ERR_IO, 0, false },
+            { BLADERF_ERR_UNSUPPORTED, 0, false },
+            { BLADERF_ERR_TIMEOUT, 0, false },
+            { BLADERF_ERR_UNEXPECTED, 0, false },
+            { BLADERF_ERR_NODEV, 0, true },
+            { BLADERF_ERR_INVAL, 0, false },
+            { 0, BLADERF_ERR_IO, true },
+            { 0, BLADERF_ERR_UNEXPECTED, true },
+            { 0, BLADERF_ERR_INVAL, false },
+            { 0, BLADERF_ERR_UNSUPPORTED, false },
+        };
         unsigned int failures = 0;
         bladerf_log_set_verbosity(BLADERF_LOG_LEVEL_CRITICAL);
-        for (unsigned int b = 0; b < 2; ++b) {
-            for (unsigned int i = 0; i < 5; ++i) {
-                struct bladerf dev;
+        for (unsigned int b = 0; b < ARRAY_SIZE(backends); ++b) {
+            struct backend_fns be = backend;
+            be.jump_to_bootloader = backends[b]->jump_to_bootloader;
+            be.close = backends[b]->close;
+            be.get_device_speed = backends[b]->get_device_speed;
+            for (unsigned int i = 0; i < ARRAY_SIZE(cases); ++i) {
+                struct bladerf *dev = NULL;
                 struct bladerf_usb *usb = calloc(1, sizeof(*usb));
                 assert(usb != NULL);
-                memset(&dev, 0, sizeof(dev));
-                MUTEX_INIT(&dev.lock);
-                usb->fn = &usb_driver;
-                dev.backend = backends[b];
-                dev.backend_data = usb;
                 departed = null_selected = false;
+                assert(bladerf_open_with_devinfo(&dev, NULL) == 0);
+                usb->fn = &usb_driver;
+                dev->backend = &be;
+                dev->backend_data = usb;
                 settings = jumps = usb_closed = wrong_order = departed_io = 0;
-                setting_error = results[i][0];
-                jump_error = results[i][1];
+                setting_error = cases[i].prepare;
+                jump_error = cases[i].command;
                 int expected = jump_error;
                 if (setting_error != 0) expected = setting_error;
-                int status = bladerf_jump_to_bootloader(&dev);
+                int status = bladerf_jump_to_bootloader(dev);
                 bool failed = status != expected || settings != 1 ||
                     jumps != (setting_error == 0) || wrong_order != 0;
-                dev.backend->close(&dev);
+                bool invalidated = dev->invalidated;
+                if (check_stage && !cases[i].invalidate) {
+                    failed |= bladerf_device_speed(dev) != BLADERF_DEVICE_SPEED_SUPER;
+                }
+                setting_error = 0;
+                close_io = 0;
+                bladerf_close(dev);
                 failed |= departed_io != 0 || usb_closed != 1;
+                if (check_stage) {
+                    failed |= invalidated != cases[i].invalidate ||
+                              settings != (cases[i].invalidate ? 1u : 2u) ||
+                              (close_io == 0) != cases[i].invalidate;
+                }
                 if (failed) {
-                    fprintf(stderr, "bootloader USB backend=%u case=%u "
-                            "status=%d settings=%u jumps=%u order=%u late=%u\n",
-                            b, i, status, settings, jumps, wrong_order, departed_io);
+                    fprintf(stderr, "bootloader USB backend=%u prepare=%d command=%d "
+                            "status=%d invalidated=%d settings=%u jumps=%u close=%u\n",
+                            b, cases[i].prepare, jump_error, status, invalidated,
+                            settings, jumps, close_io);
                     ++failures;
                 }
-                MUTEX_DESTROY(&dev.lock);
             }
         }
-        printf("bootloader USB: %u/10 cases passed\n", 10 - failures);
+        unsigned int count = ARRAY_SIZE(cases) * ARRAY_SIZE(backends);
+        printf("bootloader USB: %u/%u cases passed\n", count - failures, count);
         return failures != 0;
     }
 #endif
