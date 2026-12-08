@@ -244,6 +244,9 @@ begin
                                (packet_en = '1' and packet_ready = '1') ) ) then
                        meta_future.meta_read <= '1';
                        meta_future.state     <= META_WAIT;
+                       if packet_en = '0' then
+                           meta_future.dma_downcount <= dma_buf_size - 4;
+                       end if;
                        if( packet_en = '1' or (meta_current.meta_p_time_r > timestamp and meta_current.meta_p_time_r /= META_NOW) ) then
                              meta_future.meta_time_go  <= '0';
                           else
@@ -259,8 +262,9 @@ begin
                 if( packet_en = '1' ) then
                    packet_len := to_integer(unsigned(meta_current.meta_cache(15 downto 0)));
                    meta_future.dma_downcount <= packet_len - 1;
-                else
-                   meta_future.dma_downcount <= dma_buf_size - 4;
+                elsif NUM_STREAMS = 2 and fifo_current.fifo_read = '1' then
+                   meta_future.dma_downcount <=
+                       meta_current.dma_downcount - NUM_STREAMS;
                 end if;
 
                 if( (timestamp >= meta_current.meta_p_time or meta_current.meta_p_time = MAX_TIMESTAMP)
@@ -282,6 +286,11 @@ begin
                           -- Look for 2 because of the 2 cycles passing
                           -- through META_LOAD and META_WAIT after this.
                           meta_future.state <= META_LOAD;
+                          if NUM_STREAMS = 2 and
+                             meta_current.meta_p_time_r > timestamp and
+                             meta_current.meta_p_time_r /= META_NOW then
+                              meta_future.meta_time_go <= '0';
+                          end if;
                       end if;
                    end if;
                 else
