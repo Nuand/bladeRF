@@ -29,7 +29,97 @@
 #include "rxtx_impl.h"
 
 #ifdef TEST_TRIGGER_TIMEOUT
+#include "board/board.h"
+#include "printset.h"
 static bool armed;
+static MUTEX probe_lock   = PTHREAD_MUTEX_INITIALIZER;
+static COND probe_changed = PTHREAD_COND_INITIALIZER;
+static bool rate_started, rate_busy, overlap;
+static int reads, stream_error;
+static unsigned int call_timeout;
+
+static size_t channel_count(struct bladerf *dev, bladerf_direction dir)
+{
+    return 1;
+}
+
+static bladerf_dev_speed device_speed(struct bladerf *dev)
+{
+    return BLADERF_DEVICE_SPEED_SUPER;
+}
+
+static int sample_rate_range(struct bladerf *dev,
+                             bladerf_channel ch,
+                             const struct bladerf_range **out)
+{
+    static const struct bladerf_range range = {
+        .min = 1000000, .max = 60000000, .step = 1, .scale = 1
+    };
+    *out = &range;
+    return 0;
+}
+
+static int delayed_rate(struct bladerf *dev,
+                        bladerf_channel ch,
+                        struct bladerf_rational_rate *rate,
+                        struct bladerf_rational_rate *actual)
+{
+    MUTEX_LOCK(&probe_lock);
+    rate_started = rate_busy = true;
+    COND_BROADCAST(&probe_changed);
+    MUTEX_UNLOCK(&probe_lock);
+    usleep(1250000);
+    MUTEX_LOCK(&probe_lock);
+    rate_busy = false;
+    COND_BROADCAST(&probe_changed);
+    MUTEX_UNLOCK(&probe_lock);
+    *actual = *rate;
+    return 0;
+}
+
+static void *issue_rate_change(void *arg)
+{
+    char *cmd[] = { "set", "samplerate", "rx", "10M" };
+    return (void *)(intptr_t)set_samplerate(arg, 4, cmd);
+}
+
+static int configure(struct bladerf *dev,
+                     bladerf_channel_layout layout,
+                     bladerf_format format,
+                     unsigned int buffers,
+                     unsigned int samples,
+                     unsigned int transfers,
+                     unsigned int timeout)
+{
+    return 0;
+}
+
+static int receive(struct bladerf *dev,
+                   void *samples,
+                   unsigned int count,
+                   struct bladerf_metadata *metadata,
+                   unsigned int timeout)
+{
+    int status = 0;
+    MUTEX_LOCK(&probe_lock);
+    ++reads;
+    if (reads == 2) {
+        call_timeout = timeout;
+        overlap      = rate_busy;
+        while (rate_busy && status == 0) {
+            status = COND_TIMED_WAIT(&probe_changed, &probe_lock, timeout);
+        }
+        if (status == THREAD_TIMEOUT) {
+            status = BLADERF_ERR_TIMEOUT;
+        } else if (status == 0) {
+            status = stream_error;
+        }
+    }
+    COND_BROADCAST(&probe_changed);
+    MUTEX_UNLOCK(&probe_lock);
+    memset(samples, 0, count * 4);
+    return status;
+}
 
 int __wrap_bladerf_trigger_init(struct bladerf *dev,
                                 bladerf_channel ch,
@@ -71,6 +161,88 @@ int main(int argc, char **args)
     }
 
 #ifdef TEST_TRIGGER_TIMEOUT
+    if (argc == 2 && strcmp(args[1], "--rate-transfers") == 0) {
+        const struct board_fns board = {
+            .get_channel_count        = channel_count,
+            .device_speed             = device_speed,
+            .get_sample_rate_range    = sample_rate_range,
+            .sync_config              = configure,
+            .set_rational_sample_rate = delayed_rate,
+            .sync_rx                  = receive,
+        };
+        struct bladerf dev = { .board = &board };
+        const struct {
+            bool trigger, explicit_timeout, overlap;
+            unsigned timeout;
+            int error, expected;
+        } cases[] = {
+            { false, false, false, 1000, 0, 0 },
+            { false, true, true, 250, 0, BLADERF_ERR_TIMEOUT },
+            { true, false, true, 10000, 0, 0 },
+            { false, false, false, 1000, BLADERF_ERR_IO, BLADERF_ERR_IO },
+        };
+        alarm(12);
+        MUTEX_INIT(&dev.lock);
+        MUTEX_INIT(&state.dev_lock);
+        state.dev                       = &dev;
+        state.rx                        = rxtx;
+        state.dev_info.is_bladerf_micro = true;
+        struct rx_params *params        = rxtx->params;
+        params->n_samples = 2 * rxtx->data_mgmt.samples_per_buffer;
+        memset(rxtx->channel_enable, 0, sizeof(rxtx->channel_enable));
+        if (rxtx_set_file_path(rxtx, "/dev/null") != 0 ||
+            rxtx_startup(&state, BLADERF_RX) != 0) {
+            return EXIT_FAILURE;
+        }
+        unsigned failures = 0;
+        for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+            THREAD setter;
+            void *rate_result;
+            enum error_type type;
+            int error;
+            reads        = 0;
+            rate_started = overlap             = false;
+            stream_error                       = cases[i].error;
+            armed                              = cases[i].trigger;
+            rxtx->data_mgmt.timeout_configured = cases[i].explicit_timeout;
+            rxtx->data_mgmt.timeout_ms         = cases[i].timeout;
+            if (rxtx_cmd_start_check(&state, rxtx, "rx") != 0) {
+                return EXIT_FAILURE;
+            }
+            MUTEX_LOCK(&rxtx->file_mgmt.file_lock);
+            rxtx->file_mgmt.file = tmpfile();
+            rxtx_submit_request(rxtx, RXTX_TASK_REQ_START);
+            MUTEX_LOCK(&probe_lock);
+            while (reads == 0) {
+                COND_WAIT(&probe_changed, &probe_lock);
+            }
+            if (THREAD_CREATE(&setter, issue_rate_change, &state) != 0) {
+                return EXIT_FAILURE;
+            }
+            while (!rate_started) {
+                COND_WAIT(&probe_changed, &probe_lock);
+            }
+            MUTEX_UNLOCK(&probe_lock);
+            MUTEX_UNLOCK(&rxtx->file_mgmt.file_lock);
+            THREAD_JOIN(setter, &rate_result);
+            if (rxtx_wait_for_state(rxtx, RXTX_STATE_IDLE, 2000) != 0) {
+                return EXIT_FAILURE;
+            }
+            get_last_error(&rxtx->last_error, &type, &error);
+            printf("case=%zu reads=%d timeout=%u overlap=%d error=%d\n", i,
+                   reads, call_timeout, overlap, error);
+            failures += rate_result != NULL || reads != 2 ||
+                        call_timeout != cases[i].timeout ||
+                        overlap != cases[i].overlap ||
+                        error != cases[i].expected;
+        }
+        state.dev = NULL;
+        rxtx_shutdown(&state, rxtx);
+        MUTEX_DESTROY(&state.dev_lock);
+        MUTEX_DESTROY(&dev.lock);
+        status = failures != 0;
+        goto out;
+    }
     if (argc == 2 && strcmp(args[1], "--trigger-timeout") == 0) {
         const unsigned int expected[] = { 1000, 10000, 1000, 257, 257 };
         char setting[]                = "timeout=257";
