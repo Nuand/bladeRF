@@ -28,6 +28,8 @@
 #include <string.h>
 #include "board/board.h"
 #include "streaming/async.h"
+#include "board/bladerf2/common.h"
+#include "streaming/sync_worker.h"
 
 static int read_count;
 
@@ -105,11 +107,80 @@ static int check_format_lock(struct bladerf *dev)
     return read_count != 2;
 }
 
+static int check_rate_lock(struct bladerf *dev,
+                           bladerf_channel ch,
+                           bladerf_sample_rate rate)
+{
+    struct bladerf2_board_data *data = dev->board_data;
+    struct bladerf_sync *sync        = &data->sync[BLADERF_RX];
+    int status                       = pthread_mutex_trylock(&sync->lock);
+    if (status == 0) {
+        pthread_mutex_unlock(&sync->lock);
+        fprintf(stderr,
+                "RX stream mutex was available during rate assignment\n");
+        return BLADERF_ERR_UNEXPECTED;
+    }
+    if (status == EBUSY) {
+        return BLADERF_ERR_IO;
+    }
+    return BLADERF_ERR_UNEXPECTED;
+}
+
+static int check_rate_assignment(struct bladerf *dev)
+{
+    struct bladerf2_board_data *data   = dev->board_data;
+    const struct controller_fns *saved = data->rfic;
+    struct controller_fns controller   = *saved;
+    bladerf_sample_rate current;
+    int status = bladerf_get_sample_rate(dev, BLADERF_CHANNEL_RX(0), &current);
+    if (status == 0) {
+        status = bladerf_sync_config(
+            dev, BLADERF_RX_X1, BLADERF_FORMAT_SC16_Q11, 16, 4096, 8, 1000);
+    }
+    if (status != 0) {
+        return status;
+    }
+    bladerf_sample_rate requested = current == 4000000 ? 5000000 : 4000000;
+    controller.set_sample_rate    = check_rate_lock;
+    data->rfic                    = &controller;
+    status =
+        bladerf_set_sample_rate(dev, BLADERF_CHANNEL_RX(0), requested, NULL);
+    data->rfic = saved;
+    printf("rate assignment returned %d, expected %d\n", status,
+           BLADERF_ERR_IO);
+    return status != BLADERF_ERR_IO;
+}
+
+static int check_transfer_timeout(struct bladerf *dev)
+{
+    const unsigned requested[]       = { 0, 1, 4999, 5000, 7000 };
+    const unsigned expected[]        = { 0, 5000, 5000, 5000, 7000 };
+    struct bladerf2_board_data *data = dev->board_data;
+    unsigned failures                = 0;
+    for (size_t i = 0; i < sizeof(requested) / sizeof(requested[0]); ++i) {
+        int status =
+            bladerf_sync_config(dev, BLADERF_RX_X1, BLADERF_FORMAT_SC16_Q11, 16,
+                                4096, 8, requested[i]);
+        if (status != 0) {
+            return status;
+        }
+        unsigned actual =
+            data->sync[BLADERF_RX].worker->stream->transfer_timeout;
+        printf("requested=%u transfer=%u expected=%u\n", requested[i], actual,
+               expected[i]);
+        failures += actual != expected[i];
+    }
+    return failures != 0;
+}
+
 int main(int argc, char **argv)
 {
     struct bladerf *dev;
     if (argc != 3) {
-        fprintf(stderr, "Usage: %s DEVICE --classic-format-lock\n", argv[0]);
+        fprintf(stderr,
+                "Usage: %s DEVICE "
+                "{--classic-format-lock|--rate-lock|--transfer-timeout}\n",
+                argv[0]);
         return 2;
     }
     int status = bladerf_open(&dev, argv[1]);
@@ -120,6 +191,12 @@ int main(int argc, char **argv)
     if (strcmp(argv[2], "--classic-format-lock") == 0 &&
         strcmp(bladerf_get_board_name(dev), "bladerf1") == 0) {
         status = check_format_lock(dev);
+    } else if (strcmp(bladerf_get_board_name(dev), "bladerf2") == 0 &&
+               strcmp(argv[2], "--rate-lock") == 0) {
+        status = check_rate_assignment(dev);
+    } else if (strcmp(bladerf_get_board_name(dev), "bladerf2") == 0 &&
+               strcmp(argv[2], "--transfer-timeout") == 0) {
+        status = check_transfer_timeout(dev);
     } else {
         fprintf(stderr, "Unknown check or incompatible board\n");
         status = 2;

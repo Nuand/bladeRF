@@ -1808,6 +1808,45 @@ TEST_F(hil, active_rate_changes)
     }
 }
 
+#ifdef BLADERF_CLI_TEST_COMMANDS
+TEST_F(hil, DISABLED_active_rate_cli) {
+    for (size_t index = 0; index < devices.size(); ++index) {
+        bladerf_tuning_mode mode;
+        ASSERT_EQ(0, bladerf_get_tuning_mode(devices[index], &mode));
+        std::string tuning = "host";
+        if (mode == BLADERF_TUNING_MODE_FPGA) {
+            tuning = "fpga";
+        }
+        bladerf_close(devices[index]);
+        devices[index] = nullptr;
+        const std::string command = "BLADERF_DEFAULT_TUNING_MODE=" + tuning +
+            " \"" BLADERF_CLI_TEST_COMMANDS "\" -d '*:serial=" +
+            serials[index] +
+            "' -e 'set frequency rx 1G; set samplerate rx 1M; "
+            "rx config file=/dev/null format=bin n=100M; rx start; "
+            "rx wait 100ms; set samplerate rx 10M; rx wait 100ms; "
+            "set samplerate rx 2M; rx wait 100ms; set samplerate rx 40M; "
+            "rx wait 100ms; set samplerate rx 6M; rx wait 100ms; "
+            "set samplerate rx 60M; rx stop; rx wait' 2>&1";
+        FILE *output = popen(command.c_str(), "r");
+        std::string text;
+        int status = -1;
+        if (output != nullptr) {
+            char line[1024];
+            while (fgets(line, sizeof(line), output) != nullptr) {
+                text += line;
+            }
+            status = pclose(output);
+        }
+        ASSERT_EQ(0, bladerf_open(&devices[index],
+                                 ("*:serial=" + serials[index]).c_str()));
+        EXPECT_EQ(0, status) << text;
+        EXPECT_EQ(std::string::npos, text.find("[ERROR")) << text;
+        EXPECT_EQ(std::string::npos, text.find("Error:")) << text;
+    }
+}
+#endif
+
 TEST_F(hil, x2_flush_timestamps) {
     std::array<int16_t, 128> zeros{};
     for (auto *device : devices) {
@@ -1858,6 +1897,31 @@ TEST_F(hil, direction_isolation) {
             EXPECT_GT(power(samples, 1), -60);
         }
         stop_tx();
+    }
+}
+
+TEST_F(hil, DISABLED_unlimited_rx_transfer)
+{
+    std::array<int16_t, 8192> samples{};
+    for (auto *device : devices) {
+        for (unsigned timeout : { 0u, 4999u, 5000u, 7000u }) {
+            SCOPED_TRACE(::testing::Message() << "stream timeout=" << timeout);
+            ASSERT_EQ(0, bladerf_sync_config(device, BLADERF_RX_X1,
+                                             BLADERF_FORMAT_SC16_Q11,
+                                             16, 4096, 8, timeout));
+            const unsigned wait_ms = timeout == 0 ? 6200 : 2000;
+            const auto start = std::chrono::steady_clock::now();
+            EXPECT_EQ(BLADERF_ERR_TIMEOUT,
+                      bladerf_sync_rx(device, samples.data(), 4096, nullptr, wait_ms));
+            const auto elapsed = std::chrono::steady_clock::now() - start;
+            EXPECT_GE(std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count(),
+                      wait_ms - 200);
+        }
+        ASSERT_EQ(0, bladerf_sync_config(device, BLADERF_RX_X1, BLADERF_FORMAT_SC16_Q11,
+                                         16, 4096, 8, 1000));
+        ASSERT_EQ(0, bladerf_enable_module(device, BLADERF_CHANNEL_RX(0), true));
+        EXPECT_EQ(0, bladerf_sync_rx(device, samples.data(), 4096, nullptr, 1000));
+        EXPECT_EQ(0, bladerf_enable_module(device, BLADERF_CHANNEL_RX(0), false));
     }
 }
 
