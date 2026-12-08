@@ -3695,6 +3695,11 @@ TEST(TEST_LIBBLADERF, device_cleanup) {
 #endif
 
 #ifdef BLADERF_TEST_TUNING_MODES
+TEST(TEST_LIBBLADERF, rejected_sync_config) {
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_TUNING_MODES
+                             "\" --rejected-sync-config"));
+}
+
 TEST(TEST_LIBBLADERF, reload_stream_config)
 {
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_TUNING_MODES
