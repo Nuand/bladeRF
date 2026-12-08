@@ -714,6 +714,8 @@
   "                    ms. The default value is 1000 ms (1 s), or 10000 ms (10\n" \
   "                    s) when a trigger is armed. An explicitly configured\n" \
   "                    timeout takes precedence. Valid suffixes are ms and s.\n" \
+  "                    With the automatic 1 s timeout, the CLI runs set\n" \
+  "                    samplerate between transfers in the selected direction.\n" \
   "\n" \
   "            channel Comma-delimited list of physical RF channels to use\n" \
   "  ---------------------------------------------------------------------------\n" \
@@ -888,6 +890,8 @@
   "                    ms. The default value is 1000 ms (1 s), or 10000 ms (10\n" \
   "                    s) when a trigger is armed. An explicitly configured\n" \
   "                    timeout takes precedence. Valid suffixes are 'ms' and\n" \
+  "                    With the automatic 1 s timeout, the CLI runs set\n" \
+  "                    samplerate between transfers in the selected direction.\n" \
   "                    's'.\n" \
   "\n" \
   "            channel Comma-delimited list of physical RF channels to use\n" \

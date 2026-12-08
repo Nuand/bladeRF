@@ -760,7 +760,9 @@ available parameters.
                 unit is `ms`. The default value is 1000 ms (1 s), or
                 10000 ms (10 s) when a trigger is armed. An explicitly
                 configured timeout takes precedence. Valid suffixes
-                are `ms` and `s`.
+                are `ms` and `s`. With the automatic 1 s timeout, the
+                CLI runs `set samplerate` between transfers in the
+                selected direction.
 
 `channel`       Comma-delimited list of physical RF channels to use
 ----------------------------------------------------------------------
@@ -951,7 +953,9 @@ available parameters.
                 unit is ms. The default value is 1000 ms (1 s), or
                 10000 ms (10 s) when a trigger is armed. An explicitly
                 configured timeout takes precedence. Valid suffixes
-                are 'ms' and 's'.
+                are 'ms' and 's'. With the automatic 1 s timeout, the
+                CLI runs `set samplerate` between transfers in the
+                selected direction.
 
 `channel`       Comma-delimited list of physical RF channels to use
 ----------------------------------------------------------------------
