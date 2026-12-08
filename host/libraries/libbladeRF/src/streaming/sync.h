@@ -91,6 +91,7 @@ struct buffer_mgmt {
      * how many more transfers should be considered invalid and require
      * resubmission */
     unsigned int resubmit_count;
+    bool overrun_pending;
 
     /* Applicable to TX only. Denotes which context is responsible for
      * submitting full buffers to the underlying async system */
@@ -171,6 +172,7 @@ typedef enum {
 } sync_state;
 
 struct sync_meta {
+    bool have_timestamp;
     sync_meta_state state; /* State of metadata processing */
 
     uint8_t *curr_msg;            /* Points to current message in the buffer */

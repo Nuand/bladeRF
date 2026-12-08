@@ -219,7 +219,7 @@ static void *rx_callback(struct bladerf *dev,
                 log_verbose("%s worker: delaying submission while reorder "
                             "queue drains\n", worker2str(s));
             } else {
-                /* TODO propagate back the RX Overrun to the sync_rx() caller */
+                b->overrun_pending = true;
                 log_debug("RX overrun @ buffer %u\r\n", samples_idx);
 
                 next_buf = samples;

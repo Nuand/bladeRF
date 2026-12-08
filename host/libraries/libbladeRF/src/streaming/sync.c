@@ -240,6 +240,8 @@ int sync_init(struct bladerf_sync *sync,
 
     memset(&sync->meta, 0, sizeof(sync->meta));
     sync->meta.state = SYNC_META_STATE_HEADER;
+    sync->meta.have_timestamp = false;
+    sync->buf_mgmt.overrun_pending = false;
     sync->meta.msg_size = msg_size;
     sync->meta.msg_per_buf = msg_per_buf(msg_size, buffer_size, bytes_per_sample);
     sync->meta.samples_per_msg = samples_per_msg(msg_size, bytes_per_sample);
@@ -561,6 +563,7 @@ int sync_rx(struct bladerf_sync *s, void *samples, unsigned num_samples,
                 /* When the RX stream starts up, it will submit the first T
                  * transfers, so the consumer index must be reset to 0 */
                 b->cons_i = 0;
+                s->meta.have_timestamp = false;
                 MUTEX_UNLOCK(&b->lock);
                 log_debug("%s: Reset buf_mgmt consumer index\n", __FUNCTION__);
                 s->state = SYNC_STATE_START_WORKER;
@@ -718,11 +721,11 @@ int sync_rx(struct bladerf_sync *s, void *samples, unsigned num_samples,
 
                         /* We've encountered a discontinuity and need to return
                          * what we have so far, setting the status flags */
-                        if (copied_data &&
+                        if (s->meta.have_timestamp &&
                             s->meta.msg_timestamp != s->meta.curr_timestamp) {
 
                             user_meta->status |= BLADERF_META_STATUS_OVERRUN;
-                            exit_early = true;
+                            exit_early = copied_data;
                             log_debug("Sample discontinuity detected @ "
                                       "buffer %u, message %u: Expected t=%llu, "
                                       "got t=%llu\n",
@@ -738,6 +741,7 @@ int sync_rx(struct bladerf_sync *s, void *samples, unsigned num_samples,
                                         s->meta.curr_timestamp);
                         }
 
+                        s->meta.have_timestamp = true;
                         s->meta.curr_timestamp = s->meta.msg_timestamp;
                         s->meta.state = SYNC_META_STATE_SAMPLES;
                         break;
@@ -821,6 +825,8 @@ int sync_rx(struct bladerf_sync *s, void *samples, unsigned num_samples,
 
                             if (samples_left >= left_in_buffer) {
                                 /* Discard the remainder of this buffer */
+                                s->meta.curr_timestamp +=
+                                    left_in_buffer / s->meta.samples_per_ts;
                                 advance_rx_buffer(b);
                                 s->state = SYNC_STATE_WAIT_FOR_BUFFER;
                                 s->meta.state = SYNC_META_STATE_HEADER;
@@ -839,8 +845,13 @@ int sync_rx(struct bladerf_sync *s, void *samples, unsigned num_samples,
                                             __FUNCTION__,
                                             s->meta.curr_timestamp);
                             } else {
+                                const unsigned int messages = timestamp_to_msg(
+                                    s, samples_left + s->meta.curr_msg_off);
                                 s->meta.state = SYNC_META_STATE_HEADER;
-                                s->meta.msg_num += timestamp_to_msg(s, samples_left);
+                                s->meta.msg_num += messages;
+                                s->meta.curr_timestamp = s->meta.msg_timestamp +
+                                    (uint64_t)messages *
+                                    s->meta.samples_per_msg / s->meta.samples_per_ts;
 
                                 log_verbose("%s: Seeking to message %u.\n",
                                             __FUNCTION__, s->meta.msg_num);
@@ -882,6 +893,14 @@ int sync_rx(struct bladerf_sync *s, void *samples, unsigned num_samples,
 
     if (user_meta && s->stream_config.format != BLADERF_FORMAT_PACKET_META) {
         user_meta->actual_count = samples_returned;
+        if (samples_returned != 0) {
+            MUTEX_LOCK(&b->lock);
+            if (b->overrun_pending) {
+                user_meta->status |= BLADERF_META_STATUS_OVERRUN;
+                b->overrun_pending = false;
+            }
+            MUTEX_UNLOCK(&b->lock);
+        }
     }
 
 out:
