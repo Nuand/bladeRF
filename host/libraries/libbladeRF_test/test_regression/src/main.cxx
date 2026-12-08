@@ -959,7 +959,7 @@ TEST_F(hil, sampling_formats) {
     }
 }
 
-TEST_F(hil, DISABLED_rx_corrections) {
+TEST_F(hil, rx_corrections) {
     const std::array<uint16_t, 11> registers{
         0x9f, 0x169, 0x170, 0x171, 0x172, 0x173,
         0x179, 0x17a, 0x17b, 0x17c, 0x182};
@@ -1716,6 +1716,35 @@ TEST(TEST_LIBBLADERF, interleaver) {
     status = std::system("./output/libbladeRF_test_interleaver");
     ASSERT_EQ(0, status);
 }
+
+#ifdef BLADERF_TEST_SYNC_TS_REMAINING
+TEST(TEST_LIBBLADERF, sync_timestamp_steps) {
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_SYNC_TS_REMAINING "\""));
+}
+#endif
+
+#ifdef BLADERF_TEST_RFIC_PORT
+TEST(TEST_LIBBLADERF, rfic_port) {
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_RFIC_PORT "\""));
+}
+#endif
+
+#ifdef BLADERF_TEST_LMS_DC
+TEST(TEST_LIBBLADERF, lms_dc) {
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_LMS_DC "\""));
+}
+#endif
+
+#ifdef BLADERF_TEST_PYTHON
+TEST(TEST_LIBBLADERF, python_formats) {
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_CMAKE "\" -E env "
+        "\"PYTHONPATH=" BLADERF_TEST_BINDINGS "\" "
+        "\"LD_LIBRARY_PATH=" BLADERF_TEST_LIBRARY_DIR "\" "
+        "\"DYLD_LIBRARY_PATH=" BLADERF_TEST_LIBRARY_DIR "\" "
+        "\"" BLADERF_TEST_PYTHON "\" -B -m unittest discover -s "
+        "\"" BLADERF_TEST_BINDINGS "/tests\" -p test_format.py -v"));
+}
+#endif
 
 TEST(TEST_LIBBLADERF, open) {
     status = std::system("./output/libbladeRF_test_open");

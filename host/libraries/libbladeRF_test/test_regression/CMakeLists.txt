@@ -81,6 +81,29 @@ set(LIBBLADERF_REGRESSION_TARGETS
     libbladeRF_test_scheduled_retune libbladeRF_test_gain_calibration
     libbladeRF_test_flash_id)
 
+foreach(fixture sync_ts_remaining rfic_port lms_dc)
+    if(TARGET libbladeRF_test_${fixture})
+        list(APPEND BLADERF_HIL_HOST_TARGETS libbladeRF_test_${fixture})
+        string(TOUPPER "${fixture}" fixture_name)
+        target_compile_definitions(${PROJECT_NAME} PRIVATE
+            BLADERF_TEST_${fixture_name}="$<TARGET_FILE:libbladeRF_test_${fixture}>")
+    endif()
+endforeach()
+list(APPEND LIBBLADERF_REGRESSION_TARGETS ${BLADERF_HIL_HOST_TARGETS})
+
+find_program(BLADERF_TEST_PYTHON NAMES python3)
+if(BLADERF_TEST_PYTHON AND UNIX)
+    execute_process(COMMAND ${BLADERF_TEST_PYTHON} -c "import cffi"
+        RESULT_VARIABLE cffi_status OUTPUT_QUIET ERROR_QUIET)
+    if(cffi_status EQUAL 0)
+        target_compile_definitions(${PROJECT_NAME} PRIVATE
+            BLADERF_TEST_PYTHON="${BLADERF_TEST_PYTHON}"
+            BLADERF_TEST_CMAKE="${CMAKE_COMMAND}"
+            BLADERF_TEST_BINDINGS="${CMAKE_CURRENT_SOURCE_DIR}/../../libbladeRF_bindings/python"
+            BLADERF_TEST_LIBRARY_DIR="$<TARGET_FILE_DIR:libbladerf_shared>")
+    endif()
+endif()
+
 add_custom_target(test_libbladeRF
                   COMMAND ${PROJECT_NAME} --gtest_filter="libbladeRF*" --gtest_output="json"
                   DEPENDS ${LIBBLADERF_REGRESSION_TARGETS}
@@ -116,11 +139,14 @@ add_custom_target(test_all
                   DEPENDS ${LIBBLADERF_REGRESSION_TARGETS}
                   WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
 
+string(CONCAT BLADERF_HIL_FILTER
+    "iq_mode/hil_corrections.*:hil.*:hil_capture.*:libbladeRF.sync_timestamp_steps:"
+    "libbladeRF.rfic_port:libbladeRF.lms_dc:libbladeRF.python_formats")
 add_custom_target(test_hil
                   COMMAND ${CMAKE_COMMAND} -E env ${BLADERF_HIL_ENV}
                           $<TARGET_FILE:${PROJECT_NAME}>
-                          --gtest_filter="iq_mode/hil_corrections.*:hil.*:hil_capture.*" --gtest_output="json:hil.json"
-                  DEPENDS ${PROJECT_NAME}
+                          --gtest_filter="${BLADERF_HIL_FILTER}" --gtest_output="json:hil.json"
+                  DEPENDS ${PROJECT_NAME} ${BLADERF_HIL_HOST_TARGETS}
                   WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
                   USES_TERMINAL)
 
