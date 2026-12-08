@@ -112,6 +112,11 @@ static int read_route(struct bladerf *dev, uint32_t *value)
     return 0;
 }
 
+static int write_route(struct bladerf *dev, uint32_t value)
+{
+    route_register = value;
+    return 0;
+}
 static unsigned int frequency_writes;
 
 static int set_frequency(struct bladerf *dev, bladerf_channel ch,
@@ -212,6 +217,233 @@ static void *change_rate(void *argument)
     return (void *)(intptr_t)status;
 }
 
+static void *set_fractional_limit(void *argument)
+{
+    struct bladerf_sync *sync = argument;
+    struct bladerf_rational_rate rate = { 61440000, 1, 2 };
+    int status = bladerf_set_rational_sample_rate(sync->dev,
+                            sync->stream_config.layout, &rate, NULL);
+    return (void *)(intptr_t)status;
+}
+
+static int rx_trigger;
+
+static int read_rate_trigger(struct bladerf *dev, bladerf_channel ch,
+                             bladerf_trigger_signal signal, uint8_t *value)
+{
+    if (ch != BLADERF_CHANNEL_RX(0) || signal != BLADERF_TRIGGER_J51_1) {
+        return BLADERF_ERR_INVAL;
+    }
+    if (rx_trigger < 0) {
+        return rx_trigger;
+    }
+    *value = (uint8_t)rx_trigger;
+    return 0;
+}
+
+static int arm_rate_trigger(struct bladerf *dev, const struct bladerf_trigger *trigger,
+                            bool arm, uint64_t reserved1, uint64_t reserved2)
+{
+    struct bladerf_sync *sync = &dev->rate_streams[trigger->channel & BLADERF_DIRECTION_MASK];
+    MUTEX_LOCK(&sync->buf_mgmt.lock);
+    sync->buf_mgmt.status[0] = SYNC_BUFFER_IN_FLIGHT;
+    MUTEX_UNLOCK(&sync->buf_mgmt.lock);
+    return 0;
+}
+
+static int fire_rate_trigger(struct bladerf *dev, const struct bladerf_trigger *trigger)
+{
+    struct bladerf_sync *sync = &dev->rate_streams[trigger->channel & BLADERF_DIRECTION_MASK];
+    MUTEX_LOCK(&sync->buf_mgmt.lock);
+    sync->buf_mgmt.status[0] = BLADERF_CHANNEL_IS_TX(trigger->channel) ?
+                               SYNC_BUFFER_EMPTY : SYNC_BUFFER_FULL;
+    COND_SIGNAL(&sync->buf_mgmt.buf_ready);
+    MUTEX_UNLOCK(&sync->buf_mgmt.lock);
+    return 0;
+}
+
+static void *stream_until_trigger(void *argument)
+{
+    struct bladerf_sync *sync = argument;
+    int16_t sample[2] = { 0 };
+    int status;
+    if (sync->stream_config.layout == BLADERF_RX_X1) {
+        status = bladerf_sync_rx(sync->dev, sample, 1, NULL, 200);
+    } else {
+        status = bladerf_sync_tx(sync->dev, sample, 1, NULL, 200);
+    }
+    return (void *)(intptr_t)status;
+}
+
+enum armed_rate_case {
+    SAME_RATE, SAME_SHARED_RATE, DIFFERENT_RATE, WAITING_RX_MASTER,
+    WAITING_RX_SLAVE, TRIGGER_READ_ERROR, REPAIR_FIR, REAPPLY_OVERSAMPLE, RESTORE_ROUTE,
+    CONCURRENT_RATE, CHANGE_FEATURE
+};
+
+static bool rate_while_armed(struct bladerf_sync *sync, bool rational,
+                             enum armed_rate_case test_case)
+{
+    struct bladerf *dev = sync->dev;
+    struct bladerf_trigger trigger = { .channel = sync->stream_config.layout,
+                                       .role = BLADERF_TRIGGER_ROLE_MASTER };
+    bladerf_channel rate_channel = trigger.channel;
+    if (test_case == SAME_SHARED_RATE) {
+        rate_channel = BLADERF_CHANNEL_IS_TX(trigger.channel) ?
+                       BLADERF_CHANNEL_RX(1) : BLADERF_CHANNEL_TX(1);
+    }
+    THREAD stream;
+    void *stream_result;
+    struct bladerf2_board_data *data = dev->board_data;
+    data->sample_rate_pending = false;
+    raw_rate = 10000000;
+    if (test_case == REPAIR_FIR) {
+        raw_rate = 1920000;
+    } else if (test_case == REAPPLY_OVERSAMPLE) {
+        raw_rate = 61440000;
+    }
+    bladerf_sample_rate requested = raw_rate;
+    rx_trigger = 0;
+    if (test_case == WAITING_RX_MASTER || test_case == WAITING_RX_SLAVE) {
+        requested = 5000000;
+        rx_trigger = BLADERF_TRIGGER_REG_ARM | BLADERF_TRIGGER_REG_LINE;
+        if (test_case == WAITING_RX_MASTER) {
+            rx_trigger |= BLADERF_TRIGGER_REG_MASTER;
+        } else {
+            trigger.role = BLADERF_TRIGGER_ROLE_SLAVE;
+        }
+    } else if (test_case == TRIGGER_READ_ERROR) {
+        requested = 5000000;
+        rx_trigger = BLADERF_ERR_IO;
+    } else if (test_case == DIFFERENT_RATE) {
+        ++requested;
+    } else if (test_case == REAPPLY_OVERSAMPLE) {
+        requested *= 2;
+        dev->feature = BLADERF_FEATURE_OVERSAMPLE;
+        correction_registers[AD936X_REG_RX_ENABLE_FILTER_CTRL] = 0xd4;
+        correction_registers[AD936X_REG_TX_ENABLE_FILTER_CTRL] = 0xc0;
+    } else if (test_case == RESTORE_ROUTE) {
+        data->pending_tx_spdt = 1u << RFFE_CONTROL_TX_SPDT_1;
+    }
+    bladerf_sample_rate actual = 0;
+    int status;
+
+    sync->state = SYNC_STATE_WAIT_FOR_BUFFER;
+    if (bladerf_trigger_arm(dev, &trigger, true, 0, 0) != 0 ||
+        THREAD_CREATE(&stream, stream_until_trigger, sync) != 0) {
+        return false;
+    }
+    bool active = false;
+    for (unsigned int attempt = 0; attempt < 100 && !active; ++attempt) {
+        MUTEX_LOCK(sync->admission);
+        active = sync->active_calls != 0;
+        MUTEX_UNLOCK(sync->admission);
+        if (!active) {
+            usleep(1000);
+        }
+    }
+    if (active && test_case == SAME_RATE && !rational) {
+        int16_t sample[2] = { 0 };
+        if (BLADERF_CHANNEL_IS_TX(trigger.channel)) {
+            status = bladerf_sync_tx(dev, sample, 1, NULL, 30);
+        } else {
+            status = bladerf_sync_rx(dev, sample, 1, NULL, 30);
+        }
+        active = status == BLADERF_ERR_TIMEOUT;
+    }
+    rate_writes = 0;
+    if (test_case == CONCURRENT_RATE || test_case == CHANGE_FEATURE) {
+        const bool change_feature = test_case == CHANGE_FEATURE;
+        unsigned int count = 2;
+        void *(*set)(void *) = change_rate;
+        if (change_feature) {
+            dev->feature = BLADERF_FEATURE_OVERSAMPLE;
+            set = set_fractional_limit;
+            count = 1;
+        }
+        THREAD setters[2];
+        void *result;
+        unsigned int started = 0;
+        bool waiting = false;
+        apply_rate = true;
+        while (started < count &&
+               THREAD_CREATE(&setters[started], set, sync) == 0) {
+            ++started;
+        }
+        for (unsigned int i = 0; i < 100 && !waiting; ++i) {
+            MUTEX_LOCK(sync->admission);
+            waiting = sync->rate_controls == count;
+            MUTEX_UNLOCK(sync->admission);
+            if (!waiting) {
+                usleep(1000);
+            }
+        }
+        bool passed = active && waiting;
+        if (change_feature) {
+            passed &= bladerf_enable_feature(dev, BLADERF_FEATURE_OVERSAMPLE, false) == 0;
+        }
+        passed &= bladerf_trigger_fire(dev, &trigger) == 0;
+        for (unsigned int i = 0; i < started; ++i) {
+            THREAD_JOIN(setters[i], &result);
+            passed &= (intptr_t)result == (change_feature ? BLADERF_ERR_RANGE : 0);
+        }
+        THREAD_JOIN(stream, &stream_result);
+        apply_rate = false;
+        if (change_feature) {
+            return passed && (intptr_t)stream_result == 0 && rate_writes == 0;
+        }
+        return passed && (intptr_t)stream_result == 0 &&
+               rate_writes == 1 && raw_rate == 20000000;
+    }
+    apply_rate = rx_trigger != 0;
+    if (rational) {
+        struct bladerf_rational_rate rate = { requested - 1, 3, 2 };
+        struct bladerf_rational_rate result = { .integer = 0 };
+        status = bladerf_set_rational_sample_rate(dev, rate_channel, &rate, &result);
+        if (status == 0 && result.num == 0 && result.den == 1) {
+            actual = result.integer;
+        }
+    } else {
+        status = bladerf_set_sample_rate(dev, rate_channel, requested, &actual);
+    }
+    apply_rate = false;
+    int fired;
+    if (test_case == WAITING_RX_SLAVE) {
+        fired = fire_rate_trigger(dev, &trigger);
+    } else {
+        fired = bladerf_trigger_fire(dev, &trigger);
+    }
+    THREAD_JOIN(stream, &stream_result);
+    bool valid = status == 0 && actual == requested && rate_writes == 0 &&
+                 (intptr_t)stream_result == 0;
+    if (test_case == TRIGGER_READ_ERROR) {
+        valid = status == BLADERF_ERR_IO && rate_writes == 0 &&
+                (intptr_t)stream_result == 0;
+    } else if (test_case == WAITING_RX_MASTER || test_case == WAITING_RX_SLAVE) {
+        valid = status == 0 && actual == requested && rate_writes == 1 &&
+                (intptr_t)stream_result == 0;
+    } else if (test_case == RESTORE_ROUTE) {
+        valid = status == 0 && rate_writes == 0 && data->pending_tx_spdt == 0 &&
+                route_register == (1u << RFFE_CONTROL_TX_SPDT_1) &&
+                (intptr_t)stream_result == BLADERF_ERR_TIMEOUT;
+        route_register = 0;
+    } else if (test_case != SAME_RATE && test_case != SAME_SHARED_RATE) {
+        valid = status == BLADERF_ERR_UNEXPECTED && rate_writes == 1 &&
+                (intptr_t)stream_result == BLADERF_ERR_TIMEOUT;
+    }
+    dev->feature = BLADERF_FEATURE_DEFAULT;
+    correction_registers[AD936X_REG_RX_ENABLE_FILTER_CTRL] = 0xff;
+    correction_registers[AD936X_REG_TX_ENABLE_FILTER_CTRL] = 0xff;
+    if (!active || fired != 0 || !valid) {
+        fprintf(stderr, "armed dir=%d rational=%d case=%d active=%d "
+                "set=%d actual=%u writes=%u stream=%ld fired=%d\n",
+                trigger.channel, rational, test_case, active, status, actual,
+                rate_writes, (long)(intptr_t)stream_result, fired);
+        return false;
+    }
+    return true;
+}
+
 static void *probe_streams(void *argument)
 {
     struct stream_probe *probe = argument;
@@ -248,8 +480,12 @@ static int unavailable_frequency(struct bladerf *dev,
 int main(int argc, char **argv)
 {
     const struct board_fns board = {
+        .name                     = "bladerf2",
         .sync_tx                  = bladerf2_sync_tx,
         .sync_rx                  = bladerf2_sync_rx,
+        .read_trigger             = read_rate_trigger,
+        .trigger_arm              = arm_rate_trigger,
+        .trigger_fire             = fire_rate_trigger,
         .set_tuning_mode          = bladerf2_set_tuning_mode,
         .get_loopback_modes       = bladerf2_get_loopback_modes,
         .get_correction           = bladerf2_get_correction,
@@ -261,8 +497,8 @@ int main(int argc, char **argv)
         .get_quick_tune           = bladerf2_get_quick_tune,
     };
     const struct backend_fns backend = {
-        .rffe_control_read = read_route,
         .ad9361_spi_read = read_filters, .ad9361_spi_write = write_register,
+        .rffe_control_read = read_route, .rffe_control_write = write_route,
     };
     struct bladerf2_board_data data = {
         .state = STATE_INITIALIZED,
@@ -750,7 +986,8 @@ int main(int argc, char **argv)
         MUTEX_DESTROY(&dev.lock);
         return failures != 0;
     }
-    if (argc == 2 && strcmp(argv[1], "--rate-admission-deadline") == 0) {
+    const bool armed_rate = argc == 2 && strcmp(argv[1], "--armed-stable-rate") == 0;
+    if (armed_rate || (argc == 2 && strcmp(argv[1], "--rate-admission-deadline") == 0)) {
         const unsigned int timeouts[] = { 40, 500, 0 };
         struct sync_worker worker     = { .state = SYNC_WORKER_STATE_RUNNING };
         int16_t samples[2]            = { 0 };
@@ -759,17 +996,21 @@ int main(int argc, char **argv)
         raw_rate                      = 10000000;
         *rx_control                   = 0xff;
         *tx_control                   = 0xff;
-        hold_rate_write               = true;
+        hold_rate_write               = !armed_rate;
         alarm(10);
         pthread_barrier_init(&rate_write_started, NULL, 2);
         MUTEX_INIT(&worker.state_lock);
+        for (int dir = BLADERF_RX; dir <= BLADERF_TX; ++dir) {
+            data.sync[dir].admission = &data.sync_admission[dir];
+            MUTEX_INIT(data.sync[dir].admission);
+            COND_INIT(&data.sync[dir].drained);
+        }
         for (int dir = BLADERF_RX; dir <= BLADERF_TX; ++dir) {
             struct bladerf_sync *sync = &data.sync[dir];
             sync_buffer_status buffer;
             int16_t storage[4]                     = { 0 };
             void *buffers[]                        = { storage };
             sync->dev                              = &dev;
-            sync->admission                        = &data.sync_admission[dir];
             sync->initialized                      = true;
             sync->stream_config.layout             = dir;
             sync->stream_config.bytes_per_sample   = sizeof(samples);
@@ -779,12 +1020,27 @@ int main(int argc, char **argv)
             sync->meta.samples_per_ts              = 1;
             sync->buf_mgmt.status                  = &buffer;
             sync->worker                           = &worker;
-            MUTEX_INIT(sync->admission);
-            COND_INIT(&sync->drained);
             MUTEX_INIT(&sync->lock);
             MUTEX_INIT(&sync->buf_mgmt.lock);
             COND_INIT(&sync->buf_mgmt.buf_ready);
-            for (size_t i = 0; i < ARRAY_SIZE(timeouts); ++i) {
+            if (armed_rate) {
+                for (int rational = 0; rational <= 1; ++rational) {
+                    failures += !rate_while_armed(sync, rational, SAME_RATE);
+                    failures += !rate_while_armed(sync, rational, SAME_SHARED_RATE);
+                    failures += !rate_while_armed(sync, rational, DIFFERENT_RATE);
+                    if (dir == BLADERF_RX) {
+                        failures += !rate_while_armed(sync, rational, WAITING_RX_MASTER);
+                        failures += !rate_while_armed(sync, rational, WAITING_RX_SLAVE);
+                        failures += !rate_while_armed(sync, rational, TRIGGER_READ_ERROR);
+                    }
+                }
+                failures += !rate_while_armed(sync, false, REPAIR_FIR);
+                failures += !rate_while_armed(sync, false, REAPPLY_OVERSAMPLE);
+                failures += !rate_while_armed(sync, false, RESTORE_ROUTE);
+                failures += !rate_while_armed(sync, false, CONCURRENT_RATE);
+                failures += !rate_while_armed(sync, true, CHANGE_FEATURE);
+            }
+            for (size_t i = 0; !armed_rate && i < ARRAY_SIZE(timeouts); ++i) {
                 struct timespec start, end;
                 THREAD setter;
                 void *result;
@@ -822,8 +1078,10 @@ int main(int argc, char **argv)
             COND_DESTROY(&sync->buf_mgmt.buf_ready);
             MUTEX_DESTROY(&sync->buf_mgmt.lock);
             MUTEX_DESTROY(&sync->lock);
-            COND_DESTROY(&sync->drained);
-            MUTEX_DESTROY(sync->admission);
+        }
+        for (int dir = BLADERF_RX; dir <= BLADERF_TX; ++dir) {
+            COND_DESTROY(&data.sync[dir].drained);
+            MUTEX_DESTROY(data.sync[dir].admission);
         }
         MUTEX_DESTROY(&worker.state_lock);
         pthread_barrier_destroy(&rate_write_started);
