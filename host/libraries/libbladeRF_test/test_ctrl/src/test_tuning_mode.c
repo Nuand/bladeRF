@@ -100,7 +100,6 @@ static int deinitialize(struct bladerf *dev)
 }
 
 static bladerf_sample_rate raw_rate;
-static uint8_t applied_filters;
 static bladerf_rfic_rxfir rx_filter;
 static bladerf_rfic_txfir tx_filter;
 static unsigned int rate_writes;
@@ -170,7 +169,8 @@ static int read_filters(struct bladerf *dev, uint16_t address, uint64_t *value)
     if (spi_read_error != 0) {
         return spi_read_error;
     }
-    *value = (uint64_t)applied_filters << AD936X_SPI_FIRST_BYTE_SHIFT;
+    *value = (uint64_t)correction_registers[address & 0x3ff]
+             << AD936X_SPI_FIRST_BYTE_SHIFT;
     return 0;
 }
 
@@ -273,8 +273,46 @@ int main(int argc, char **argv)
     struct bladerf dev = {
         .board = &board, .board_data = &data, .backend = &backend,
     };
+    uint8_t *rx_control =
+        &correction_registers[AD936X_REG_RX_ENABLE_FILTER_CTRL];
+    uint8_t *tx_control =
+        &correction_registers[AD936X_REG_TX_ENABLE_FILTER_CTRL];
     unsigned int failures = 0;
     MUTEX_INIT(&dev.lock);
+    if (argc == 2 && strcmp(argv[1], "--fir-rate-readback") == 0) {
+        data.rfic = &rfic_host_control;
+        raw_rate  = 25000000;
+        /* AD9361 nominal 25 MS/s clock chain with RX DEC4 and TX INT4. */
+        *rx_control = 0xe7;
+        *tx_control = 0xe3;
+        for (int applied = 0; applied <= 1; ++applied) {
+            if (applied) {
+                raw_rate = 48000000;
+                if (bladerf2_configure_oversample(&dev) != 0) {
+                    return EXIT_FAILURE;
+                }
+                *rx_control &= 0x7f;
+                *tx_control &= 0xbf;
+            }
+            for (int feature = 0; feature <= 1; ++feature) {
+                dev.feature = feature ? BLADERF_FEATURE_OVERSAMPLE
+                                      : BLADERF_FEATURE_DEFAULT;
+                for (int ch = 0; ch < 4; ++ch) {
+                    bladerf_sample_rate rate = 0;
+                    const int status = bladerf_get_sample_rate(&dev, ch, &rate);
+                    if (status != 0 || rate != raw_rate * (1 + applied)) {
+                        fprintf(stderr,
+                                "FIR rate ch=%d applied=%d feature=%d "
+                                "status=%d rate=%u\n",
+                                ch, applied, feature, status, rate);
+                        ++failures;
+                    }
+                }
+            }
+        }
+        MUTEX_DESTROY(&dev.lock);
+        return failures != 0;
+    }
     if (argc == 2 && strcmp(argv[1], "--spi-read-errors") == 0) {
         const int errors[] = {
             BLADERF_ERR_TIMEOUT,
@@ -427,7 +465,8 @@ int main(int argc, char **argv)
             for (int ch = 0; ch < 4; ++ch) {
                 for (size_t i = 0; i < ARRAY_SIZE(normal_rates); ++i) {
                     raw_rate = normal_rates[i];
-                    applied_filters = 0xff;
+                    *rx_control = 0xff;
+                    *tx_control = 0xff;
                     rate_writes = frequency_writes = register_writes = 0;
                     const int status =
                         bladerf2_set_frequency(&dev, ch, 915000000);
@@ -535,7 +574,8 @@ int main(int argc, char **argv)
     if (argc == 2 && strcmp(argv[1], "--sample-rate-limits") == 0) {
         const unsigned int limits[] = {61440000, 122880000};
         data.rfic = &rfic_host_control;
-        applied_filters = 0xff;
+        *rx_control                 = 0xff;
+        *tx_control                 = 0xff;
         for (int dir = 0; dir < 2; ++dir) {
             MUTEX_INIT(&data.sync_admission[dir]);
         }
@@ -577,7 +617,8 @@ int main(int argc, char **argv)
             {{1920000, 0, 0}, BLADERF_ERR_INVAL},
         };
         raw_rate = 1920000;
-        applied_filters = 0xff;
+        *rx_control = 0xff;
+        *tx_control = 0xff;
         rx_filter = BLADERF_RFIC_RXFIR_DEC4;
         tx_filter = BLADERF_RFIC_TXFIR_INT4;
         for (int dir = 0; dir < 2; ++dir) {
@@ -653,7 +694,8 @@ int main(int argc, char **argv)
             }
             for (int ch = 0; ch < 4; ++ch) {
                 dev.feature = BLADERF_FEATURE_DEFAULT;
-                applied_filters = 0xff;
+                *rx_control = 0xff;
+                *tx_control = 0xff;
                 for (size_t i = 0; i < ARRAY_SIZE(retries); ++i) {
                     raw_rate = retries[i].initial;
                     rate_writes = 0;
@@ -674,7 +716,8 @@ int main(int argc, char **argv)
                 }
                 for (size_t i = 0; i < ARRAY_SIZE(cases); ++i) {
                     raw_rate = cases[i].raw;
-                    applied_filters = cases[i].filters;
+                    *rx_control = cases[i].filters ? 0xff : 0xd4;
+                    *tx_control = cases[i].filters ? 0xff : 0xc0;
                     dev.feature = cases[i].feature;
                     rx_filter = BLADERF_RFIC_RXFIR_DEFAULT;
                     tx_filter = BLADERF_RFIC_TXFIR_DEFAULT;
@@ -714,7 +757,8 @@ int main(int argc, char **argv)
         data.rfic                     = &rfic_host_control;
         dev.rate_streams              = data.sync;
         raw_rate                      = 10000000;
-        applied_filters               = 0xff;
+        *rx_control                   = 0xff;
+        *tx_control                   = 0xff;
         hold_rate_write               = true;
         alarm(10);
         pthread_barrier_init(&rate_write_started, NULL, 2);
