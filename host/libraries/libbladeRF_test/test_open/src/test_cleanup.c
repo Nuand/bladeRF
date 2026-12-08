@@ -413,10 +413,16 @@ static int gain_write(struct bladerf *dev, bladerf_channel ch, int gain)
 int main(int argc, char **argv)
 {
     if (argc == 2 && strcmp(argv[1], "--reload-recovery") == 0) {
-        const int results[] = { BLADERF_ERR_TIMEOUT, BLADERF_ERR_NODEV };
+        const struct {
+            int cleanup, load;
+        } cases[] = {
+            { BLADERF_ERR_TIMEOUT, 0 },
+            { BLADERF_ERR_TIMEOUT, BLADERF_ERR_IO },
+            { BLADERF_ERR_NODEV, 0 },
+        };
         const uint8_t image = 0;
         for (unsigned int host = 0; host < 2; ++host) {
-            for (size_t i = 0; i < ARRAY_SIZE(results); ++i) {
+            for (size_t i = 0; i < ARRAY_SIZE(cases); ++i) {
                 struct bladerf *dev = NULL;
                 size_t length;
                 cleanup_error = 0;
@@ -433,17 +439,25 @@ int main(int argc, char **argv)
                     assert(bd->phy->pdata != NULL);
                 }
                 cleanup_calls = load_calls = 0;
-                cleanup_error = results[i];
+                cleanup_error = cases[i].cleanup;
+                load_error = cases[i].load;
                 const int result = dev->board->load_fpga(dev, &image, length);
                 assert(cleanup_calls == 1);
-                if (results[i] == BLADERF_ERR_NODEV) {
+                if (cases[i].cleanup == BLADERF_ERR_NODEV) {
                     assert(result == BLADERF_ERR_NODEV && load_calls == 0);
                     assert(dev->invalidated);
                     assert(dev->board->load_fpga(dev, &image, length) ==
                            BLADERF_ERR_NODEV);
                     assert(cleanup_calls == 1 && load_calls == 0);
                 } else {
-                    assert(result == 0 && load_calls == 1);
+                    assert(result == cases[i].load && load_calls == 1);
+                    if (load_error != 0) {
+                        assert(bd->state == STATE_FIRMWARE_LOADED);
+                        assert(bd->tuning_modes_state == TUNING_MODES_UNKNOWN);
+                        load_error = 0;
+                        assert(dev->board->load_fpga(dev, &image, length) == 0);
+                        assert(cleanup_calls == 1 && load_calls == 2);
+                    }
                     assert(bd->state == STATE_INITIALIZED);
                     assert(bd->tuning_mode == BLADERF_TUNING_MODE_FPGA);
                     assert(rfic_state == BLADERF_RFIC_INIT_STATE_ON);

@@ -3677,6 +3677,7 @@ TEST(TEST_LIBBLADERF, gain_calibration_path)
 TEST(TEST_LIBBLADERF, device_cleanup) {
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_DEVICE_CLEANUP "\""));
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_DEVICE_CLEANUP "\" --async-init"));
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_DEVICE_CLEANUP "\" --reload-recovery"));
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_DEVICE_CLEANUP "\" --reset"));
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_DEVICE_CLEANUP "\" --allocation"));
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_DEVICE_CLEANUP "\" --calibration"));
