@@ -32,14 +32,36 @@ Basic usage:
 >>> b = bladerf.BladeRF()
 """
 
+__version__ = "1.5.0"
+
 from bladerf import _bladerf
 from bladerf import _tool
 
 BladeRF = _bladerf.BladeRF
 
+BladeRFError = _bladerf.BladeRFError
+ChannelLayout = _bladerf.ChannelLayout
+ClockSelect = _bladerf.ClockSelect
+Direction = _bladerf.Direction
+Feature = _bladerf.Feature
+Format = _bladerf.Format
+GainMode = _bladerf.GainMode
+Loopback = _bladerf.Loopback
+Metadata = _bladerf.Metadata
+MetadataFlags = _bladerf.MetadataFlags
+MetadataStatus = _bladerf.MetadataStatus
+RationalRate = _bladerf.RationalRate
+Trigger = _bladerf.Trigger
+TriggerRole = _bladerf.TriggerRole
+TriggerSignal = _bladerf.TriggerSignal
+TuningMode = _bladerf.TuningMode
+VCTCXOTamerMode = _bladerf.VCTCXOTamerMode
+
+allocate_buffer = _bladerf.allocate_buffer
 get_bootloader_list = _bladerf.get_bootloader_list
 get_device_list = _bladerf.get_device_list
 load_fw_from_bootloader = _bladerf.load_fw_from_bootloader
+sample_buffer_size = _bladerf.sample_buffer_size
 set_verbosity = _bladerf.set_verbosity
 version = _bladerf.version
 
@@ -50,6 +72,12 @@ CHANNEL_TX = _bladerf.CHANNEL_TX
 
 main = _tool.main
 
-__all__ = ['BladeRF', 'get_bootloader_list', 'get_device_list',
-           'load_fw_from_bootloader', 'set_verbosity', 'version', 'RX', 'TX',
-           'CHANNEL_RX', 'CHANNEL_TX', 'main']
+__all__ = [
+    '__version__', 'BladeRF', 'BladeRFError', 'ChannelLayout', 'ClockSelect',
+    'Direction', 'Feature', 'Format', 'GainMode', 'Loopback', 'Metadata',
+    'MetadataFlags', 'MetadataStatus', 'RationalRate', 'Trigger', 'TriggerRole',
+    'TriggerSignal', 'TuningMode', 'VCTCXOTamerMode', 'allocate_buffer',
+    'get_bootloader_list', 'get_device_list', 'load_fw_from_bootloader',
+    'sample_buffer_size', 'set_verbosity', 'version', 'RX', 'TX', 'CHANNEL_RX',
+    'CHANNEL_TX', 'main',
+]

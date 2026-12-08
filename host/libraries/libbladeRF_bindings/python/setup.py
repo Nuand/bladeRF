@@ -1,27 +1,22 @@
-"""A setuptools based setup module.
-
-See:
-https://packaging.python.org/en/latest/distributing.html
-https://github.com/pypa/sampleproject
-"""
-
-# Always prefer setuptools over distutils
-from setuptools import setup, find_packages
-# To use a consistent encoding
-from codecs import open
+import re
 from os import path
+
+from setuptools import find_packages, setup
 
 here = path.abspath(path.dirname(__file__))
 
-# Get the long description from the README file
 with open(path.join(here, 'README.md'), encoding='utf-8') as f:
     long_description = f.read()
 
+with open(path.join(here, 'bladerf', '__init__.py'), encoding='utf-8') as source:
+    version = re.search(r'^__version__ = "([^"]+)"$', source.read(), re.M).group(1)
+
 setup(
     name='bladerf',
-    version='1.4.0',
+    version=version,
     description='CFFI-based Python 3 binding to libbladeRF',
     long_description=long_description,
+    long_description_content_type='text/markdown',
     url='https://github.com/Nuand/bladeRF',
     author='Nuand LLC',
     author_email='bladerf@nuand.com',
@@ -35,12 +30,12 @@ setup(
         'Topic :: Communications :: Ham Radio',
         'Topic :: Scientific/Engineering',
         'Topic :: Software Development :: Libraries :: Python Modules',
-        'License :: OSI Approved :: MIT License',
         'Programming Language :: Python :: 3',
     ],
     keywords='bladerf sdr cffi radio libbladerf',
-    packages=find_packages(exclude=['contrib', 'docs', 'tests']),
-    install_requires=['cffi'],
+    packages=find_packages(include=['bladerf*']),
+    install_requires=['cffi>=1.12'],
+    extras_require={'numpy': ['numpy']},
     entry_points={
         'console_scripts': [
             'bladerf-tool=bladerf._tool:main',
