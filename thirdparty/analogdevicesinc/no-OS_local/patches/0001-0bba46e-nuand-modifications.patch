@@ -163,7 +163,7 @@ index fb41cec..b82d6f3 100644
 @@ -3378,7 +3437,17 @@ static int32_t ad9361_pp_port_setup(struct ad9361_rf_phy *phy, bool restore_c3)
  	ad9361_spi_write(spi, REG_RX_CLOCK_DATA_DELAY, pd->port_ctrl.rx_clk_data_delay);
  	ad9361_spi_write(spi, REG_TX_CLOCK_DATA_DELAY, pd->port_ctrl.tx_clk_data_delay);
- 
+
 +#ifdef NUAND_MODIFICATIONS
 +	// set up digital interface slew and drive strength
 +	ad9361_spi_write(spi, REG_LVDS_BIAS_CTRL, pd->port_ctrl.lvds_bias_ctrl | CLK_OUT_SLEW(pd->port_ctrl.clk_out_slew));
@@ -1182,21 +1182,22 @@ diff --git a/ad9361/sw/ad9361.c b/ad9361/sw/ad9361.c
 diff --git a/ad9361/sw/util.c b/ad9361/sw/util.c
 --- a/ad9361/sw/util.c
 +++ b/ad9361/sw/util.c
-@@ -166,2 +166,4 @@
+@@ -166,2 +166,5 @@
 -				ad9361_bbpll_set_rate(clk_priv, round_rate,
 -					phy->clks[clk_priv->parent_source]->rate);
++				phy->bbpll_initialized = false;
 +				ret = ad9361_bbpll_set_rate(clk_priv, round_rate,
 +					phy->clks[clk_priv->parent_source]->rate);
 +				if (ret < 0)
 +					return ret;
-@@ -184,2 +186,4 @@
+@@ -184,2 +187,4 @@
 -				ad9361_clk_factor_set_rate(clk_priv, round_rate,
 -						phy->clks[clk_priv->parent_source]->rate);
 +				ret = ad9361_clk_factor_set_rate(clk_priv, round_rate,
 +						phy->clks[clk_priv->parent_source]->rate);
 +				if (ret < 0)
 +					return ret;
-@@ -221,2 +225,4 @@
+@@ -221,2 +226,4 @@
 -			ad9361_bbpll_set_rate(clk_priv, round_rate,
 -				phy->clks[clk_priv->parent_source]->rate);
 +			ret = ad9361_bbpll_set_rate(clk_priv, round_rate,

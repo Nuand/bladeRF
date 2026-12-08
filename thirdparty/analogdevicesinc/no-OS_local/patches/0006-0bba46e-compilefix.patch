@@ -818,3 +818,79 @@ diff --git a/ad9361/sw/ad9361.h b/ad9361/sw/ad9361.h
 -void ad9361_ensm_restore_prev_state(struct ad9361_rf_phy *phy);
 +int32_t ad9361_ensm_force_state(struct ad9361_rf_phy *phy, uint8_t ensm_state);
 +int32_t ad9361_ensm_restore_prev_state(struct ad9361_rf_phy *phy);
+
+diff --git a/ad9361/sw/ad9361.c b/ad9361/sw/ad9361.c
+--- a/ad9361/sw/ad9361.c
++++ b/ad9361/sw/ad9361.c
+@@ -6476,1 +6476,1 @@
+-	int32_t icp_val;
++	int32_t icp_val, ret;
+@@ -6495,1 +6495,3 @@
+-	ad9361_spi_write(spi, REG_CP_CURRENT, icp_val);
++	ret = ad9361_spi_write(spi, REG_CP_CURRENT, icp_val);
++	if (ret < 0)
++		return ret;
+@@ -6496,2 +6498,4 @@
+-	ad9361_spi_writem(spi, REG_LOOP_FILTER_3, lf_defaults,
+-		ARRAY_SIZE(lf_defaults));
++	ret = ad9361_spi_writem(spi, REG_LOOP_FILTER_3, lf_defaults,
++		ARRAY_SIZE(lf_defaults));
++	if (ret < 0)
++		return ret;
+@@ -6500,2 +6504,4 @@
+-	ad9361_spi_write(spi, REG_VCO_CTRL,
+-		FREQ_CAL_ENABLE | FREQ_CAL_COUNT_LENGTH(3));
++	ret = ad9361_spi_write(spi, REG_VCO_CTRL,
++		FREQ_CAL_ENABLE | FREQ_CAL_COUNT_LENGTH(3));
++	if (ret < 0)
++		return ret;
+@@ -6503,1 +6509,3 @@
+-	ad9361_spi_write(spi, REG_SDM_CTRL, 0x10);
++	ret = ad9361_spi_write(spi, REG_SDM_CTRL, 0x10);
++	if (ret < 0)
++		return ret;
+@@ -6515,1 +6523,3 @@
+-	ad9361_spi_write(spi, REG_INTEGER_BB_FREQ_WORD, integer);
++	ret = ad9361_spi_write(spi, REG_INTEGER_BB_FREQ_WORD, integer);
++	if (ret < 0)
++		return ret;
+@@ -6516,1 +6526,3 @@
+-	ad9361_spi_write(spi, REG_FRACT_BB_FREQ_WORD_3, fract);
++	ret = ad9361_spi_write(spi, REG_FRACT_BB_FREQ_WORD_3, fract);
++	if (ret < 0)
++		return ret;
+@@ -6517,1 +6529,3 @@
+-	ad9361_spi_write(spi, REG_FRACT_BB_FREQ_WORD_2, fract >> 8);
++	ret = ad9361_spi_write(spi, REG_FRACT_BB_FREQ_WORD_2, fract >> 8);
++	if (ret < 0)
++		return ret;
+@@ -6518,1 +6532,3 @@
+-	ad9361_spi_write(spi, REG_FRACT_BB_FREQ_WORD_1, fract >> 16);
++	ret = ad9361_spi_write(spi, REG_FRACT_BB_FREQ_WORD_1, fract >> 16);
++	if (ret < 0)
++		return ret;
+@@ -6520,1 +6536,3 @@
+-	ad9361_spi_write(spi, REG_SDM_CTRL_1, INIT_BB_FO_CAL | BBPLL_RESET_BAR); /* Start BBPLL Calibration */
++	ret = ad9361_spi_write(spi, REG_SDM_CTRL_1, INIT_BB_FO_CAL | BBPLL_RESET_BAR); /* Start BBPLL Calibration */
++	if (ret < 0)
++		return ret;
+@@ -6521,1 +6539,3 @@
+-	ad9361_spi_write(spi, REG_SDM_CTRL_1, BBPLL_RESET_BAR); /* Clear BBPLL start calibration bit */
++	ret = ad9361_spi_write(spi, REG_SDM_CTRL_1, BBPLL_RESET_BAR); /* Clear BBPLL start calibration bit */
++	if (ret < 0)
++		return ret;
+@@ -6523,1 +6543,3 @@
+-	ad9361_spi_write(spi, REG_VCO_PROGRAM_1, 0x86); /* Increase BBPLL KV and phase margin */
++	ret = ad9361_spi_write(spi, REG_VCO_PROGRAM_1, 0x86); /* Increase BBPLL KV and phase margin */
++	if (ret < 0)
++		return ret;
+@@ -6524,1 +6546,3 @@
+-	ad9361_spi_write(spi, REG_VCO_PROGRAM_2, 0x01); /* Increase BBPLL KV and phase margin */
++	ret = ad9361_spi_write(spi, REG_VCO_PROGRAM_2, 0x01); /* Increase BBPLL KV and phase margin */
++	if (ret < 0)
++		return ret;
+@@ -6525,1 +6549,3 @@
+-	ad9361_spi_write(spi, REG_VCO_PROGRAM_2, 0x05); /* Increase BBPLL KV and phase margin */
++	ret = ad9361_spi_write(spi, REG_VCO_PROGRAM_2, 0x05); /* Increase BBPLL KV and phase margin */
++	if (ret < 0)
++		return ret;
