@@ -602,7 +602,7 @@ protected:
 
     void start_tx(size_t sender, int lane,
                   bladerf_format format = BLADERF_FORMAT_SC16_Q11,
-                  unsigned channels = 2) {
+                  unsigned channels = 2, bool distinguish_lanes = false) {
         auto *device = devices[sender];
         const size_t stride = channels * 2;
         tx_samples.assign(8192 * stride, 0);
@@ -611,8 +611,11 @@ protected:
             for (int ch = 0; ch < int(channels); ++ch) {
                 if (channels == 1 || lane < 0 || lane == ch) {
                     tx_samples[frame * stride + ch * 2] = tone[(frame % 4) * 2];
-                    tx_samples[frame * stride + ch * 2 + 1] =
-                        tone[(frame % 4) * 2 + 1];
+                    int16_t q = tone[(frame % 4) * 2 + 1];
+                    if (distinguish_lanes && ch == 1) {
+                        q = -q;
+                    }
+                    tx_samples[frame * stride + ch * 2 + 1] = q;
                 }
             }
         }
@@ -1739,6 +1742,49 @@ TEST_F(hil, tx_gain_after_minimum)
             EXPECT_EQ(6, second - first);
             ASSERT_EQ(0, bladerf_enable_module(device, ch, false));
         }
+    }
+}
+
+TEST_F(hil, rx_port_payload) {
+    start_tx(0, -1, BLADERF_FORMAT_SC16_Q11, 2, true);
+    ASSERT_FALSE(HasFatalFailure());
+    auto *rx = devices[1];
+    for (int port : {0, 1, 0}) {
+        SCOPED_TRACE(port);
+        ASSERT_EQ(0, bladerf_sync_config(rx, BLADERF_RX_X1,
+            BLADERF_FORMAT_SC16_Q11_META, 16, 4096, 8, 1000));
+        for (int lane = 0; lane < 2; ++lane) {
+            ASSERT_EQ(0, bladerf_enable_module(rx, BLADERF_CHANNEL_RX(lane),
+                                               lane == port));
+        }
+        uint64_t enabled;
+        ASSERT_EQ(0, bladerf_get_timestamp(rx, BLADERF_RX, &enabled));
+        const auto deadline = std::chrono::steady_clock::now() +
+                              std::chrono::seconds(1);
+        std::array<int16_t, 8192> samples;
+        bladerf_metadata meta{};
+        do {
+            ASSERT_LT(std::chrono::steady_clock::now(), deadline);
+            meta.flags = BLADERF_META_FLAG_RX_NOW;
+            ASSERT_EQ(0, bladerf_sync_rx(rx, samples.data(), 4096, &meta, 100));
+            ASSERT_EQ(4096u, meta.actual_count);
+            ASSERT_EQ(0u, meta.status & (BLADERF_META_STATUS_OVERRUN |
+                      BLADERF_META_STATUS_UNDERRUN | BLADERF_META_STATUS_RX_HW_UNDERFLOW));
+        } while (meta.timestamp < enabled + 8192);
+        ASSERT_LT(std::chrono::steady_clock::now(), deadline);
+        double energy = 0;
+        double rotation = 0;
+        for (size_t k = 2; k < samples.size(); k += 2) {
+            const int i = samples[k], q = samples[k + 1];
+            energy += i * i + q * q;
+            rotation += q * samples[k - 2] - i * samples[k - 1];
+        }
+        ASSERT_GT(energy / 4095, 2048.0 * 2048 * 1e-6);
+        if (port == 1) {
+            rotation = -rotation;
+        }
+        ASSERT_GT(rotation, energy * .8) << "Unexpected tone on RX" << port + 1;
+        ASSERT_EQ(0, bladerf_enable_module(rx, BLADERF_CHANNEL_RX(port), false));
     }
 }
 
