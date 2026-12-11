@@ -30,6 +30,7 @@ do compile.do
 quit -sim
 vcom -work nuand -2008 ../vhdl/tb/loopback_fifo_monitor.vhd
 vsim -t 1ps -voptargs=+acc -gOUTPUT_FILE=$evidence/observed.csv nuand.bladerf_tb nuand.loopback_fifo_monitor
+radix -symbolic
 set dut sim:/bladerf_tb/U_bladerf
 set monitor sim:/loopback_fifo_monitor
 force -freeze sim:/bladerf_tb/U_fx3/fx3_pclk 0 0
@@ -48,7 +49,7 @@ proc run_case {name lengths gap rx_period phase} {
     force -freeze $dut/rx_enable 1 0
     force -freeze $dut/rx_mux_mode RX_MUX_DIGITAL_LOOPBACK 0
     force -freeze $dut/rx_loopback_fifo.wreq 0 0
-    force -freeze $dut/rx_loopback_fifo.wdata 0 0
+    force -freeze $dut/rx_loopback_fifo.wdata 16#00000000 0
     foreach clock {lms_rx_clock_out c4_tx_clock} {noforce $dut/$clock}
     force -freeze $dut/lms_rx_clock_out 0 0, 1 [expr {$rx_period / 2.0}]ns -repeat ${rx_period}ns
     run $phase ns
