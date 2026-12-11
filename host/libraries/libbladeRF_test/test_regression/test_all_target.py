@@ -101,6 +101,24 @@ class TestAllTarget(unittest.TestCase):
         self.assertEqual(self.selected(filters[2]), ordinary - env - synthesis)
         self.assertIn('--gtest_output=json', calls[2].split())
 
+    def test_agc_response_verdict(self):
+        (self.root / 'hdl/fpga/platforms/bladerf-micro/modelsim').mkdir(parents=True)
+        vsim = self.root / 'vsim'
+        vsim.write_text('#!/bin/sh\nprintf "%s\\n" "$SIM_REPORT"\nexit "$SIM_STATUS"\n')
+        vsim.chmod(0o755)
+        complete = 'AGC response crossing: 36/36 cases passed'
+        for report, status, expected in [
+                ('Fatal: vsim caught SIGTERM. Closing vsimk kernel.', 0, 1),
+                ('AGC response crossing: 35/36 cases passed', 0, 1),
+                (complete, 1, 1), (complete, 0, 0)]:
+            with self.subTest(report=report, status=status):
+                result = subprocess.run([RUNNER, '--gtest_filter=hdl.agc_responses'],
+                    cwd=self.build, env=dict(os.environ, PATH=str(self.root) + os.pathsep +
+                    os.environ['PATH'], SIM_REPORT=report, SIM_STATUS=str(status)),
+                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True)
+                self.assertIn(report, result.stdout)
+                self.assertEqual(result.returncode, expected, result.stdout)
+
     def test_batch_failure_stops_target(self):
         result, calls = self.run_target(fail='quartus')
         self.assertNotEqual(result.returncode, 0)

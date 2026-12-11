@@ -4983,10 +4983,25 @@ TEST_F(hdl, rx_loopback_fifo) {
 }
 
 TEST_F(hdl, agc_responses) {
-    status = std::system("vsim -c -do \"set agc_response_cdc 1; "
-                         "cd ../../bladerf/modelsim; "
-                         "do rx_mux_corrections.do\"");
-    ASSERT_EQ(0, status);
+    FILE *simulation = popen("vsim -c -do \"set agc_response_cdc 1; "
+                             "cd ../../bladerf/modelsim; "
+                             "do rx_mux_corrections.do\" 2>&1", "r");
+    ASSERT_NE(nullptr, simulation);
+    bool completed = false;
+    char chunk[1024];
+    std::string line;
+    while (fgets(chunk, sizeof(chunk), simulation)) {
+        std::cout << chunk << std::flush;
+        line += chunk;
+        if (line.back() == '\n') {
+            if (line == "AGC response crossing: 36/36 cases passed\n") {
+                completed = true;
+            }
+            line.clear();
+        }
+    }
+    EXPECT_EQ(0, pclose(simulation));
+    EXPECT_TRUE(completed) << "Missing AGC response crossing summary";
 }
 
 TEST_F(hdl, iq_controls) {
