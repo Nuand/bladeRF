@@ -121,6 +121,7 @@ struct params;
 
 struct rxtx_data {
     bladerf_direction direction;
+    MUTEX rate_admission;
     MUTEX rate_lock;
     bool rate_between_transfers; /* Fixed at stream startup. */
 

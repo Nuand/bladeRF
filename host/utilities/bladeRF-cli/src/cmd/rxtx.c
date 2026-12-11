@@ -401,6 +401,7 @@ struct rxtx_data *rxtx_data_alloc(bladerf_direction dir)
     }
 
     MUTEX_INIT(&ret->param_lock);
+    MUTEX_INIT(&ret->rate_admission);
     MUTEX_INIT(&ret->rate_lock);
     ret->rate_between_transfers = false;
 
@@ -503,6 +504,7 @@ void rxtx_data_free(struct rxtx_data *rxtx)
 {
     if (rxtx) {
         MUTEX_DESTROY(&rxtx->rate_lock);
+        MUTEX_DESTROY(&rxtx->rate_admission);
         free(rxtx->params);
         free(rxtx);
     }
@@ -514,9 +516,11 @@ int rxtx_set_sample_rate(struct cli_state *s,
                          struct bladerf_rational_rate *actual)
 {
     struct rxtx_data *stream = BLADERF_CHANNEL_IS_TX(ch) ? s->tx : s->rx;
+    MUTEX_LOCK(&stream->rate_admission);
     MUTEX_LOCK(&stream->rate_lock);
     int status = bladerf_set_rational_sample_rate(s->dev, ch, rate, actual);
     MUTEX_UNLOCK(&stream->rate_lock);
+    MUTEX_UNLOCK(&stream->rate_admission);
     return status;
 }
 
@@ -528,7 +532,9 @@ int rxtx_sync(struct cli_state *s,
 {
     int status;
     if (stream->rate_between_transfers) {
+        MUTEX_LOCK(&stream->rate_admission);
         MUTEX_LOCK(&stream->rate_lock);
+        MUTEX_UNLOCK(&stream->rate_admission);
     }
     if (stream->direction == BLADERF_RX) {
         status = bladerf_sync_rx(s->dev, samples, count, NULL, timeout_ms);
