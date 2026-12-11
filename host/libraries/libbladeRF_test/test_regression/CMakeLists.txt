@@ -253,6 +253,7 @@ string(CONCAT BLADERF_HIL_FILTER
     "libbladeRF.configuration_ranges:libbladeRF.feature_assignments:"
     "libbladeRF.usb_flash_pages:"
     "libbladeRF.stream_throughput:"
+    "libbladeRF.active_rate_read_progress:"
     "libbladeRF.sample_format_conflicts:"
     "libbladeRF.dc_calibration:libbladeRF.patch_pipelines:libbladeRF.rfic_queue:libbladeRF.tuning_mode:"
     "libbladeRF.reconfiguration_deadline:libbladeRF.waiting_reconfiguration:libbladeRF.stream_admission:libbladeRF.rate_admission_deadline:libbladeRF.close_rate_admission:libbladeRF.armed_rate_idempotence:libbladeRF.rate_idempotence:"

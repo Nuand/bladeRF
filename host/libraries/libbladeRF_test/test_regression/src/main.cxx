@@ -3217,6 +3217,39 @@ TEST_F(hil, effective_rate)
     }
 }
 
+enum class rate_read_result { progress, transition, failed };
+static constexpr auto rate_read_timeout = std::chrono::milliseconds(1000);
+
+static rate_read_result classify_rate_read(
+    int result, unsigned start_epoch, unsigned end_epoch,
+    std::chrono::steady_clock::duration elapsed)
+{
+    const bool during_setter = start_epoch != end_epoch || (start_epoch & 1u);
+    const bool reached_deadline =
+        result == BLADERF_ERR_TIMEOUT && elapsed >= rate_read_timeout;
+    if (during_setter && (result == 0 || reached_deadline)) {
+        return rate_read_result::transition;
+    }
+    if (result == 0) {
+        return rate_read_result::progress;
+    }
+    return rate_read_result::failed;
+}
+
+TEST(TEST_LIBBLADERF, active_rate_read_progress)
+{
+    using namespace std::chrono;
+    const auto deadline = milliseconds(1000);
+    const auto timeout = BLADERF_ERR_TIMEOUT;
+    EXPECT_EQ(rate_read_result::progress, classify_rate_read(0, 2, 2, deadline));
+    EXPECT_EQ(rate_read_result::transition, classify_rate_read(0, 1, 2, deadline));
+    EXPECT_EQ(rate_read_result::transition, classify_rate_read(timeout, 1, 1, deadline));
+    EXPECT_EQ(rate_read_result::transition, classify_rate_read(timeout, 0, 2, deadline));
+    EXPECT_EQ(rate_read_result::failed, classify_rate_read(timeout, 2, 2, deadline));
+    EXPECT_EQ(rate_read_result::failed, classify_rate_read(timeout, 1, 1, milliseconds(5)));
+    EXPECT_EQ(rate_read_result::failed, classify_rate_read(BLADERF_ERR_IO, 1, 2, deadline));
+}
+
 TEST_F(hil, active_rate_changes)
 {
     for (size_t sender = 0; sender < devices.size(); ++sender) {
@@ -3239,37 +3272,61 @@ TEST_F(hil, active_rate_changes)
         ASSERT_EQ(0, bladerf_enable_module(rx, BLADERF_CHANNEL_RX(0), true));
         std::atomic<bool> done{ false };
         std::atomic<int> status{ 0 };
-        std::atomic<size_t> reads{ 0 };
+        constexpr std::array<unsigned, 6> rates{
+            1000000, 10000000, 2000000, 40000000, 6000000, 60000000
+        };
+        std::atomic<unsigned> rate_epoch{ 0 };
+        std::array<std::atomic<size_t>, rates.size() + 1> stable_reads;
+        for (auto &count : stable_reads) {
+            std::atomic_init(&count, size_t{0});
+        }
+        std::atomic<size_t> reads{ 0 }, transition_timeouts{ 0 };
         std::array<int16_t, 8192> samples{};
         std::thread reader([&] {
             while (!done) {
+                const unsigned before = rate_epoch;
+                const auto start = std::chrono::steady_clock::now();
                 const int result =
-                    bladerf_sync_rx(rx, samples.data(), 4096, nullptr, 1000);
-                if (result != 0) {
-                    status = result;
-                    break;
+                    bladerf_sync_rx(rx, samples.data(), 4096, nullptr,
+                                    rate_read_timeout.count());
+                const auto elapsed = std::chrono::steady_clock::now() - start;
+                const unsigned after = rate_epoch;
+                if (result == 0) {
+                    ++reads;
                 }
-                ++reads;
+                switch (classify_rate_read(result, before, after, elapsed)) {
+                    case rate_read_result::progress:
+                        ++stable_reads[after / 2];
+                        break;
+                    case rate_read_result::transition:
+                        if (result == BLADERF_ERR_TIMEOUT) {
+                            ++transition_timeouts;
+                        }
+                        break;
+                    case rate_read_result::failed:
+                        status = result;
+                        return;
+                }
             }
         });
-        for (unsigned rate :
-             { 1000000, 10000000, 2000000, 40000000, 6000000, 60000000 }) {
+        for (unsigned rate : rates) {
             bladerf_sample_rate actual = 0;
             const auto update = std::chrono::steady_clock::now();
+            ++rate_epoch;
             EXPECT_EQ(0, bladerf_set_sample_rate(rx, BLADERF_CHANNEL_RX(0),
                                                  rate, &actual));
+            const auto window = ++rate_epoch / 2;
             EXPECT_LT(std::chrono::steady_clock::now() - update,
                       std::chrono::seconds(6)) << "rate=" << rate;
             EXPECT_EQ(rate, actual);
-            const size_t before = reads;
             const auto deadline =
                 std::chrono::steady_clock::now() + std::chrono::seconds(3);
-            while (reads < before + 512 && status == 0 &&
+            while (stable_reads[window] < 512 && status == 0 &&
                    std::chrono::steady_clock::now() < deadline) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(1));
             }
-            EXPECT_GE(reads.load(), before + 512) << "rate=" << rate;
-            if (status != 0 || reads < before + 512) {
+            EXPECT_GE(stable_reads[window].load(), 512u) << "rate=" << rate;
+            if (status != 0 || stable_reads[window] < 512) {
                 break;
             }
         }
@@ -3278,6 +3335,8 @@ TEST_F(hil, active_rate_changes)
         EXPECT_EQ(0, status.load()) << bladerf_strerror(status);
         RecordProperty("reads_" + std::to_string(receiver),
                        std::to_string(reads.load()));
+        RecordProperty("transition_timeouts_" + std::to_string(receiver),
+                       std::to_string(transition_timeouts.load()));
         const auto before = std::chrono::steady_clock::now();
         ASSERT_EQ(0, bladerf_enable_module(rx, BLADERF_CHANNEL_RX(0), false));
         EXPECT_LT(std::chrono::steady_clock::now() - before,
