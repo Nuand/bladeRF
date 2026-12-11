@@ -65,6 +65,7 @@ endif()
 
 include_directories(${INCLUDES})
 add_executable(libbladeRF_test_ctrl ${SRC})
+target_include_directories(libbladeRF_test_ctrl PRIVATE ${libbladeRF_SOURCE_DIR}/src)
 target_compile_definitions(libbladeRF_test_ctrl PRIVATE
     BLADERF_TEST_STREAM_COUNTERS)
 target_link_libraries(libbladeRF_test_ctrl ${LIBS})

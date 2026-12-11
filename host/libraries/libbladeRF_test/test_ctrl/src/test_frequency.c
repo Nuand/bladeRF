@@ -23,6 +23,7 @@
  * THE SOFTWARE.
  */
 #include "test_ctrl.h"
+#include "test_rx_crossover.h"
 #include <inttypes.h>
 
 DECLARE_TEST_CASE(frequency);
@@ -32,7 +33,7 @@ static failure_count check_rx_band_boundary(struct bladerf *dev,
                                             bool module_enabled,
                                             bool quiet)
 {
-    bladerf_frequency crossover = 2538000000ULL;
+    bladerf_frequency crossover;
     const struct bladerf_gain_cal_tbl *table;
     bladerf_rf_switch_config config;
     failure_count failures = 0;
@@ -43,6 +44,11 @@ static failure_count check_rx_band_boundary(struct bladerf *dev,
         return 0;
     }
 
+    status = test_rx_crossover(dev, &crossover);
+    if (status != 0) {
+        PR_ERROR("Failed to determine RX crossover: %s\n", bladerf_strerror(status));
+        return 1;
+    }
     for (unsigned lane = 0; lane < 2; ++lane) {
         if (bladerf_get_gain_calibration(dev, BLADERF_CHANNEL_RX(lane),
                                          &table) == 0 &&

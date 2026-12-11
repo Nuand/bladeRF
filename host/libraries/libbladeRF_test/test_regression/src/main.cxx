@@ -27,6 +27,7 @@
 #include "conversions.h"
 #include "iterators.h"
 #include "log.h"
+#include "test_rx_crossover.h"
 #include <cstdlib>
 #include <getopt.h>
 #include <gtest/gtest.h>
@@ -954,13 +955,14 @@ TEST_F(hil, calibrated_rx_switchover)
     const auto tx = dir / "tx_sweep.csv";
     ASSERT_TRUE(fs::copy_file(fs::path("output") / rx.filename(), rx));
     ASSERT_TRUE(fs::copy_file(fs::path("output") / tx.filename(), tx));
-    auto exercise = [&](bladerf *device, bladerf_tuning_mode mode) {
-        ASSERT_EQ(0, bladerf_set_tuning_mode(device, mode));
+    auto exercise = [&](bladerf *device) {
         for (int lane : { 0, 1 }) {
             ASSERT_EQ(0, bladerf_enable_module(device, BLADERF_CHANNEL_RX(lane),
                                                true));
         }
         const auto ch = BLADERF_CHANNEL_RX(0);
+        bladerf_frequency crossover{};
+        ASSERT_EQ(0, test_rx_crossover(device, &crossover));
         ASSERT_EQ(0, bladerf_set_frequency(device, ch, 2700000000ULL));
         bladerf_quick_tune original_profile{};
         ASSERT_EQ(0, bladerf_get_quick_tune(device, ch, &original_profile));
@@ -982,6 +984,12 @@ TEST_F(hil, calibrated_rx_switchover)
             EXPECT_EQ(spdt, switches.rx2_spdt_port);
             EXPECT_EQ(input, ports & 0x3fu);
         };
+        check(2700000000ULL <= crossover);
+        ASSERT_EQ(0, bladerf_set_frequency(device, ch, crossover));
+        check(true);
+        ASSERT_EQ(0, bladerf_set_frequency(device, ch, crossover + 1));
+        check(false);
+        ASSERT_EQ(0, bladerf_set_frequency(device, ch, 2700000000ULL));
         ASSERT_EQ(0, bladerf_load_gain_calibration(
                          device, BLADERF_CHANNEL_RX(1), rx.string().c_str()));
         ASSERT_EQ(0, bladerf_enable_module(device, ch, false));
@@ -1016,9 +1024,11 @@ TEST_F(hil, calibrated_rx_switchover)
         check(true);
         ASSERT_EQ(0, bladerf_enable_gain_calibration(device, ch, false));
         check(original.rx1_spdt_port == 2);
+        ASSERT_EQ(0, bladerf_set_frequency(device, ch, 3100000000ULL));
+        check(false);
         ASSERT_EQ(0, bladerf_schedule_retune(device, ch, BLADERF_RETUNE_NOW, 0,
                                              &profile));
-        check(false);
+        check(2800000000ULL <= crossover);
         ASSERT_EQ(0, bladerf_set_frequency(device, ch, 2700000000ULL));
         ASSERT_EQ(0, bladerf_enable_gain_calibration(
                          device, BLADERF_CHANNEL_RX(1), true));
@@ -1052,19 +1062,23 @@ TEST_F(hil, calibrated_rx_switchover)
     for (size_t i = 0; i < devices.size(); ++i) {
         bladerf_tuning_mode saved_mode;
         ASSERT_EQ(0, bladerf_get_tuning_mode(devices[i], &saved_mode));
-        const auto mode =
-            i == 0 ? BLADERF_TUNING_MODE_HOST : BLADERF_TUNING_MODE_FPGA;
-        SCOPED_TRACE(i == 0 ? "host" : "fpga");
-        exercise(devices[i], mode);
-        EXPECT_EQ(0, bladerf_enable_module(
-                         devices[i], BLADERF_CHANNEL_TX(0), false));
-        EXPECT_EQ(0, bladerf_enable_gain_calibration(
-                         devices[i], BLADERF_CHANNEL_RX(1), false));
-        EXPECT_EQ(0, bladerf_enable_gain_calibration(
-                         devices[i], BLADERF_CHANNEL_TX(1), false));
-        for (int lane : { 0, 1 }) {
+        for (auto mode : {BLADERF_TUNING_MODE_HOST, BLADERF_TUNING_MODE_FPGA}) {
+            SCOPED_TRACE(::testing::Message() << "device=" << i << " mode=" << mode);
+            ASSERT_EQ(0, bladerf_set_tuning_mode(devices[i], mode));
+            bladerf_tuning_mode active;
+            ASSERT_EQ(0, bladerf_get_tuning_mode(devices[i], &active));
+            ASSERT_EQ(mode, active);
+            exercise(devices[i]);
             EXPECT_EQ(0, bladerf_enable_module(
-                             devices[i], BLADERF_CHANNEL_RX(lane), false));
+                             devices[i], BLADERF_CHANNEL_TX(0), false));
+            EXPECT_EQ(0, bladerf_enable_gain_calibration(
+                             devices[i], BLADERF_CHANNEL_RX(1), false));
+            EXPECT_EQ(0, bladerf_enable_gain_calibration(
+                             devices[i], BLADERF_CHANNEL_TX(1), false));
+            for (int lane : { 0, 1 }) {
+                EXPECT_EQ(0, bladerf_enable_module(
+                                 devices[i], BLADERF_CHANNEL_RX(lane), false));
+            }
         }
         EXPECT_EQ(0, bladerf_set_tuning_mode(devices[i], saved_mode));
     }
@@ -1087,84 +1101,95 @@ TEST_F(hil, calibrated_rx_queued_retune)
     auto exercise = [&](bladerf *dev) {
         ASSERT_EQ(0, bladerf_enable_module(dev, BLADERF_CHANNEL_RX(0), true));
         ASSERT_EQ(0, bladerf_enable_module(dev, corrected, true));
-        bladerf_quick_tune head{};
-        ASSERT_EQ(0, bladerf_set_frequency(dev, corrected, 3100000000ULL));
-        ASSERT_EQ(0, bladerf_get_quick_tune(dev, corrected, &head));
-        ASSERT_EQ(0, bladerf_set_frequency(dev, corrected, 2700000000ULL));
+        bladerf_frequency crossover{};
+        ASSERT_EQ(0, test_rx_crossover(dev, &crossover));
         ASSERT_EQ(0, bladerf_sync_config(dev, BLADERF_RX_X2,
                                          BLADERF_FORMAT_SC16_Q11_META,
                                          16, 8192, 8, 3000));
-        for (bool load : { true, false }) {
-            const auto ch = load ? BLADERF_CHANNEL_RX(0) : corrected;
-            bladerf_quick_tune profile{};
-            bladerf_timestamp now;
-            ASSERT_EQ(0, bladerf_get_quick_tune(dev, ch, &profile));
-            ASSERT_EQ(0, bladerf_get_timestamp(dev, BLADERF_RX, &now));
-            ASSERT_EQ(0, bladerf_schedule_retune(dev, ch, now + 100000000,
-                                                 0, &profile));
-            auto change = [&]() {
-                if (load) {
-                    return bladerf_load_gain_calibration(dev, corrected,
-                                                         rx.string().c_str());
-                }
-                return bladerf_enable_gain_calibration(dev, corrected, false);
-            };
-            EXPECT_EQ(BLADERF_ERR_WOULD_BLOCK, change());
-            ASSERT_EQ(0, bladerf_cancel_scheduled_retunes(dev, ch));
-            if (load) {
+        bladerf_quick_tune head{};
+        ASSERT_EQ(0, bladerf_set_frequency(dev, corrected, 3100000000ULL));
+        ASSERT_EQ(0, bladerf_get_quick_tune(dev, corrected, &head));
+        for (auto frequency : {2700000000ULL, 3100000000ULL}) {
+            ASSERT_EQ(0, bladerf_set_frequency(dev, corrected, frequency));
+            int expected = 0;
+            if (frequency > crossover && frequency <= 3000000000ULL) {
+                expected = BLADERF_ERR_WOULD_BLOCK;
+            }
+            for (bool load : { true, false }) {
+                const auto ch = load ? BLADERF_CHANNEL_RX(0) : corrected;
+                bladerf_quick_tune profile{};
+                bladerf_timestamp now;
+                ASSERT_EQ(0, bladerf_get_quick_tune(dev, ch, &profile));
                 ASSERT_EQ(0, bladerf_get_timestamp(dev, BLADERF_RX, &now));
-                ASSERT_GT(now, BLADERF_RETUNE_NOW);
-                ASSERT_EQ(0, bladerf_schedule_retune(
-                                 dev, ch, now + 100000000, 0, &head));
-                ASSERT_EQ(0, bladerf_schedule_retune(dev, ch, now, 0, &profile));
-                EXPECT_EQ(BLADERF_ERR_WOULD_BLOCK, change());
+                ASSERT_EQ(0, bladerf_schedule_retune(dev, ch, now + 100000000,
+                                                     0, &profile));
+                auto change = [&]() {
+                    if (load) {
+                        return bladerf_load_gain_calibration(dev, corrected,
+                                                             rx.string().c_str());
+                    }
+                    return bladerf_enable_gain_calibration(dev, corrected, false);
+                };
+                EXPECT_EQ(expected, change());
                 ASSERT_EQ(0, bladerf_cancel_scheduled_retunes(dev, ch));
+                if (load && expected == BLADERF_ERR_WOULD_BLOCK) {
+                    ASSERT_EQ(0, bladerf_get_timestamp(dev, BLADERF_RX, &now));
+                    ASSERT_GT(now, BLADERF_RETUNE_NOW);
+                    ASSERT_EQ(0, bladerf_schedule_retune(
+                                     dev, ch, now + 100000000, 0, &head));
+                    ASSERT_EQ(0, bladerf_schedule_retune(dev, ch, now, 0, &profile));
+                    EXPECT_EQ(BLADERF_ERR_WOULD_BLOCK, change());
+                    ASSERT_EQ(0, bladerf_cancel_scheduled_retunes(dev, ch));
 
-                bladerf_sample_rate rate;
-                ASSERT_EQ(0, bladerf_get_sample_rate(dev, ch, &rate));
-                for (bool pending : { true, false }) {
-                    ASSERT_EQ(0, bladerf_get_timestamp(dev, BLADERF_RX, &now));
-                    const auto deadline = now + rate / 5;
-                    ASSERT_EQ(0, bladerf_schedule_retune(dev, ch, deadline,
-                                                         0, &profile));
-                    if (!pending) {
-                        std::this_thread::sleep_for(std::chrono::milliseconds(250));
+                    bladerf_sample_rate rate;
+                    ASSERT_EQ(0, bladerf_get_sample_rate(dev, ch, &rate));
+                    for (bool pending : { true, false }) {
                         ASSERT_EQ(0, bladerf_get_timestamp(dev, BLADERF_RX, &now));
-                        ASSERT_GT(now, deadline);
+                        const auto deadline = now + rate / 5;
+                        ASSERT_EQ(0, bladerf_schedule_retune(dev, ch, deadline,
+                                                             0, &profile));
+                        if (!pending) {
+                            std::this_thread::sleep_for(std::chrono::milliseconds(250));
+                            ASSERT_EQ(0, bladerf_get_timestamp(dev, BLADERF_RX, &now));
+                            ASSERT_GT(now, deadline);
+                        }
+                        for (auto format : { BLADERF_FORMAT_SC16_Q11,
+                                             BLADERF_FORMAT_SC16_Q11_META }) {
+                            ASSERT_EQ(0, bladerf_sync_config(dev, BLADERF_RX_X2,
+                                                             format, 16, 8192, 8, 3000));
+                        }
+                        ASSERT_EQ(0, bladerf_get_timestamp(dev, BLADERF_RX, &now));
+                        ASSERT_LT(now, deadline);
+                        if (pending) {
+                            EXPECT_EQ(BLADERF_ERR_WOULD_BLOCK, change());
+                            ASSERT_EQ(0, bladerf_cancel_scheduled_retunes(dev, ch));
+                        }
                     }
-                    for (auto format : { BLADERF_FORMAT_SC16_Q11,
-                                         BLADERF_FORMAT_SC16_Q11_META }) {
-                        ASSERT_EQ(0, bladerf_sync_config(dev, BLADERF_RX_X2,
-                                                         format, 16, 8192, 8, 3000));
-                    }
-                    ASSERT_EQ(0, bladerf_get_timestamp(dev, BLADERF_RX, &now));
-                    ASSERT_LT(now, deadline);
-                    if (pending) {
-                        EXPECT_EQ(BLADERF_ERR_WOULD_BLOCK, change());
-                        ASSERT_EQ(0, bladerf_cancel_scheduled_retunes(dev, ch));
-                    }
+                    ASSERT_EQ(0, change());
+                    ASSERT_GT(now, BLADERF_RETUNE_NOW);
+                    ASSERT_EQ(0, bladerf_schedule_retune(dev, ch, now, 0, &profile));
+                    ASSERT_EQ(0, bladerf_enable_gain_calibration(dev, corrected, false));
                 }
                 ASSERT_EQ(0, change());
-                ASSERT_GT(now, BLADERF_RETUNE_NOW);
-                ASSERT_EQ(0, bladerf_schedule_retune(dev, ch, now, 0, &profile));
-                ASSERT_EQ(0, bladerf_enable_gain_calibration(dev, corrected, false));
             }
-            ASSERT_EQ(0, change());
         }
     };
     for (size_t i = 0; i < devices.size(); ++i) {
         auto *dev = devices[i];
         bladerf_tuning_mode saved_mode;
         ASSERT_EQ(0, bladerf_get_tuning_mode(dev, &saved_mode));
-        const auto mode =
-            i == 0 ? BLADERF_TUNING_MODE_HOST : BLADERF_TUNING_MODE_FPGA;
-        SCOPED_TRACE(i == 0 ? "host" : "fpga");
-        ASSERT_EQ(0, bladerf_set_tuning_mode(dev, mode));
-        exercise(dev);
-        EXPECT_EQ(0, bladerf_cancel_scheduled_retunes(dev, corrected));
-        EXPECT_EQ(0, bladerf_enable_gain_calibration(dev, corrected, false));
-        EXPECT_EQ(0, bladerf_enable_module(dev, corrected, false));
-        EXPECT_EQ(0, bladerf_enable_module(dev, BLADERF_CHANNEL_RX(0), false));
+        for (auto mode : {BLADERF_TUNING_MODE_HOST, BLADERF_TUNING_MODE_FPGA}) {
+            SCOPED_TRACE(::testing::Message() << "device=" << i << " mode=" << mode);
+            ASSERT_EQ(0, bladerf_set_tuning_mode(devices[i], mode));
+            bladerf_tuning_mode active;
+            ASSERT_EQ(0, bladerf_get_tuning_mode(devices[i], &active));
+            ASSERT_EQ(mode, active);
+            exercise(dev);
+            EXPECT_EQ(0, bladerf_cancel_scheduled_retunes(dev, corrected));
+            EXPECT_EQ(0, bladerf_enable_gain_calibration(dev, corrected, false));
+            EXPECT_EQ(0, bladerf_enable_module(dev, corrected, false));
+            EXPECT_EQ(0, bladerf_enable_module(dev, BLADERF_CHANNEL_RX(0), false));
+        }
         EXPECT_EQ(0, bladerf_set_tuning_mode(dev, saved_mode));
     }
     fs::remove_all(dir);
