@@ -582,9 +582,9 @@ begin
             dac_streams          => dac_streams
         );
 
-    dac_assignment_proc : process( all )
-    begin
-        for i in dac_controls'range loop
+    dac_assignment_gen : for i in dac_controls'range generate
+        dac_assignment_proc : process( all )
+        begin
             dac_controls(i).enable   <= (ad9361.ch(i).dac.i.enable or ad9361.ch(i).dac.q.enable or tx_loopback_enabled) and
                                         mimo_tx_enables(i);
             dac_controls(i).data_req <= (ad9361.ch(i).dac.i.valid  or ad9361.ch(i).dac.q.valid  or tx_loopback_enabled) and
@@ -594,8 +594,8 @@ begin
                 ad9361.ch(i).dac.i.data  <= std_logic_vector(dac_streams(i).data_i(11 downto 0)) & "0000";
                 ad9361.ch(i).dac.q.data  <= std_logic_vector(dac_streams(i).data_q(11 downto 0)) & "0000";
             end if;
-        end loop;
-    end process;
+        end process;
+    end generate;
 
     -- RX Submodule
     U_rx : entity work.rx
