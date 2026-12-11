@@ -230,7 +230,7 @@ EOF
                     COMPONENT_EXPECTED=0
                     printf 'Warning (20013): Ignored assignments for entity "fft64" -- entity does not exist in design\n' >> "$COMPONENT_BUILD/timing.sta.rpt"
                     ;;
-                missing_report) cmake -E rm -f "$COMPONENT_BUILD/timing.sta.rpt" ;;
+                missing_report) unlink "$COMPONENT_BUILD/timing.sta.rpt" ;;
                 empty_report) : > "$COMPONENT_BUILD/timing.sta.rpt" ;;
             esac
             COMPONENT_RESULT=0
