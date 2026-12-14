@@ -60,7 +60,8 @@ architecture lms6 of lms6_spi_controller is
     -- FSM States
     type fsm_t is (
         IDLE,
-        SHIFT
+        SHIFT,
+        WRITE_ACK
     );
 
     -- State of internal signals
@@ -165,6 +166,7 @@ begin
                         when RX0_ADDR | RX1_ADDR | RX2_ADDR =>
                             future.state <= IDLE;
                         when others =>
+                            mm_busy <= mm_write;
                             future.state <= SHIFT;
                     end case;
                 end if;
@@ -189,9 +191,17 @@ begin
                     if( current.shift_count = 1 ) then
                         -- Only assert read_valid if a read command was issued
                         future.rd_data_valid <= current.read_op;
-                        future.state <= IDLE;
+                        if current.read_op = '1' then
+                            future.state <= IDLE;
+                        else
+                            future.state <= WRITE_ACK;
+                        end if;
                     end if;
                 end if;
+
+            when WRITE_ACK =>
+                mm_busy      <= '0';
+                future.state <= IDLE;
 
         end case;
 
