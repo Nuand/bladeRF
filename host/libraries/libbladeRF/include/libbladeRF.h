@@ -2593,11 +2593,10 @@ struct bladerf_metadata {
      * contiguous samples that have been populated in an RX buffer during a
      * bladerf_sync_rx() call.
      *
-     * This will not be equal to the requested count in the event of a
-     * discontinuity (i.e., when the status field has the
-     * ::BLADERF_META_STATUS_OVERRUN flag set). When an overrun occurs, it is
-     * important not to read past the number of samples specified by this value,
-     * as the remaining contents of the buffer are undefined.
+     * Check ::BLADERF_META_STATUS_OVERRUN even when the buffer is full.
+     * A gap before the first returned sample can set this flag. If a gap
+     * interrupts the block, fewer samples are returned. Do not read past
+     * `actual_count` samples, as the remaining contents are undefined.
      *
      * @note This parameter is not currently used by bladerf_sync_tx().
      */
@@ -2631,7 +2630,7 @@ struct bladerf_metadata {
  *  |  0x08 + 1*chsize  |     Q1[2]    |     I1[2]    |  Ch 1, sample 2  |
  *  |  0x0c + 1*chsize  |     Q1[3]    |     I1[3]    |  Ch 1, sample 3  |
  *  |        ...        |      ...     |      ...     |        ...       |
- *  `-------------------`--------------`--------------`------------------`
+ *  +-------------------+--------------+--------------+------------------+
  * </pre>
  *
  * where \f$chsize = \frac{sizeof(buffer)}{num\_channels}\f$.
@@ -3965,7 +3964,7 @@ int CALL_CONV bladerf_wishbone_master_read(struct bladerf *dev, uint32_t addr, u
  *
  * @param       dev     Device handle
  * @param       addr    Wishbone Master address
- * @param       data    Wishbone Master data
+ * @param       val     Wishbone Master data
  *
  * @return 0 on success, value from \ref RETCODES list on failure
  */
@@ -4348,6 +4347,7 @@ struct bladerf_gain_cal_tbl {
     bladerf_gain gain_target;               /**< Compensated gain */
     size_t file_path_len;                   /**< Length of the file path string. */
     char *file_path;                        /**< Path to the file from which the table was loaded. */
+    /** Whether gain calibration data is loaded for this channel. */
     enum gain_cal_state {
         BLADERF_GAIN_CAL_UNINITIALIZED,
         BLADERF_GAIN_CAL_LOADED,

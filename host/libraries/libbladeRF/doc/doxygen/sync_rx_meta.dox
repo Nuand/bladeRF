@@ -54,11 +54,10 @@ field (`meta.status`), a sample discontinuity will have occurred. Generally,
 this overrun condition may occur if the time between calls to bladerf_sync_rx()
 is too long, or too few/small buffers were provided to bladerf_sync_config().
 
-In the case of an overrun, the ::bladerf_metadata's `actual_count` value
-is set to the number of contiguous samples read into the supplied buffer.
-This value will be less than the requested number of samples, so be sure
-not to read past this number of samples.
-
+Check both `meta.status` and `meta.actual_count`. A gap before the first returned
+sample can set ::BLADERF_META_STATUS_OVERRUN even when the buffer is full.
+If a gap interrupts the block, bladerf_sync_rx() returns fewer contiguous
+samples. Only the first `meta.actual_count` samples are valid.
 
 \snippet sync_rx_meta.c rx_meta_now_example
 
@@ -82,7 +81,7 @@ time bladerf_sync_rx() is called.
 
 \snippet sync_rx_meta.c rx_meta_sched_example
 
-The description of the ::BLADERF_META_STATUS_OVERRUN flag and the the
+The description of the ::BLADERF_META_STATUS_OVERRUN flag and the
 ::bladerf_metadata.actual_count field from the previous section applies here as well.
 
 */
