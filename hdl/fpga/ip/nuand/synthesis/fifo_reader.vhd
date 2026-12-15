@@ -743,7 +743,10 @@ begin
         elsif( rising_edge( clock ) ) then
             underflow_detected <= '0';
             if( enable = '1' and fifo_empty = '1' and
-                (meta_en = '0' or (meta_en = '1' and meta_current.meta_time_go = '1')) ) then
+                (meta_en = '0' or
+                 (meta_en = '1' and meta_current.meta_time_go = '1' and
+                  (NUM_STREAMS = 1 or meta_current.state /= META_LOAD or
+                   meta_current.meta_fifo_empty = '0'))) ) then
                 underflow_detected <= '1';
             end if;
         end if;
