@@ -82,7 +82,44 @@ int stream_condition_destroy(pthread_cond_t *condition);
 #undef calloc
 #undef free
 #include "bladerf.c"
+
+static unsigned int complete_during_handoff;
+
+static void *finish_tx_queue(void *arg)
+{
+    struct lusb_stream_data *data = arg;
+    for (unsigned int i = 0; i < complete_during_handoff; ++i) {
+        struct libusb_transfer *transfer = data->transfers[i];
+        assert(data->transfer_status[i] == TRANSFER_IN_FLIGHT);
+        transfer->status = LIBUSB_TRANSFER_COMPLETED;
+        transfer->actual_length = transfer->length;
+        transfer->callback(transfer);
+    }
+    return NULL;
+}
+
+static int submit_during_handoff(struct bladerf_stream *stream, void *buffer,
+                                 size_t *length, unsigned int timeout,
+                                 bool nonblock, bool wait_for_start)
+{
+    int status = async_submit_stream_buffer(stream, buffer, length, timeout,
+                                            nonblock, wait_for_start);
+
+    if (complete_during_handoff && status == BLADERF_ERR_WOULD_BLOCK) {
+        pthread_t thread;
+        if (pthread_create(&thread, NULL, finish_tx_queue,
+                           stream->backend_data) != 0 ||
+            pthread_join(thread, NULL) != 0) {
+            return BLADERF_ERR_UNEXPECTED;
+        }
+        complete_during_handoff = 0;
+    }
+    return status;
+}
+
+#define async_submit_stream_buffer submit_during_handoff
 #include "streaming/sync.c"
+#undef async_submit_stream_buffer
 static int scheduled_run(struct bladerf_stream *stream,
                          bladerf_channel_layout layout);
 #define async_run_stream scheduled_run
@@ -1014,6 +1051,81 @@ int main(int argc, char **argv)
     MUTEX_INIT(&stream.lock);
     COND_INIT(&stream.can_submit_buffer);
     unsigned int failures = 0;
+    if (argc == 2 && strcmp(argv[1], "--tx-completion-race") == 0) {
+        const struct backend_fns functions = {
+            .submit_stream_buffer = submit_backend,
+        };
+        struct sync_worker worker = { .stream = &stream };
+        struct bladerf_sync sync = { .worker = &worker, .initialized = true };
+        struct buffer_mgmt *b = &sync.buf_mgmt;
+        uint8_t input[4][USB_MSG_SIZE_SS], storage[4][USB_MSG_SIZE_SS];
+        void *buffers[] = { storage[0], storage[1], storage[2], storage[3] };
+        sync_buffer_status states[4];
+        size_t lengths[4] = { 0 };
+        b->actual_lengths = lengths;
+        dev.backend = &functions;
+        stream.cb = tx_callback;
+        stream.user_data = &sync;
+        stream.state = STREAM_RUNNING;
+        stream.samples_per_buffer = USB_MSG_SIZE_SS / 4;
+        sync.stream_config.layout = stream.layout;
+        sync.stream_config.format = stream.format;
+        sync.stream_config.samples_per_buffer = stream.samples_per_buffer;
+        sync.stream_config.bytes_per_sample = 4;
+        b->buffers = buffers;
+        b->status = states;
+        b->num_buffers = ARRAY_SIZE(buffers);
+        MUTEX_INIT(&sync.lock);
+        MUTEX_INIT(&worker.request_lock);
+        MUTEX_INIT(&worker.state_lock);
+        MUTEX_INIT(&b->lock);
+        COND_INIT(&b->buf_ready);
+        for (unsigned int n = 1; n <= 2; ++n) {
+            for (unsigned int k = 0; k <= n; ++k) {
+                memset(states, 0, sizeof(states));
+                status[0] = status[1] = TRANSFER_AVAIL;
+                for (unsigned int i = 0; i < n + 2; ++i) {
+                    memset(input[i], 10 + i, sizeof(input[i]));
+                }
+                b->prod_i = 0;
+                b->submitter = SYNC_TX_SUBMITTER_FN;
+                sync.state = SYNC_STATE_BUFFER_READY;
+                sync.stream_config.num_xfers = n;
+                data.num_transfers = data.num_avail = n;
+                data.i = 0;
+                submissions = 0;
+                complete_during_handoff = k;
+                int result = sync_tx(&sync, input,
+                                     (n + 2) * stream.samples_per_buffer,
+                                     NULL, 1000);
+                unsigned int i = k;
+                unsigned int pending_count = n - data.num_avail;
+                while (data.num_avail < n && i < n + 2) {
+                    struct libusb_transfer *xfer = data.transfers[i % n];
+                    failures += xfer->length != USB_MSG_SIZE_SS ||
+                                memcmp(xfer->buffer, input[i], USB_MSG_SIZE_SS);
+                    xfer->status = LIBUSB_TRANSFER_COMPLETED;
+                    xfer->actual_length = xfer->length;
+                    xfer->callback(xfer);
+                    ++i;
+                }
+                printf("slots=%u handoff=%u status=%d pending=%u "
+                       "sent=%u expected=%u\n",
+                       n, k, result, pending_count, submissions, n + 2);
+                failures += result != 0 || complete_during_handoff ||
+                            submissions != n + 2 || data.num_avail != n ||
+                            i != n + 2;
+            }
+        }
+        COND_DESTROY(&b->buf_ready);
+        MUTEX_DESTROY(&b->lock);
+        MUTEX_DESTROY(&worker.state_lock);
+        MUTEX_DESTROY(&worker.request_lock);
+        MUTEX_DESTROY(&sync.lock);
+        COND_DESTROY(&stream.can_submit_buffer);
+        MUTEX_DESTROY(&stream.lock);
+        return failures != 0;
+    }
     if (argc == 2 && strcmp(argv[1], "--primed-teardown") == 0) {
         const struct backend_fns functions = {
             .init_stream          = init_backend,
