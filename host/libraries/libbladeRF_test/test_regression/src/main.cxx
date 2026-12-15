@@ -3802,6 +3802,13 @@ TEST(TEST_LIBBLADERF, gain_mode_failures)
 }
 #endif
 
+#ifdef BLADERF_TEST_FLASH_FPGA_COMPRESSION
+TEST(TEST_LIBBLADERF, flash_fpga_compression)
+{
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_FLASH_FPGA_COMPRESSION "\""));
+}
+#endif
+
 #ifdef BLADERF_TEST_CLOSE
 TEST(TEST_LIBBLADERF, close_rate_admission)
 {

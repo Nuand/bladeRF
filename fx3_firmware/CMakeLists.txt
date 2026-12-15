@@ -215,4 +215,7 @@ if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux")
     add_fx3_test(fpga_dma -DZ7_DECL_Int32_AS_long)
     add_fx3_test(flash_fields "${SRC_DIR}/flash.c"
                  -fsanitize=alignment -fno-sanitize-recover=alignment)
+
+    add_custom_target(test_all DEPENDS test_endpoint_reset test_control_request
+                                       test_fpga_dma test_flash_fields)
 endif()
