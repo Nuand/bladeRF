@@ -39,6 +39,7 @@
 #include <memory>
 #include <numeric>
 #include <fstream>
+#include <iterator>
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -4982,6 +4983,18 @@ TEST_F(hdl, classic_adsb_stream) {
     status = std::system("vsim -c -do \"cd ../../bladerf/modelsim; "
 			 "do adsb_stream.do\"");
     ASSERT_EQ(0, status);
+}
+
+TEST_F(hdl, micro_adsb_stream) {
+    if (!std::filesystem::exists("../../../ip/nuand/adsb/vhdl/adsb_decoder.vhd")) {
+        GTEST_SKIP() << "Requires the bladeRF-adsb decoder in hdl/fpga/ip/nuand/adsb";
+    }
+    const char *capture = "work/micro_adsb_sim/gpif.hex";
+    std::filesystem::remove(capture);
+    status = std::system("vsim -c -do \"do micro_adsb_stream.do\"");
+    ASSERT_EQ(0, status);
+    std::ifstream words(capture);
+    ASSERT_EQ(1024, std::count(std::istreambuf_iterator<char>(words), {}, '\n'));
 }
 
 TEST_F(hdl, rx_loopback_fifo) {
