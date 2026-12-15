@@ -279,6 +279,7 @@ static void *tx_callback(struct bladerf *dev,
         completed_idx = sync_buf2idx(b, samples);
         assert(b->status[completed_idx] == SYNC_BUFFER_IN_FLIGHT);
         b->status[completed_idx] = SYNC_BUFFER_EMPTY;
+        b->tx_slot_released = true;
         COND_SIGNAL(&b->buf_ready);
 
         /* If the callback is assigned to be the submitter, there are

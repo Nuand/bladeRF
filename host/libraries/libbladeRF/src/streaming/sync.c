@@ -1244,35 +1244,34 @@ static int advance_tx_buffer(struct bladerf_sync *s, struct buffer_mgmt *b,
 
         unsigned int submit_timeout_ms = s->stream_config.timeout_ms;
 
-        /* This call may block and it results in a per-stream lock being held,
-         * so the buffer lock must be dropped.
-         *
-         * A callback may occur in the meantime, but this will not touch the
-         * status for this this buffer, or the producer index.
-         */
-        MUTEX_UNLOCK(&b->lock);
         size_t len;
         if (s->stream_config.format == BLADERF_FORMAT_PACKET_META) {
            len = b->actual_lengths[idx];
         } else {
            len = async_stream_buf_bytes(s->worker->stream);
         }
-        if (deadline != NULL) {
-            unsigned int remaining_ms;
-            status = remaining_timeout_ms(deadline, &remaining_ms);
-            if (status == 0 &&
-                (submit_timeout_ms == 0 || remaining_ms < submit_timeout_ms)) {
-                submit_timeout_ms = remaining_ms;
+
+        /* If the last transfer finished while unlocked, no callback
+         * remains to pick up a deferred buffer. */
+        do {
+            b->tx_slot_released = false;
+            MUTEX_UNLOCK(&b->lock);
+            status = 0;
+            if (deadline != NULL) {
+                unsigned int remaining_ms;
+                status = remaining_timeout_ms(deadline, &remaining_ms);
+                if (status == 0 && (submit_timeout_ms == 0 ||
+                                    remaining_ms < submit_timeout_ms)) {
+                    submit_timeout_ms = remaining_ms;
+                }
             }
-        }
-        if (status == 0) {
-            status = async_submit_stream_buffer(s->worker->stream,
-                                            b->buffers[idx],
-                                            &len,
-                                            submit_timeout_ms,
-                                            true, true);
-        }
-        MUTEX_LOCK(&b->lock);
+            if (status == 0) {
+                status = async_submit_stream_buffer(
+                    s->worker->stream, b->buffers[idx], &len,
+                    submit_timeout_ms, true, true);
+            }
+            MUTEX_LOCK(&b->lock);
+        } while (status == BLADERF_ERR_WOULD_BLOCK && b->tx_slot_released);
 
         if (status == 0) {
             log_verbose("%s: buf[%u] submitted.\n",

@@ -98,6 +98,7 @@ struct buffer_mgmt {
     /* Applicable to TX only. Denotes which context is responsible for
      * submitting full buffers to the underlying async system */
     sync_tx_submitter submitter;
+    bool tx_slot_released;
 
     /* RX-specific tracking for out-of-order completions */
     uint32_t *buffer_seq;
