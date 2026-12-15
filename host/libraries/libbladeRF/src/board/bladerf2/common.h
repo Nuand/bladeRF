@@ -492,15 +492,14 @@ extern char const *bladerf2_state_to_string[4];
  * @param[in]       dir     Direction that is currently being configured
  * @param[in]       format  Format the channel is being configured for
  *
- * @param[in]       reconfigure_tx  Retire a synchronous TX worker before
- *                                  changing its format.
+ * @param[in]       synchronous    Configure a synchronous stream.
  *
  * @return 0 on success, BLADERF_ERR_* on failure
  */
 int perform_format_config(struct bladerf *dev,
                           bladerf_direction dir,
                           bladerf_format format,
-                          bool reconfigure_tx);
+                          bool synchronous);
 
 /**
  * Deconfigure and update any state pertaining what a format that a stream

@@ -2692,7 +2692,7 @@ static int bladerf2_sync_config(struct bladerf *dev,
     CHECK_STATUS(sync_validate_config(dev, format, num_buffers, num_transfers));
 
     sync_config_changing(&board_data->sync[dir], true);
-    status = perform_format_config(dev, dir, format, dir == BLADERF_TX);
+    status = perform_format_config(dev, dir, format, true);
     if (0 == status) {
         status = sync_init(&board_data->sync[dir], dev, layout, format,
                            num_buffers, buffer_size, board_data->msg_size,

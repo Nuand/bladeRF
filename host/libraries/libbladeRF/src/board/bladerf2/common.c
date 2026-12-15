@@ -73,7 +73,7 @@ static inline int requires_timestamps(bladerf_format format, bool *required)
 int perform_format_config(struct bladerf *dev,
                           bladerf_direction dir,
                           bladerf_format format,
-                          bool reconfigure_tx)
+                          bool synchronous)
 {
     CHECK_BOARD_STATE(STATE_INITIALIZED);
 
@@ -111,6 +111,7 @@ int perform_format_config(struct bladerf *dev,
     }
 
     CHECK_STATUS(dev->backend->config_gpio_read(dev, &gpio_val));
+    const uint32_t previous_gpio = gpio_val;
 
     if (use_timestamps) {
         gpio_val |= BLADERF_GPIO_TIMESTAMP;
@@ -146,7 +147,7 @@ int perform_format_config(struct bladerf *dev,
        gpio_val &= ~BLADERF_GPIO_HIGHLY_PACKED_MODE;
     }
 
-    if (reconfigure_tx && board_data->sync[dir].initialized &&
+    if (synchronous && dir == BLADERF_TX && board_data->sync[dir].initialized &&
         board_data->sync[dir].stream_config.format != format) {
         board_data->module_format[dir] = (bladerf_format)-1;
         status = sync_retire_tx(&board_data->sync[dir], false);
@@ -155,7 +156,38 @@ int perform_format_config(struct bladerf *dev,
         }
     }
 
-    CHECK_STATUS(dev->backend->config_gpio_write(dev, gpio_val));
+    bool restart_rx = false;
+    if (!synchronous && dir == BLADERF_RX &&
+        (gpio_val != previous_gpio || board_data->backend_pending[dir])) {
+        uint32_t reg;
+        CHECK_STATUS(dev->backend->rffe_control_read(dev, &reg));
+        restart_rx = _rffe_dir_enabled(reg, dir);
+        if (restart_rx) {
+            board_data->backend_pending[dir] = true;
+            CHECK_STATUS(dev->backend->enable_module(dev, dir, false));
+        }
+    }
+
+    if (dir == BLADERF_TX && gpio_val != previous_gpio &&
+        board_data->module_format[BLADERF_RX] == (bladerf_format)-1) {
+        uint32_t reg;
+        CHECK_STATUS(dev->backend->rffe_control_read(dev, &reg));
+        if (_rffe_dir_enabled(reg, BLADERF_RX)) {
+            board_data->backend_pending[BLADERF_RX] = true;
+        }
+    }
+
+    status = dev->backend->config_gpio_write(dev, gpio_val);
+    if (restart_rx) {
+        int resume = dev->backend->enable_module(dev, dir, true);
+        board_data->backend_pending[dir] = resume != 0;
+        if (status == 0) {
+            status = resume;
+        }
+    }
+    if (status != 0) {
+        return status;
+    }
 
     board_data->dormant_x1_peer_mask[dir] = 0;
     if (board_data->module_format[dir] != format) {
