@@ -149,6 +149,10 @@ class BuildAll(unittest.TestCase):
         path = str(self.directory) + os.pathsep + os.environ['PATH']
 
         for board, rev, size, version, seed in (
+                ('bladeRF', 'atsc_tx', '115', '20.1', '2'),
+                ('bladeRF', 'atsc_tx', '115', '23.1', '2'),
+                ('bladeRF', 'atsc_tx', '40', '20.1', '1'),
+                ('bladeRF', 'hosted', '115', '20.1', '1'),
                 ('bladeRF-micro', 'hosted', 'A4', '20.1', '2'),
                 ('bladeRF-micro', 'hosted', 'A4', '23.1', '1'),
                 ('bladeRF-micro', 'hosted', 'A9', '20.1', '1'),
