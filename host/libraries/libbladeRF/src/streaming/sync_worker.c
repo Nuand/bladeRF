@@ -440,8 +440,8 @@ int sync_worker_deinit(struct sync_worker *w, MUTEX *lock, COND *cond)
     status = sync_worker_wait_for_state(w, SYNC_WORKER_STATE_STOPPED, stop_timeout);
 
     if (status != 0) {
-        log_warning("Timed out while stopping worker. Canceling thread.\n");
-        THREAD_CANCEL(w->thread);
+        log_warning("Timed out while stopping worker. "
+                    "Waiting for transfer cleanup.\n");
     }
 
     THREAD_JOIN(w->thread, NULL);
