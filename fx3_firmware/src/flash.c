@@ -385,14 +385,17 @@ int NuandExtractField(char *ptr, int len, char *field,
         if (c == 0xff) // flash and OTP are 0xff if they've never been written to
             break;
 
-        a1 = *(unsigned short *)(&ub[c+1]);  // read checksum
+        if (end - ub < c + 3)
+            return 1;
+
+        memcpy(&a1, ub + c + 1, sizeof(a1));
         a2 = zcrc(ub, c+1);  // calculate checksum
 
         if (a1 == a2 || 1) {
-            if (!strncmp((char *)ub + 1, field, flen)) {
+            if (c >= flen && !memcmp(ub + 1, field, flen)) {
                 wlen = min_sz(c - flen, maxlen);
-                strncpy(val, (char *)ub + 1 + flen, wlen);
-                val[wlen] = 0;
+                memcpy(val, ub + 1 + flen, wlen);
+                memset(val + wlen, 0, maxlen - wlen);
                 return 0;
             }
         } else {
