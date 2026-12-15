@@ -1,5 +1,6 @@
 #include <libbladeRF.h>
 #include <stdio.h>
+#include <string.h>
 
 #include "helpers/interleave.h"
 
@@ -287,6 +288,20 @@ int main(int argc, char *argv[])
 {
     int status               = 0;
     size_t const NUM_SAMPLES = 16384;
+
+    if (argc == 2 && strcmp(argv[1], "--geometry") == 0) {
+        uint32_t samples[] = { 1, 2, 3 };
+        int tx = bladerf_interleave_stream_buffer(
+            BLADERF_TX_X2, BLADERF_FORMAT_SC16_Q11, 3, samples);
+        int rx = bladerf_deinterleave_stream_buffer(
+            BLADERF_RX_X2, BLADERF_FORMAT_SC16_Q11, 3, samples);
+        if (tx != BLADERF_ERR_INVAL || rx != BLADERF_ERR_INVAL ||
+            samples[0] != 1 || samples[1] != 2 || samples[2] != 3) {
+            PRINT_ERROR("Incomplete X2 frame: TX=%d RX=%d\n", tx, rx);
+            return 1;
+        }
+        return 0;
+    }
 
     PRINT_INFO("*** BEGINNING 1-CHANNEL TESTS: interleaving should be noop\n");
 
