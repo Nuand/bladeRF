@@ -1523,14 +1523,19 @@ TEST_F(hil, rx_corrections) {
     std::array<std::array<uint8_t, 11>, 2> saved_registers{};
     std::array<std::string, 2> ports;
     for (size_t index = 0; index < devices.size(); ++index) {
+        auto *device = devices[index];
+        for (int ch = 0; ch < 4; ++ch) {
+            ASSERT_EQ(0, bladerf_enable_module(device, ch, false));
+        }
+        ASSERT_EQ(0, bladerf_set_tuning_mode(device, BLADERF_TUNING_MODE_HOST));
         const char *port = nullptr;
-        ASSERT_EQ(0, bladerf_get_rf_port(devices[index], BLADERF_CHANNEL_RX(0),
+        ASSERT_EQ(0, bladerf_get_rf_port(device, BLADERF_CHANNEL_RX(0),
                                         &port));
         ports[index] = port;
         std::ostringstream initial;
         initial << port;
         for (size_t i = 0; i < registers.size(); ++i) {
-            ASSERT_EQ(0, bladerf_get_rfic_register(devices[index], registers[i],
+            ASSERT_EQ(0, bladerf_get_rfic_register(device, registers[i],
                                                    &saved_registers[index][i]));
             initial << " " << registers[i] << ":"
                     << unsigned(saved_registers[index][i]);
@@ -1538,12 +1543,6 @@ TEST_F(hil, rx_corrections) {
         RecordProperty("corrections_" + std::to_string(index), initial.str());
     }
     auto qualify = [&] {
-        for (auto *device : devices) {
-            for (int ch = 0; ch < 4; ++ch) {
-                ASSERT_EQ(0, bladerf_enable_module(device, ch, false));
-            }
-            ASSERT_EQ(0, bladerf_set_tuning_mode(device, BLADERF_TUNING_MODE_HOST));
-        }
         for (size_t sender = 0; sender < devices.size(); ++sender) {
             const size_t receiver = 1 - sender;
             auto *tx = devices[sender];
