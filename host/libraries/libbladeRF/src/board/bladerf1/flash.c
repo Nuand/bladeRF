@@ -708,7 +708,7 @@ int binkv_decode_field(char *ptr, int len, char *field,
 {
     int c;
     unsigned char *ub, *end;
-    unsigned short a1, a2;
+    uint16_t crc;
     size_t flen, wlen;
 
     flen = strlen(field);
@@ -721,11 +721,12 @@ int binkv_decode_field(char *ptr, int len, char *field,
         if (c == 0xff) // flash and OTP are 0xff if they've never been written to
             break;
 
-        a1 = LE16_TO_HOST(*(unsigned short *)(&ub[c+1]));  // read checksum
-        a2 = zcrc(ub, c+1);  // calculate checksum
+        if (end - ub < c + 3)
+            return BLADERF_ERR_INVAL;
 
-        if (a1 == a2) {
-            if (!strncmp((char *)ub + 1, field, flen)) {
+        memcpy(&crc, ub + c + 1, sizeof(crc));
+        if (LE16_TO_HOST(crc) == zcrc(ub, c + 1)) {
+            if ((size_t)c >= flen && !memcmp(ub + 1, field, flen)) {
                 wlen = min_sz(c - flen, maxlen);
                 strncpy(val, (char *)ub + 1 + flen, wlen);
                 val[wlen] = 0;
@@ -744,17 +745,19 @@ int binkv_encode_field(char *ptr, int len, int *idx,
                        const char *field, const char *val)
 {
     int vlen, flen, tlen;
+    uint16_t crc;
     flen = (int)strlen(field);
     vlen = (int)strlen(val);
     tlen = flen + vlen + 1;
 
-    if (tlen >= 256 || *idx + tlen >= len)
+    if (tlen >= 256 || len - *idx < tlen + 2)
         return BLADERF_ERR_MEM;
 
     ptr[*idx] = flen + vlen;
     strcpy(&ptr[*idx + 1], field);
     strcpy(&ptr[*idx + 1 + flen], val);
-    *(unsigned short *)(&ptr[*idx + tlen ]) = HOST_TO_LE16(zcrc((uint8_t *)&ptr[*idx ], tlen));
+    crc = HOST_TO_LE16(zcrc((uint8_t *)&ptr[*idx], tlen));
+    memcpy(&ptr[*idx + tlen], &crc, sizeof(crc));
     *idx += tlen + 2;
     return 0;
 }
