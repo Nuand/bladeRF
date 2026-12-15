@@ -198,3 +198,13 @@ endif()
 configure_file(${CMAKE_CURRENT_SOURCE_DIR}/gdb/gdbinit_sample
                ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/.gdbinit
                @ONLY)
+
+if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux")
+    add_custom_target(test_endpoint_reset
+        COMMAND cc -DCYU3P_FX3=1 -D__CYU3P_TX__=1 -ffunction-sections
+                -fdata-sections -Wl,--gc-sections "-I$<JOIN:${INCLUDE_DIRS},;-I>"
+                "${SRC_DIR}/rf.c" "${CMAKE_CURRENT_SOURCE_DIR}/test/endpoint_reset.c"
+                -o test_endpoint_reset
+        COMMAND ./test_endpoint_reset
+        COMMAND_EXPAND_LISTS VERBATIM)
+endif()
