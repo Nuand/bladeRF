@@ -56,7 +56,7 @@ function usage()
     echo "       full (default)       Fit the design and create programming files"
     echo "    -S <seed>             Fitter seed (default: 1)"
     echo "                          Classic ATSC x115 defaults to 2."
-    echo "                          Micro hosted xA4 defaults to 2 on Quartus 20.1."
+    echo "                          Micro hosted xA4 defaults to 2 on Quartus 20.1 and 8 on 23.1."
     echo "    -D                    Output directory name won't contain the date"
     echo "    -h                    Show this text"
     echo ""
@@ -421,12 +421,11 @@ if [ $? -ne 0 ]; then
     exit 1
 fi
 
-if [[ "$board/$rev/$size" == bladeRF/atsc_tx/115 ||
-      "$board/$rev/$size/${QUARTUS_VER[major]}.${QUARTUS_VER[minor]}" == bladeRF-micro/hosted/A4/20.1 ]]; then
-    seed=${seed-2}
-else
-    seed=${seed-1}
-fi
+case "$board/$rev/$size/${QUARTUS_VER[major]}.${QUARTUS_VER[minor]}" in
+    bladeRF/atsc_tx/115/*|bladeRF-micro/hosted/A4/20.1) seed=${seed-2} ;;
+    bladeRF-micro/hosted/A4/23.1) seed=${seed-8} ;;
+    *) seed=${seed-1} ;;
+esac
 
 if [ $(expr ${QUARTUS_VER[major]} \>= 19 ) -eq 1 ]; then
    export PERL5LIB=$(echo ${QUARTUS_ROOTDIR}/linux64/perl/lib/*.*/)
