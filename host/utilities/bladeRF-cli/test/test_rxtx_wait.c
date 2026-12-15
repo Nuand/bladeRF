@@ -190,8 +190,7 @@ int main(int argc, char **args)
     }
 
 #ifdef TEST_TRIGGER_TIMEOUT
-    if (argc == 2 && (strcmp(args[1], "--rate-transfers") == 0 ||
-                      strcmp(args[1], "--rate-admission") == 0)) {
+    if (argc == 2 && strcmp(args[1], "--rate-transfers") == 0) {
         const struct board_fns board = {
             .get_channel_count        = channel_count,
             .device_speed             = device_speed,
@@ -266,34 +265,32 @@ int main(int argc, char **args)
                         overlap != cases[i].overlap ||
                         error != cases[i].expected;
         }
-        if (strcmp(args[1], "--rate-admission") == 0) {
-            admission_test = true;
-            armed = rate_started = setter_issued = false;
-            reads = 0;
-            rxtx->data_mgmt.timeout_configured = false;
-            THREAD reader;
-            void *read_result;
-            if (rxtx_cmd_start_check(&state, rxtx, "rx") != 0 ||
-                THREAD_CREATE(&reader, receive_until_rate, &state) != 0) {
-                return EXIT_FAILURE;
-            }
-            MUTEX_LOCK(&probe_lock);
-            while (reads == 0) {
-                COND_WAIT(&probe_changed, &probe_lock);
-            }
-            MUTEX_UNLOCK(&probe_lock);
-            THREAD setter;
-            void *rate_result;
-            if (THREAD_CREATE(&setter, issue_rate_change, &state) != 0) {
-                return EXIT_FAILURE;
-            }
-            THREAD_JOIN(setter, &rate_result);
-            THREAD_JOIN(reader, &read_result);
-            printf("queued rate: completed %d reads before setter, expected one\n",
-                   reads_before_rate);
-            failures += read_result != NULL || rate_result != NULL ||
-                        reads_before_rate != 1 || reads != 16;
+        admission_test = true;
+        armed = rate_started = setter_issued = false;
+        reads = 0;
+        rxtx->data_mgmt.timeout_configured = false;
+        THREAD reader;
+        void *read_result;
+        if (rxtx_cmd_start_check(&state, rxtx, "rx") != 0 ||
+            THREAD_CREATE(&reader, receive_until_rate, &state) != 0) {
+            return EXIT_FAILURE;
         }
+        MUTEX_LOCK(&probe_lock);
+        while (reads == 0) {
+            COND_WAIT(&probe_changed, &probe_lock);
+        }
+        MUTEX_UNLOCK(&probe_lock);
+        THREAD setter;
+        void *rate_result;
+        if (THREAD_CREATE(&setter, issue_rate_change, &state) != 0) {
+            return EXIT_FAILURE;
+        }
+        THREAD_JOIN(setter, &rate_result);
+        THREAD_JOIN(reader, &read_result);
+        printf("queued rate: completed %d reads before setter, expected one\n",
+               reads_before_rate);
+        failures += read_result != NULL || rate_result != NULL ||
+                    reads_before_rate != 1 || reads != 16;
         state.dev = NULL;
         rxtx_shutdown(&state, rxtx);
         MUTEX_DESTROY(&state.dev_lock);
