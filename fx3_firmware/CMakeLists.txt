@@ -207,4 +207,12 @@ if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux")
                 -o test_endpoint_reset
         COMMAND ./test_endpoint_reset
         COMMAND_EXPAND_LISTS VERBATIM)
+
+    add_custom_target(test_control_request
+        COMMAND cc -O2 -DCYU3P_FX3=1 -D__CYU3P_TX__=1 -ffunction-sections
+                -fdata-sections -Wl,--gc-sections "-I$<JOIN:${INCLUDE_DIRS},;-I>"
+                "${CMAKE_CURRENT_SOURCE_DIR}/test/control_request.c"
+                -o test_control_request
+        COMMAND ./test_control_request
+        COMMAND_EXPAND_LISTS VERBATIM)
 endif()
