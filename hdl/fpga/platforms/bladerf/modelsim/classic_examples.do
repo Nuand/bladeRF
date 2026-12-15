@@ -76,6 +76,9 @@ check headless_tb 51 -gINJECT_FAULT=true
 vcom -2008 -work nuand $ip/nuand/lms6_spi_controller/vhdl/lms6_spi_controller.vhd \
     $ip/nuand/synthesis/lms6002d/vhdl/bladerf_agc_lms_drv.vhd \
     $ip/nuand/synthesis/lms6002d/vhdl/bladerf_agc.vhd $board/vhdl/bladerf-hosted.vhd
+set spi_tb $ip/nuand/lms6_spi_controller/vhdl/tb
+vcom -2008 -work nuand $spi_tb/lms6002d_model.vhd $spi_tb/nios_model.vhd $spi_tb/spi_master_tb.vhd
+check spi_master_tb 50
 foreach {revision fsk} {qpsk_tx false fsk_bridge true} {
     vcom -2008 -work nuand $board/vhdl/classic_modem.vhd $board/vhdl/bladerf-$revision.vhd \
         $board/vhdl/tb/classic_modem_tb.vhd $board/vhdl/tb/classic_stream_tb.vhd
