@@ -4140,6 +4140,7 @@ TEST(TEST_LIBBLADERF, stream_events) {
     const std::string command = "\"" BLADERF_TEST_STREAM_EVENTS "\" ";
     for (const char *option : {"", "--init-transfer-failures", "--init-capabilities",
                                "--submit-deadline", "--submit-start-deadline",
+                               "--tx-completion-race",
                                "--submit-cancel-race"}) {
         SCOPED_TRACE(option);
         ASSERT_EQ(0, std::system((command + option).c_str()));
