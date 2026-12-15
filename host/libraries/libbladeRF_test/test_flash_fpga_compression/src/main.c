@@ -716,9 +716,41 @@ static int test_wrong_rbf_still_too_large(void)
 /**
  * Run the FPGA flash compression tests.
  */
-int main(void)
+static int test_xa4_length_checksum(void)
+{
+    static const char record[] = "\x0a" "LEN2632660" "\x56\x81";
+    const int size = sizeof(record) - 1;
+    uint32_t storage[4] = { 0 };
+    char *page = (char *)storage;
+    char value[11] = { 0 };
+    int failures = 0;
+    int offset = 0;
+
+    failures += expect_int("xA4 LEN encode",
+                           binkv_encode_field(page, size, &offset,
+                                              "LEN", "2632660"), 0);
+    failures += expect_int("xA4 LEN size", offset, size);
+    failures += expect_true("xA4 LEN checksum at byte 11",
+                            !memcmp(page, record, size));
+    failures += expect_int("xA4 LEN decode",
+                           binkv_decode_field(page, size, "LEN", value, 10), 0);
+    failures += expect_true("xA4 LEN value", !strcmp(value, "2632660"));
+
+    offset = 0;
+    failures += expect_int("xA4 LEN requires both checksum bytes",
+                           binkv_encode_field(page, size - 1, &offset,
+                                              "LEN", "2632660"), BLADERF_ERR_MEM);
+    return failures;
+}
+
+int main(int argc, char **argv)
 {
     int failures = 0;
+
+    failures += test_xa4_length_checksum();
+    if (argc == 2 && !strcmp(argv[1], "--fields-only")) {
+        return failures != 0;
+    }
 
     failures += test_raw_fit_with_old_firmware();
     failures += test_raw_edge_fit_with_old_firmware();
