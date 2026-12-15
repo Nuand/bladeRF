@@ -11,6 +11,7 @@ architecture tb of spi_master_tb is
     constant    ADDR_WIDTH      :   positive                := 8;   -- Number of address bits in an operation
     constant    DATA_WIDTH      :   positive                := 8;   -- Number of data bits in an operation
 
+    signal      passed          :   boolean;
     signal      clock           :   std_logic;
     signal      reset           :   std_logic;
     signal      rd_req          :   std_logic;
@@ -19,6 +20,7 @@ architecture tb of spi_master_tb is
     signal      wr_data         :   std_logic_vector(DATA_WIDTH-1 downto 0);
     signal      rd_data         :   std_logic_vector(DATA_WIDTH-1 downto 0);
     signal      rd_data_val     :   std_logic;
+    signal      bus_released    :   std_logic := '0';
     signal      mem_hold        :   std_logic;
 
     signal      sclk            :   std_logic;
@@ -34,6 +36,7 @@ begin
         DATA_WIDTH      => DATA_WIDTH
     )
     port map(
+        passed          => passed,
         -- Avalon-MM Interface
         clock           => clock,           -- out std_logic;
         reset           => reset,           -- out std_logic;
@@ -45,6 +48,15 @@ begin
         rd_data_val     => rd_data_val,     -- in  std_logic
         mem_hold        => mem_hold         -- in  std_logic
     );
+
+    release_bus : process(clock)
+    begin
+        if rising_edge(clock) then
+            if wr_req = '1' or rd_req = '1' then
+                bus_released <= wr_req and not mem_hold;
+            end if;
+        end if;
+    end process;
 
     uut : entity work.lms6_spi_controller(lms6)
     generic map(
@@ -88,7 +100,7 @@ begin
 
         -- LMS SPI Interface
         sclk            => sclk,            -- in      std_logic;
-        sen             => cs_n,            -- in      std_logic;
+        sen             => cs_n or bus_released,            -- in      std_logic;
         sdio            => mosi,            -- in      std_logic;
         sdo             => miso,            -- buffer  std_logic;
 

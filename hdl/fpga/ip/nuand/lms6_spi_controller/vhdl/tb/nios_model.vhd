@@ -31,7 +31,8 @@ entity nios_model is
         wr_data         :   out std_logic_vector(DATA_WIDTH-1 downto 0);
         rd_data         :   in  std_logic_vector(DATA_WIDTH-1 downto 0);
         rd_data_val     :   in  std_logic;
-        mem_hold        :   in  std_logic
+        mem_hold        :   in  std_logic;
+        passed          :   out boolean := false
     );
 end entity;
 
@@ -78,7 +79,7 @@ architecture arch of nios_model is
         (cmd => READ,  addr => 8x"23", data => 8x"23" )
     );
 
-    type state_t is ( IDLE, RUN, CHECK_READ, NEXT_CMD );
+    type state_t is ( IDLE, RUN, CHECK_READ, WRITE_ACK, NEXT_CMD );
 
     signal state    : state_t   := IDLE;
 
@@ -87,7 +88,7 @@ architecture arch of nios_model is
 
 begin
 
-    sys_clk <= not sys_clk after SYS_CLK_PER;
+    sys_clk <= not sys_clk after SYS_CLK_PER when not passed else '0';
     sys_rst <= '1', '0' after SYS_CLK_PER*5;
 
     clock   <= sys_clk;
@@ -119,7 +120,7 @@ begin
                 when IDLE =>
 
                     if( mem_hold = '0' and clock_count >= operations'length*SPI_CLK_DIV*(ADDR_WIDTH+DATA_WIDTH)+10 ) then
-                        stop(0);
+                        passed <= true;
                     end if;
 
                 when RUN =>
@@ -133,12 +134,21 @@ begin
                                 state  <= CHECK_READ;
                             when WRITE =>
                                 wr_req <= '1';
-                                state  <= NEXT_CMD;
+                                state  <= WRITE_ACK;
                         end case;
 
                         addr    <= operations(op).addr;
                         wr_data <= operations(op).data;
 
+                    end if;
+
+                when WRITE_ACK =>
+                    if mem_hold = '1' then
+                        wr_req  <= '1';
+                        addr    <= operations(op).addr;
+                        wr_data <= operations(op).data;
+                    else
+                        state <= NEXT_CMD;
                     end if;
 
                 when CHECK_READ =>
