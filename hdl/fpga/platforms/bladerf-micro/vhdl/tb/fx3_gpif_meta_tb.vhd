@@ -124,6 +124,7 @@ architecture arch of fx3_gpif_meta_tb is
     signal rx_mux_valid             : std_logic;
 
     signal tx_timestamp             : unsigned(63 downto 0)   := ( others => '0' );
+    signal tx_underflow_count       : unsigned(63 downto 0);
     signal rx_timestamp             : unsigned(63 downto 0)   := ( others => '0' );
 
     constant FX3_HALF_PERIOD    :   time        := 1.0/(100.0e6)/2.0*1 sec ;
@@ -351,6 +352,7 @@ begin
             timestamp_reset      => tx_ts_reset,
             usb_speed            => fx3_control.usb_speed,
             tx_underflow_led     => open,
+            tx_underflow_count   => tx_underflow_count,
             tx_timestamp         => tx_timestamp,
 
             -- Triggering
@@ -710,6 +712,11 @@ begin
         variable expected_sample_q        : signed (15 downto 0);
         variable expected_sample_i        : signed (15 downto 0);
     begin
+        if rising_edge(tx_clock) and TX_TIMESTAMP_STEP > 0 and tx_reset = '0' then
+            assert tx_underflow_count = 0
+                report "Unexpected TX underrun during scheduled bursts" severity failure;
+        end if;
+
         for i in dac_controls'range loop
             if( rising_edge(tx_clock)
                 and dac_controls(i).enable = '1'
