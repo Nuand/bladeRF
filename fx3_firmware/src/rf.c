@@ -423,6 +423,11 @@ CyU3PReturnStatus_t NuandRFLinkResetEndpoint(uint8_t endpoint)
             if (!loopback_when_created) {
                 status = ClearDMAChannel(endpoint, &glChHandlePtoU,
                                          BLADE_DMA_TX_SIZE);
+                if (status == CY_U3P_SUCCESS &&
+                    CyU3PUsbGetSpeed() == CY_U3P_SUPER_SPEED) {
+                    /* FX3 can forget a pending NRDY when the endpoint resets. */
+                    status = CyU3PUsbSendErdy(endpoint, 0);
+                }
             } else {
                 status = CY_U3P_SUCCESS;
             }

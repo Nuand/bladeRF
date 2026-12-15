@@ -26,6 +26,7 @@
 #include "cyu3dma.h"
 #include "cyu3error.h"
 #include "cyu3usb.h"
+#include "cyu3utils.h"
 #include "bladeRF.h"
 #include "cyu3gpif.h"
 #include "cyu3pib.h"
@@ -263,24 +264,33 @@ CyU3PReturnStatus_t ClearDMAChannel(uint8_t ep,
                                     CyU3PDmaChannel * handle,
                                     uint32_t count)
 {
-    CyU3PReturnStatus_t status;
+    CyU3PReturnStatus_t status, resume_status;
+
+    status = CyU3PUsbSetEpNak(ep, CyTrue);
+    if (status != CY_U3P_SUCCESS) {
+        LOG_ERROR(status);
+        return status;
+    }
+
+    /* Let in-flight transfers finish, as in the FX3 SDK GPIF-to-USB example. */
+    CyU3PBusyWait(125);
 
     status = CyU3PDmaChannelReset(handle);
     if (status != CY_U3P_SUCCESS) {
         LOG_ERROR(status);
-        return status;
+        goto out;
     }
 
     status = CyU3PUsbFlushEp(ep);
     if (status != CY_U3P_SUCCESS) {
         LOG_ERROR(status);
-        return status;
+        goto out;
     }
 
     status = CyU3PUsbResetEp(ep);
     if (status != CY_U3P_SUCCESS) {
         LOG_ERROR(status);
-        return status;
+        goto out;
     }
 
     status = CyU3PDmaChannelSetXfer (handle, count);
@@ -288,6 +298,14 @@ CyU3PReturnStatus_t ClearDMAChannel(uint8_t ep,
         LOG_ERROR(status);
     }
 
+out:
+    resume_status = CyU3PUsbSetEpNak(ep, CyFalse);
+    if (resume_status != CY_U3P_SUCCESS) {
+        LOG_ERROR(resume_status);
+        if (status == CY_U3P_SUCCESS) {
+            return resume_status;
+        }
+    }
     return status;
 }
 
