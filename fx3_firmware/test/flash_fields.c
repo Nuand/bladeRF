@@ -71,6 +71,14 @@ int main(void)
                     fields[i].key, width, status, match, output[width] == '!');
             failed++;
         }
+
+        record[record[0] + 1] ^= 1;
+        if (!NuandExtractField((char *)page, sizeof(page), fields[i].key,
+                               output, width)) {
+            fprintf(stderr, "Accepted %s with a bad checksum\n", fields[i].key);
+            failed++;
+        }
+        record[record[0] + 1] ^= 1;
     }
 
     return failed != 0;
