@@ -203,13 +203,14 @@ int async_run_stream(struct bladerf_stream *stream, bladerf_channel_layout layou
 }
 
 static bool tx_burst_tail(unsigned int channels, unsigned int bytes,
-                          unsigned int spare, unsigned int user_zeros)
+                          unsigned int spare, unsigned int user_zeros,
+                          unsigned int messages, unsigned int sent)
 {
     const unsigned int ticks = samples_per_msg(USB_MSG_SIZE_SS, bytes) / channels;
-    const unsigned int frames = 2 * ticks - spare;
+    const unsigned int frames = messages * ticks - spare;
     const unsigned int frame_bytes = channels * bytes;
-    uint8_t data[2 * USB_MSG_SIZE_SS];
-    uint8_t storage[3][2 * USB_MSG_SIZE_SS];
+    uint8_t data[16 * USB_MSG_SIZE_SS];
+    uint8_t storage[3][16 * USB_MSG_SIZE_SS];
     void *buffers[] = { storage[0], storage[1], storage[2] };
     sync_buffer_status states[] = {
         SYNC_BUFFER_EMPTY, SYNC_BUFFER_EMPTY, SYNC_BUFFER_EMPTY
@@ -232,13 +233,15 @@ static bool tx_burst_tail(unsigned int channels, unsigned int bytes,
     sync.stream_config.format =
         bytes == 2 ? BLADERF_FORMAT_SC8_Q7_META : BLADERF_FORMAT_SC16_Q11_META;
     sync.stream_config.bytes_per_sample = bytes;
-    sync.stream_config.samples_per_buffer = sizeof(storage[0]) / bytes;
+    sync.stream_config.samples_per_buffer = messages * USB_MSG_SIZE_SS / bytes;
+    size_t lengths[3] = { messages * USB_MSG_SIZE_SS };
+    sync.buf_mgmt.actual_lengths = lengths;
     sync.buf_mgmt.buffers = buffers;
     sync.buf_mgmt.status = states;
     sync.buf_mgmt.num_buffers = ARRAY_SIZE(buffers);
     sync.buf_mgmt.submitter = SYNC_TX_SUBMITTER_CALLBACK;
     sync.meta.msg_size = USB_MSG_SIZE_SS;
-    sync.meta.msg_per_buf = 2;
+    sync.meta.msg_per_buf = messages;
     sync.meta.samples_per_msg = ticks * channels;
     sync.meta.samples_per_ts = channels;
     MUTEX_INIT(&sync.lock);
@@ -251,8 +254,13 @@ static bool tx_burst_tail(unsigned int channels, unsigned int bytes,
                          &meta, 100);
     }
     bool passed = status == 0 && sync.buf_mgmt.prod_i == queued;
+    if (sent && lengths[0] != sent * USB_MSG_SIZE_SS) {
+        fprintf(stderr, "X%u %u-byte samples, wire bytes %zu, expected %u\n",
+                channels, bytes, lengths[0], sent * USB_MSG_SIZE_SS);
+        passed = false;
+    }
     meta.flags = BLADERF_META_FLAG_TX_BURST_START;
-    meta.timestamp += queued * 2 * ticks;
+    meta.timestamp += queued * messages * ticks;
     if (passed) {
         --meta.timestamp;
         passed = sync_tx(&sync, data, channels, &meta, 100) == BLADERF_ERR_TIME_PAST;
@@ -263,9 +271,16 @@ static bool tx_burst_tail(unsigned int channels, unsigned int bytes,
                  metadata_get_timestamp(storage[queued]) == meta.timestamp &&
                  memcmp(storage[queued] + METADATA_HEADER_SIZE, data, frame_bytes) == 0;
     }
-    for (unsigned int t = 0; passed && t < queued * 2 * ticks; ++t) {
+    for (unsigned int t = 0; passed && t < queued * messages * ticks; ++t) {
         unsigned int msg = t / ticks;
-        uint8_t *header = storage[msg / 2] + (msg % 2) * USB_MSG_SIZE_SS;
+        unsigned int physical = msg % messages;
+        if (sent && msg >= sent - 1) {
+            if (msg != messages - 1) {
+                continue;
+            }
+            physical = sent - 1;
+        }
+        uint8_t *header = storage[msg / messages] + physical * USB_MSG_SIZE_SS;
         uint8_t *frame = header + METADATA_HEADER_SIZE + (t % ticks) * frame_bytes;
         const uint8_t *expected = t < frames ? data + t * frame_bytes : zero;
         passed = metadata_get_timestamp(header) == 1000 + msg * ticks &&
@@ -319,6 +334,8 @@ static bool tx_sparse_timestamp(unsigned int channels, unsigned int bytes,
         bytes == 2 ? BLADERF_FORMAT_SC8_Q7_META : BLADERF_FORMAT_SC16_Q11_META;
     sync.stream_config.bytes_per_sample = bytes;
     sync.stream_config.samples_per_buffer = buf_bytes / bytes;
+    size_t lengths[4] = { 0 };
+    sync.buf_mgmt.actual_lengths = lengths;
     sync.buf_mgmt.buffers = buffers;
     sync.buf_mgmt.status = states;
     sync.buf_mgmt.num_buffers = ARRAY_SIZE(buffers);
@@ -418,13 +435,32 @@ int main(int argc, char **argv)
         }
         return !passed;
     }
+    if (argc == 2 && strcmp(argv[1], "--tx-burst-budget") == 0) {
+        bool passed = true;
+        for (unsigned int channels = 1; channels <= 2; ++channels) {
+            for (unsigned int bytes = 2; bytes <= 4; bytes += 2) {
+                const unsigned int ticks =
+                    samples_per_msg(USB_MSG_SIZE_SS, bytes) / channels;
+                const unsigned int frames = 4098;
+                const unsigned int payload = (frames + ticks - 1) / ticks;
+                passed &= tx_burst_tail(channels, bytes, 16 * ticks - frames,
+                                        2, 16, payload + 1);
+                passed &= tx_burst_tail(channels, bytes, 12 * ticks + 3,
+                                        0, 16, 5);
+                passed &= tx_burst_tail(channels, bytes, 12 * ticks + 2,
+                                        0, 16, 6);
+            }
+        }
+        return !passed;
+    }
     if (argc == 2 && strcmp(argv[1], "--tx-burst-tail") == 0) {
         unsigned int failures = 0;
         for (unsigned int channels = 1; channels <= 2; ++channels) {
             for (unsigned int bytes = 2; bytes <= 4; bytes += 2) {
                 for (unsigned int spare = 0; spare <= 4; ++spare) {
                     for (unsigned int zeros = 0; zeros <= 3; ++zeros) {
-                        if (!tx_burst_tail(channels, bytes, spare, zeros)) {
+                        if (!tx_burst_tail(channels, bytes, spare, zeros,
+                                           2, 0)) {
                             ++failures;
                         }
                     }
@@ -467,6 +503,8 @@ int main(int argc, char **argv)
                     sync.stream_config.bytes_per_sample = bytes;
                     sync.stream_config.samples_per_buffer =
                         sizeof(storage[0]) / bytes;
+                    size_t lengths[ARRAY_SIZE(buffers)] = { 0 };
+                    sync.buf_mgmt.actual_lengths = lengths;
                     sync.buf_mgmt.buffers     = buffers;
                     sync.buf_mgmt.status      = states;
                     sync.buf_mgmt.num_buffers = ARRAY_SIZE(buffers);
@@ -909,6 +947,8 @@ int main(int argc, char **argv)
                         }
                         sync.buf_mgmt.prod_i = 1;
                     }
+                    size_t lengths[ARRAY_SIZE(buffers)] = { 0 };
+                    sync.buf_mgmt.actual_lengths = lengths;
                     sync.buf_mgmt.buffers = buffers;
                     sync.buf_mgmt.num_buffers = ARRAY_SIZE(buffers);
                     sync.buf_mgmt.status = states;
@@ -1192,6 +1232,8 @@ int main(int argc, char **argv)
                 sync.stream_config.samples_per_buffer = 4096 / bytes;
                 sync.stream_config.bytes_per_sample = bytes;
                 sync.stream_config.num_xfers = 2;
+                size_t lengths[ARRAY_SIZE(buffers)] = { 0 };
+                sync.buf_mgmt.actual_lengths = lengths;
                 sync.buf_mgmt.buffers = buffers;
                 sync.buf_mgmt.status = states;
                 sync.buf_mgmt.num_buffers = ARRAY_SIZE(buffers);
