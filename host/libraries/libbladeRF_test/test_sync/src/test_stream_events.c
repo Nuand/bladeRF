@@ -298,6 +298,8 @@ static bool submit_deadline;
 static bool submit_cancel_race;
 static bool sync_submit_deadline;
 static bool sync_terminal_error, terminal_finish;
+static bool slow_reap, terminal_ready;
+static unsigned int reaped;
 static int terminal_error;
 static unsigned int submit_timeout = 1000;
 static int submit_error;
@@ -480,6 +482,12 @@ static int LIBUSB_CALL cancel_transfer_mock(struct libusb_transfer *transfer)
 {
     (void)transfer;
     ++cancellations;
+    if (slow_reap && cancellations == 1) {
+        pthread_mutex_lock(&submit_gate);
+        terminal_finish = true;
+        pthread_cond_signal(&submit_changed);
+        pthread_mutex_unlock(&submit_gate);
+    }
     if (submit_cancel_race && cancellations == 1) {
         return LIBUSB_ERROR_NOT_FOUND;
     }
@@ -671,6 +679,10 @@ static int handle_completed_mock(libusb_context *context, struct timeval *timeou
     }
     if (sync_terminal_error) {
         pthread_mutex_lock(&submit_gate);
+        if (slow_reap) {
+            terminal_ready = true;
+            pthread_cond_signal(&submit_changed);
+        }
         while (terminal_error == 0 && !terminal_finish) {
             pthread_cond_wait(&submit_changed, &submit_gate);
         }
@@ -685,6 +697,10 @@ static int handle_completed_mock(libusb_context *context, struct timeval *timeou
             const transfer_status state = data->transfer_status[i];
             MUTEX_UNLOCK(&active_stream->lock);
             if (state == TRANSFER_CANCEL_PENDING) {
+                if (slow_reap) {
+                    usleep(112000);
+                }
+                ++reaped;
                 data->transfers[i]->status = LIBUSB_TRANSFER_CANCELLED;
                 data->transfers[i]->actual_length = 0;
                 data->transfers[i]->callback(data->transfers[i]);
@@ -1072,7 +1088,8 @@ int main(int argc, char **argv)
         MUTEX_DESTROY(&stream.lock);
         return failures != 0;
     }
-    if (argc == 2 && strcmp(argv[1], "--sync-terminal-errors") == 0) {
+    slow_reap = argc == 2 && strcmp(argv[1], "--slow-reap") == 0;
+    if (slow_reap || (argc == 2 && strcmp(argv[1], "--sync-terminal-errors") == 0)) {
         const struct backend_fns functions = {
             .init_stream = init_backend, .deinit_stream = deinit_backend,
             .stream = stream_backend, .submit_stream_buffer = submit_backend,
@@ -1090,6 +1107,29 @@ int main(int argc, char **argv)
         dev.board = &board;
         stream_capabilities = BLADERF_CAP_FPGA_8BIT_SAMPLES;
         sync_terminal_error = true;
+        if (slow_reap) {
+            struct bladerf_sync sync = { .initialized = false };
+            alarm(10);
+            assert(sync_init(&sync, &dev, BLADERF_RX_X1,
+                             BLADERF_FORMAT_SC8_Q7_META, 256, 32768,
+                             USB_MSG_SIZE_SS, 32, 5000) == 0);
+            active_stream = sync.worker->stream;
+            assert(sync_prime_stream(&sync, 1000) == 0);
+            pthread_mutex_lock(&submit_gate);
+            while (!terminal_ready) {
+                pthread_cond_wait(&submit_changed, &submit_gate);
+            }
+            pthread_mutex_unlock(&submit_gate);
+            const int result = sync_deinit(&sync);
+            alarm(0);
+            printf("RX shutdown: %d, submitted=%u cancelled=%u reaped=%u live=%u\n",
+                   result, submissions, cancellations, reaped, live_transfers);
+            COND_DESTROY(&stream.can_submit_buffer);
+            MUTEX_DESTROY(&stream.lock);
+            return result != BLADERF_ERR_TIMEOUT || submissions != 32 ||
+                   cancellations != 32 || reaped != 32 || live_transfers ||
+                   stream_allocations;
+        }
         for (unsigned int profile = 0; profile < ARRAY_SIZE(formats) * 2;
              ++profile) {
             for (unsigned int reason = 0; reason < ARRAY_SIZE(errors); ++reason) {
