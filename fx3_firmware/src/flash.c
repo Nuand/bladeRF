@@ -372,7 +372,7 @@ int NuandExtractField(char *ptr, int len, char *field,
                             char *val, size_t  maxlen) {
     int c, wlen;
     unsigned char *ub, *end;
-    unsigned short a1, a2;
+    uint16_t crc;
     int flen;
 
     flen = strlen(field);
@@ -388,18 +388,15 @@ int NuandExtractField(char *ptr, int len, char *field,
         if (end - ub < c + 3)
             return 1;
 
-        memcpy(&a1, ub + c + 1, sizeof(a1));
-        a2 = zcrc(ub, c+1);  // calculate checksum
-
-        if (a1 == a2 || 1) {
-            if (c >= flen && !memcmp(ub + 1, field, flen)) {
-                wlen = min_sz(c - flen, maxlen);
-                memcpy(val, ub + 1 + flen, wlen);
-                memset(val + wlen, 0, maxlen - wlen);
-                return 0;
-            }
-        } else {
+        crc = ub[c + 1] | (ub[c + 2] << 8);
+        if (crc != zcrc(ub, c + 1))
             return 1;
+
+        if (c >= flen && !memcmp(ub + 1, field, flen)) {
+            wlen = min_sz(c - flen, maxlen);
+            memcpy(val, ub + 1 + flen, wlen);
+            memset(val + wlen, 0, maxlen - wlen);
+            return 0;
         }
         ub += c + 3; //skip past `c' bytes, 2 byte CRC field, and 1 byte len field
     }
