@@ -2859,7 +2859,7 @@ TEST_F(hil, rx2_startup) {
     }
 }
 
-TEST_F(hil, DISABLED_async_rx_metadata) {
+TEST_F(hil, async_rx_metadata) {
     for (size_t index = 0; index < devices.size(); ++index) {
         const char *bits = index == 0 ? "8" : "16";
         SCOPED_TRACE(bits);
@@ -2893,10 +2893,6 @@ TEST_F(hil, rx_lifecycle) {
                 {2, BLADERF_FORMAT_SC16_Q11}, {1, BLADERF_FORMAT_SC8_Q7},
             };
             for (const auto &[channels, format] : prior_streams) {
-                if (format == BLADERF_FORMAT_SC8_Q7 &&
-                    !getenv("BLADERF_TEST_ASYNC_FORMAT")) {
-                    continue;
-                }
                 SCOPED_TRACE("mode=" + std::to_string(mode) + " device=" +
                     serials[index] + " prior_channels=" +
                     std::to_string(channels) + " format=" + std::to_string(format));
@@ -3825,6 +3821,7 @@ TEST(TEST_LIBBLADERF, stream_throughput) {
 
 TEST(TEST_LIBBLADERF, sample_format_conflicts) {
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_CLOSE "\" --format-conflicts"));
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_CLOSE "\" --async-rx-format"));
 }
 
 TEST(TEST_LIBBLADERF, close_disconnect)
