@@ -449,7 +449,6 @@ int main(int argc, char *argv[])
         struct bladerf_version firmware;
         struct async_state state = { .bytes_per_sample = 0 };
         void **buffers = NULL;
-        uint32_t gpio = 0;
         uint32_t saved_gpio = 0;
         bool gpio_saved = false;
         bool rx0_enabled = false;
@@ -483,13 +482,6 @@ int main(int argc, char *argv[])
                                          8, fmt, buffer_size, 4, &state));
         CHECK_STATUS(bladerf_config_gpio_read(dev, &saved_gpio));
         gpio_saved = true;
-        gpio = (saved_gpio & ~(BLADERF_GPIO_PACKET | BLADERF_GPIO_8BIT_MODE |
-                              BLADERF_GPIO_HIGHLY_PACKED_MODE)) |
-               BLADERF_GPIO_TIMESTAMP;
-        if (fmt == BLADERF_FORMAT_SC8_Q7_META) {
-            gpio |= BLADERF_GPIO_8BIT_MODE;
-        }
-        CHECK_STATUS(bladerf_config_gpio_write(dev, gpio));
         CHECK_STATUS(bladerf_enable_module(dev, BLADERF_CHANNEL_RX(0), true));
         rx0_enabled = true;
         if (channel_layout == BLADERF_RX_X2) {

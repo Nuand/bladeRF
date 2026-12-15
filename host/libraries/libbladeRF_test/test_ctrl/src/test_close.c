@@ -259,10 +259,12 @@ static int close_retunes(struct bladerf *dev, bladerf_channel ch)
     return retune_status;
 }
 
+static uint32_t *format_gpio;
+
 static int close_rffe_read(struct bladerf *dev, uint32_t *value)
 {
     ++rffe_reads;
-    *value = 0;
+    *value = format_gpio ? *format_gpio : 0;
     if (reset_failure && rffe_reads == 1) {
         return 0;
     }
@@ -272,6 +274,9 @@ static int close_rffe_read(struct bladerf *dev, uint32_t *value)
 static int close_rffe_write(struct bladerf *dev, uint32_t value)
 {
     ++rffe_writes;
+    if (format_gpio) {
+        *format_gpio = value;
+    }
     if (reset_failure && rffe_writes == 1) {
         return 0;
     }
@@ -337,6 +342,21 @@ const struct controller_fns rfic_fpga_control = {
     .deinitialize   = close_fpga_deinitialize,
     .standby        = close_fpga_deinitialize,
 };
+
+static int rx_stop_after, rx_resume_after;
+
+static int track_rx_backend(struct bladerf *dev, bladerf_direction dir, bool enable)
+{
+    if (dir != BLADERF_RX) {
+        return BLADERF_ERR_INVAL;
+    }
+    if (enable) {
+        rx_resume_after = rffe_writes;
+    } else {
+        rx_stop_after = rffe_writes;
+    }
+    return 0;
+}
 
 static uint32_t active_channels;
 static bladerf_sample_rate stream_rate;
@@ -545,7 +565,12 @@ int main(int argc, char **argv)
         }
         return failures != 0;
     }
-    if (argc == 2 && strcmp(argv[1], "--format-conflicts") == 0) {
+    const bool active_rx = argc == 2 && strcmp(argv[1], "--async-rx-format") == 0;
+    if (active_rx || (argc == 2 && strcmp(argv[1], "--format-conflicts") == 0)) {
+        if (active_rx) {
+            active_channels = (1u << _get_rffe_control_bit_for_dir(BLADERF_RX)) |
+                              (1u << _get_rffe_control_bit_for_ch(BLADERF_CHANNEL_RX(0)));
+        }
         log_set_verbosity(BLADERF_LOG_LEVEL_DEBUG);
         const bladerf_format formats[] = {
             BLADERF_FORMAT_SC16_Q11, BLADERF_FORMAT_SC16_Q11_META,
@@ -556,9 +581,13 @@ int main(int argc, char **argv)
             .config_gpio_read = close_rffe_read,
             .config_gpio_write = close_rffe_write,
             .rffe_control_read = read_active_channels,
+            .enable_module = track_rx_backend,
         };
-        struct board_fns board;
-        memset(&board, 0, sizeof(board));
+        const struct board_fns board = {
+            .get_sample_rate   = get_stream_rate,
+            .get_channel_count = bladerf2_get_channel_count,
+        };
+        stream_rate = 20000000;
         unsigned int cases = 0, failures = 0;
         for (unsigned int direction = 0; direction < 2; ++direction) {
             for (size_t active = 0; active <= ARRAY_SIZE(formats); ++active) {
@@ -583,20 +612,47 @@ int main(int argc, char **argv)
                         expected = 0;
                         expected_format = formats[next];
                     }
+                    const bool restart = active_rx && direction == BLADERF_RX &&
+                                         compatible && formats[next] != BLADERF_FORMAT_SC16_Q11;
+                    const int expected_stop = restart ? 0 : -1;
+                    const int expected_resume = restart ? 1 : -1;
+                    uint32_t gpio = 0;
+                    format_gpio = &gpio;
+                    rx_stop_after = rx_resume_after = -1;
                     rffe_reads = rffe_writes = 0;
                     const int status = perform_format_config(
                         &dev, (bladerf_direction)direction, formats[next], false);
                     ++cases;
                     if (status != expected || rffe_reads != compatible ||
                         rffe_writes != compatible ||
+                        rx_stop_after != expected_stop ||
+                        rx_resume_after != expected_resume ||
                         data.module_format[direction] != expected_format ||
                         data.module_format[1 - direction] != other) {
                         fprintf(stderr, "Format admission: dir=%u active=%d "
                                 "next=%d status=%d expected=%d reads=%u "
-                                "writes=%u\n", direction, other, formats[next],
-                                status, expected, rffe_reads, rffe_writes);
+                                "writes=%u stop=%d resume=%d\n", direction,
+                                other, formats[next], status, expected, rffe_reads,
+                                rffe_writes, rx_stop_after, rx_resume_after);
                         ++failures;
                     }
+                    if (active_rx && direction == BLADERF_TX &&
+                        other == (bladerf_format)-1 &&
+                        (formats[next] == BLADERF_FORMAT_SC16_Q11_META ||
+                         formats[next] == BLADERF_FORMAT_SC8_Q7_META)) {
+                        const int rx = perform_format_config(
+                            &dev, BLADERF_RX, formats[next], false);
+                        ++cases;
+                        if (rx || rffe_reads != 2 || rffe_writes != 2 ||
+                            rx_stop_after != 1 || rx_resume_after != 2 ||
+                            data.backend_pending[BLADERF_RX]) {
+                            fprintf(stderr, "TX before RX: format=%d status=%d "
+                                    "stop=%d resume=%d\n", formats[next], rx,
+                                    rx_stop_after, rx_resume_after);
+                            ++failures;
+                        }
+                    }
+                    format_gpio = NULL;
                 }
             }
         }

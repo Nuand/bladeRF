@@ -2859,6 +2859,27 @@ TEST_F(hil, rx2_startup) {
     }
 }
 
+TEST_F(hil, DISABLED_async_rx_metadata) {
+    for (size_t index = 0; index < devices.size(); ++index) {
+        const char *bits = index == 0 ? "8" : "16";
+        SCOPED_TRACE(bits);
+        if (!fpga_image) {
+            ASSERT_EQ(0, bladerf_sync_config(devices[index], BLADERF_RX_X1,
+                         BLADERF_FORMAT_SC16_Q11, 16, 8192, 8, 1000));
+        }
+        const std::string identifier = "*:serial=" + serials[index];
+        bladerf_close(devices[index]);
+        devices[index] = nullptr;
+        const std::string command = "BLADERF_DEFAULT_TUNING_MODE=host "
+            "timeout --kill-after=5 15 " + shell_quote(BLADERF_TEST_RX_META) +
+            " -a -s 20000000 -l 65536 -c 32 -b " + bits + " -d " +
+            shell_quote(identifier);
+        const int result = std::system(command.c_str());
+        ASSERT_EQ(0, bladerf_open(&devices[index], identifier.c_str()));
+        EXPECT_EQ(0, result);
+    }
+}
+
 TEST_F(hil, rx_lifecycle) {
     for (const auto mode : {BLADERF_TUNING_MODE_HOST,
                             BLADERF_TUNING_MODE_FPGA}) {
@@ -2867,10 +2888,18 @@ TEST_F(hil, rx_lifecycle) {
             ASSERT_EQ(0, bladerf_set_tuning_mode(device, mode));
             bladerf_rx_mux mux;
             ASSERT_EQ(0, bladerf_get_rx_mux(device, &mux));
-            for (unsigned channels : {0u, 1u, 2u}) {
+            const std::pair<unsigned, bladerf_format> prior_streams[] = {
+                {0, BLADERF_FORMAT_SC16_Q11}, {1, BLADERF_FORMAT_SC16_Q11},
+                {2, BLADERF_FORMAT_SC16_Q11}, {1, BLADERF_FORMAT_SC8_Q7},
+            };
+            for (const auto &[channels, format] : prior_streams) {
+                if (format == BLADERF_FORMAT_SC8_Q7 &&
+                    !getenv("BLADERF_TEST_ASYNC_FORMAT")) {
+                    continue;
+                }
                 SCOPED_TRACE("mode=" + std::to_string(mode) + " device=" +
                     serials[index] + " prior_channels=" +
-                    std::to_string(channels));
+                    std::to_string(channels) + " format=" + std::to_string(format));
                 configure(device, 2000000);
                 ASSERT_FALSE(HasFatalFailure());
                 ASSERT_EQ(0, bladerf_set_rx_mux(device,
@@ -2880,8 +2909,8 @@ TEST_F(hil, rx_lifecycle) {
                     if (channels == 2) {
                         layout = BLADERF_RX_X2;
                     }
-                    ASSERT_EQ(0, bladerf_sync_config(device, layout,
-                                 BLADERF_FORMAT_SC16_Q11, 16, 8192, 8, 1000));
+                    ASSERT_EQ(0, bladerf_sync_config(device, layout, format,
+                                                     16, 8192, 8, 1000));
                     for (unsigned ch = 0; ch < channels; ++ch) {
                         ASSERT_EQ(0, bladerf_enable_module(device,
                                      BLADERF_CHANNEL_RX(ch), true));
@@ -2942,9 +2971,13 @@ TEST_F(hil, rx_lifecycle) {
                     ASSERT_EQ(0, bladerf_stream(stream.get(), layout));
                     EXPECT_EQ(0u, counts[1]);
                     EXPECT_GE(counts[0], 65536u);
-                    RecordProperty("async_count_" + std::to_string(mode) + "_" +
+                    std::string key = "async_count_" + std::to_string(mode) + "_" +
                         std::to_string(index) + "_" + std::to_string(channels) +
-                        "_" + std::to_string(async_channels), counts[0]);
+                        "_" + std::to_string(async_channels);
+                    if (format == BLADERF_FORMAT_SC8_Q7) {
+                        key += "_sc8";
+                    }
+                    RecordProperty(key, counts[0]);
                     ASSERT_EQ(0, bladerf_enable_module(device,
                                  BLADERF_CHANNEL_RX(0), false));
                     if (async_channels == 2) {
