@@ -64,6 +64,29 @@ case "$COMPONENT_MODE" in
             -DCMAKE_DISABLE_FIND_PACKAGE_LibPThreadsWin32=ON
         exit
         ;;
+    windows_wait)
+        "${BLADERF_TEST_MINGW_CC:-x86_64-w64-mingw32-gcc}" \
+            -Wall -Wextra -Werror -I "$COMPONENT_ROOT/host/common/include" \
+            -x c - -o "$COMPONENT_BUILD/wait.exe" <<'EOF'
+#include <stdio.h>
+#include "thread.h"
+int main(void)
+{
+    MUTEX lock;
+    COND cond;
+    MUTEX_INIT(&lock);
+    (void)COND_INIT(&cond);
+    MUTEX_LOCK(&lock);
+    int status = COND_TIMED_WAIT(&cond, &lock, 1);
+    MUTEX_UNLOCK(&lock);
+    MUTEX_DESTROY(&lock);
+    printf("Timed wait returned %d, expected %d\n", status, (int)THREAD_TIMEOUT);
+    return status != THREAD_TIMEOUT;
+}
+EOF
+        "${2:-wine}" "$COMPONENT_BUILD/wait.exe"
+        exit
+        ;;
     windows_headers)
         "${BLADERF_TEST_MINGW_CC:-x86_64-w64-mingw32-gcc}" \
             -Wall -Wextra -Werror -DNUAND_MODIFICATIONS=1 \
