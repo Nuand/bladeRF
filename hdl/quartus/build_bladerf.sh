@@ -57,7 +57,7 @@ function usage()
     echo "       full (default)       Fit the design and create programming files"
     echo "    -S <seed>             Fitter seed (default: 1)"
     echo "                          Classic ATSC x115 defaults to 2."
-    echo "                          Micro hosted xA4 defaults to 2 on Quartus 20.1 and 8 on 23.1."
+    echo "                          Micro hosted xA4 defaults to 8 on Quartus 20.1 and 23.1."
     echo "                          Micro ADS-B xA4 defaults to 2 on Quartus 23.1."
     echo "    -D                    Output directory name won't contain the date"
     echo "    -h                    Show this text"
@@ -424,8 +424,8 @@ if [ $? -ne 0 ]; then
 fi
 
 case "$board/$rev/$size/${QUARTUS_VER[major]}.${QUARTUS_VER[minor]}" in
-    bladeRF/atsc_tx/115/*|bladeRF-micro/hosted/A4/20.1) seed=${seed-2} ;;
-    bladeRF-micro/hosted/A4/23.1) seed=${seed-8} ;;
+    bladeRF/atsc_tx/115/*) seed=${seed-2} ;;
+    bladeRF-micro/hosted/A4/20.1|bladeRF-micro/hosted/A4/23.1) seed=${seed-8} ;;
     bladeRF-micro/adsb/A4/23.1) seed=${seed-2} ;;
     *) seed=${seed-1} ;;
 esac
