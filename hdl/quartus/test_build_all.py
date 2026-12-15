@@ -139,6 +139,7 @@ class BuildAll(unittest.TestCase):
                         hdl / build)
             (hdl / build / 'ip.ipx').touch()
             (hdl / build.parent / 'software/bladeRF_nios').mkdir(parents=True)
+        (hdl / 'fpga/platforms/bladerf-micro/software/foxhunt').mkdir()
 
         for name, command in (('quartus_sh', 'echo "$@"'),
                               ('nios2-bsp-create-settings', ': > bladeRF_nios_bsp/mem_init.mk'),
@@ -160,7 +161,9 @@ class BuildAll(unittest.TestCase):
                 ('bladeRF-micro', 'hosted', 'A4', '23.1', '8'),
                 ('bladeRF-micro', 'hosted', 'A9', '20.1', '1'),
                 ('bladeRF-micro', 'adsb', 'A4', '20.1', '1'),
-                ('bladeRF-micro', 'adsb', 'A4', '23.1', '2')):
+                ('bladeRF-micro', 'adsb', 'A4', '23.1', '2'),
+                ('bladeRF-micro', 'foxhunt', 'A4', '20.1', '1'),
+                ('bladeRF-micro', 'foxhunt', 'A4', '23.1', '5')):
             (self.directory / 'version.txt').write_text('Version=' + version + '\n')
             override = '2' if seed == '1' else '1'
             for options, expected in (([], seed), (['-S', override], override)):
