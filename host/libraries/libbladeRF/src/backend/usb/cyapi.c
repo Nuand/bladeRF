@@ -643,10 +643,7 @@ static int cyapi_stream(void *driver, struct bladerf_stream *stream,
         } else {
             buffer = stream->buffers[i];
         }
-        size_t length = async_stream_buf_bytes(stream);
-        if (tx && stream->format == BLADERF_FORMAT_PACKET_META) {
-            length = meta.actual_count * sizeof(uint32_t);
-        }
+        size_t length = async_callback_bytes(stream, &meta);
         status = submit_transfer(stream, buffer, length);
     }
     stream->backend_start_pending = false;
@@ -711,10 +708,7 @@ static int cyapi_stream(void *driver, struct bladerf_stream *stream,
             if (buffer == BLADERF_STREAM_SHUTDOWN) {
                 stream->state = STREAM_SHUTTING_DOWN;
             } else if (buffer != BLADERF_STREAM_NO_DATA) {
-                size_t length = async_stream_buf_bytes(stream);
-                if (tx && stream->format == BLADERF_FORMAT_PACKET_META) {
-                    length = meta.actual_count * sizeof(uint32_t);
-                }
+                size_t length = async_callback_bytes(stream, &meta);
                 status = submit_transfer(stream, buffer, length);
             }
         }

@@ -174,6 +174,13 @@ typedef enum {
     SYNC_STATE_USING_BUFFER_META
 } sync_state;
 
+static inline bool sync_tx_variable_length(bladerf_format format)
+{
+    return format == BLADERF_FORMAT_PACKET_META ||
+           format == BLADERF_FORMAT_SC16_Q11_META ||
+           format == BLADERF_FORMAT_SC8_Q7_META;
+}
+
 struct sync_meta {
     bool have_timestamp;
     sync_meta_state state; /* State of metadata processing */

@@ -1169,12 +1169,8 @@ static void LIBUSB_CALL lusb_stream_cb(struct libusb_transfer *transfer)
             stream->state = STREAM_SHUTTING_DOWN;
         } else if (next_buffer != BLADERF_STREAM_NO_DATA) {
             int status;
-            if((stream->layout & BLADERF_DIRECTION_MASK) == BLADERF_TX
-                  && stream->format == BLADERF_FORMAT_PACKET_META) {
-               status = submit_transfer(stream, next_buffer, metadata.actual_count * sizeof(uint32_t));
-            } else {
-               status = submit_transfer(stream, next_buffer, async_stream_buf_bytes(stream));
-            }
+            status = submit_transfer(stream, next_buffer,
+                                     async_callback_bytes(stream, &metadata));
             if (status != 0) {
                 /* If this fails, we probably have a serious problem...so just
                  * shut it down. */
@@ -1437,12 +1433,8 @@ static int lusb_stream(void *driver, struct bladerf_stream *stream,
         }
 
         if (buffer != BLADERF_STREAM_NO_DATA) {
-            if((layout & BLADERF_DIRECTION_MASK) == BLADERF_TX
-                  && stream->format == BLADERF_FORMAT_PACKET_META) {
-               status = submit_transfer(stream, buffer, metadata.actual_count * sizeof(uint32_t));
-            } else {
-               status = submit_transfer(stream, buffer, async_stream_buf_bytes(stream));
-            }
+            status = submit_transfer(stream, buffer,
+                                     async_callback_bytes(stream, &metadata));
 
             /* Cancel pending transfers after a startup submission error. */
             if (status < 0) {

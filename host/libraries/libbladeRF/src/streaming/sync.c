@@ -1245,10 +1245,10 @@ static int advance_tx_buffer(struct bladerf_sync *s, struct buffer_mgmt *b,
         unsigned int submit_timeout_ms = s->stream_config.timeout_ms;
 
         size_t len;
-        if (s->stream_config.format == BLADERF_FORMAT_PACKET_META) {
-           len = b->actual_lengths[idx];
+        if (sync_tx_variable_length(s->stream_config.format)) {
+            len = b->actual_lengths[idx];
         } else {
-           len = async_stream_buf_bytes(s->worker->stream);
+            len = async_stream_buf_bytes(s->worker->stream);
         }
 
         /* If the last transfer finished while unlocked, no callback
@@ -1456,6 +1456,7 @@ int sync_tx(struct bladerf_sync *s,
     b                  = &s->buf_mgmt;
     samples_per_buffer = s->stream_config.samples_per_buffer;
 
+    unsigned int messages = s->meta.msg_per_buf;
     while (status == 0 && ((samples_written < num_samples) || op.flush)) {
         switch (s->state) {
             case SYNC_STATE_CHECK_WORKER: {
@@ -1739,6 +1740,18 @@ int sync_tx(struct bladerf_sync *s,
                                 __FUNCTION__, to_zero, s->meta.curr_msg_off,
                                 off);
 
+                            /* Keep the last silent message at its original
+                             * time so the next burst sees the same boundary. */
+                            if (!s->meta.now &&
+                                to_zero >= 3 * s->meta.samples_per_ts &&
+                                s->meta.msg_num + 2 < messages) {
+                                const uint64_t skip =
+                                    messages - s->meta.msg_num - 2;
+                                s->meta.curr_timestamp +=
+                                    skip * (s->meta.samples_per_msg /
+                                            s->meta.samples_per_ts);
+                                messages = s->meta.msg_num + 2;
+                            }
                             s->meta.curr_msg_off += to_zero;
                             s->meta.curr_timestamp +=
                                 to_zero / s->meta.samples_per_ts;
@@ -1752,8 +1765,8 @@ int sync_tx(struct bladerf_sync *s,
                                         __FUNCTION__, s->meta.msg_num);
                         }
 
-                        if (s->meta.msg_num >= s->meta.msg_per_buf) {
-                            assert(s->meta.msg_num == s->meta.msg_per_buf);
+                        if (s->meta.msg_num >= messages) {
+                            assert(s->meta.msg_num == messages);
 
                             /* The LMS6002D holds its last DAC level unless
                              * each channel ends with three zero frames. */
@@ -1768,7 +1781,8 @@ int sync_tx(struct bladerf_sync *s,
                                 op.flush = !s->meta.buffer_ends_in_zeros;
                             }
 
-                            /* Submit buffer of samples for transmission */
+                            b->actual_lengths[b->prod_i] =
+                                messages * s->meta.msg_size;
                             status = advance_tx_buffer(s, b, wait_deadline);
 
                             s->meta.msg_num = 0;

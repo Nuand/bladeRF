@@ -45,6 +45,7 @@ struct bladerf_stream {
     bladerf_channel_layout layout;
     bladerf_format format;
     unsigned int transfer_timeout;
+    bool tx_count_from_callback;
     bladerf_stream_cb cb;
     void *user_data;
     size_t samples_per_buffer;
@@ -69,6 +70,17 @@ struct bladerf_stream {
 static inline size_t async_stream_buf_bytes(struct bladerf_stream *s)
 {
     return samples_to_bytes(s->format, s->samples_per_buffer);
+}
+
+static inline size_t async_callback_bytes(struct bladerf_stream *s,
+                                          const struct bladerf_metadata *meta)
+{
+    if ((s->layout & BLADERF_DIRECTION_MASK) == BLADERF_TX &&
+        (s->format == BLADERF_FORMAT_PACKET_META ||
+         s->tx_count_from_callback)) {
+        return meta->actual_count * sizeof(uint32_t);
+    }
+    return async_stream_buf_bytes(s);
 }
 
 int async_init_stream(struct bladerf_stream **stream,
