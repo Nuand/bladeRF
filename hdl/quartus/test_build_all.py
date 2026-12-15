@@ -156,7 +156,7 @@ class BuildAll(unittest.TestCase):
                 ('bladeRF', 'atsc_tx', '115', '23.1', '2'),
                 ('bladeRF', 'atsc_tx', '40', '20.1', '1'),
                 ('bladeRF', 'hosted', '115', '20.1', '1'),
-                ('bladeRF-micro', 'hosted', 'A4', '20.1', '2'),
+                ('bladeRF-micro', 'hosted', 'A4', '20.1', '8'),
                 ('bladeRF-micro', 'hosted', 'A4', '23.1', '8'),
                 ('bladeRF-micro', 'hosted', 'A9', '20.1', '1'),
                 ('bladeRF-micro', 'adsb', 'A4', '20.1', '1'),
