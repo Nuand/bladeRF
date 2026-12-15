@@ -127,6 +127,53 @@ class BuildAll(unittest.TestCase):
         time.sleep(5)
         self.assertFalse((self.directory / 'orphan-finished').exists())
 
+    def test_fitter_seed(self):
+        hdl = self.directory / 'hdl'
+        (hdl / 'quartus').mkdir(parents=True)
+        self.driver = hdl / 'quartus/driver'
+        shutil.copy(self.directory / 'driver', self.driver)
+        for platform in ('bladerf-micro', 'bladerf'):
+            build = Path('fpga/platforms', platform, 'build')
+            (hdl / build).mkdir(parents=True)
+            shutil.copy(Path(__file__).resolve().parents[1] / build / 'platform.conf',
+                        hdl / build)
+            (hdl / build / 'ip.ipx').touch()
+            (hdl / build.parent / 'software/bladeRF_nios').mkdir(parents=True)
+
+        for name, command in (('quartus_sh', 'echo "$@"'),
+                              ('nios2-bsp-create-settings', ': > bladeRF_nios_bsp/mem_init.mk'),
+                              ('qsys-script', ':'), ('qsys-generate', ':'), ('make', ':')):
+            tool = self.directory / name
+            tool.write_text('#!/bin/sh\n' + command + '\n')
+            tool.chmod(0o755)
+        path = str(self.directory) + os.pathsep + os.environ['PATH']
+
+        for board, rev, size, version, seed in (
+                ('bladeRF-micro', 'hosted', 'A4', '20.1', '2'),
+                ('bladeRF-micro', 'hosted', 'A4', '23.1', '1'),
+                ('bladeRF-micro', 'hosted', 'A9', '20.1', '1'),
+                ('bladeRF-micro', 'adsb', 'A4', '20.1', '1')):
+            (self.directory / 'version.txt').write_text('Version=' + version + '\n')
+            override = '1' if seed == '2' else '2'
+            for options, expected in (([], seed), (['-S', override], override)):
+                with self.subTest(board=board, rev=rev, size=size, version=version,
+                                  options=options):
+                    result = self.build('-b', board, '-r', rev, '-s', size, '-l', 'gen',
+                                        *options, QUARTUS_ROOTDIR=str(self.directory),
+                                        PATH=path)
+                    self.assertEqual(result.returncode, 0, result.stdout)
+                    self.assertRegex(result.stdout, ' -seed ' + expected + r'\s')
+
+    def test_hosted_seed_override(self):
+        for options in ([], ['-S', '1']):
+            with self.subTest(options=options):
+                result = self.build('-H', *options)
+                self.assertEqual(result.returncode, 0, result.stdout)
+                records = list(self.directory.glob('*.json'))
+                self.assertEqual(len(records), 5)
+                for record in records:
+                    self.assertEqual(json.loads(record.read_text())[6:], options)
+
     def test_hosted_finishes_remaining_images_and_returns_one(self):
         result = self.build('-H', HOSTED_FAILURE='bladeRF-micro-hosted-A5')
         self.assertEqual(result.returncode, 1, result.stdout)
