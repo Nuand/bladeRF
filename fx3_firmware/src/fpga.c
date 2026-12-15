@@ -363,6 +363,10 @@ CyBool_t NuandLoadFromFlash(int fpga_len)
 
     NuandFpgaConfigStart();
     ptr = CyU3PDmaBufferAlloc(4096);
+    if (ptr == NULL) {
+        NuandFpgaConfigStop();
+        return CyFalse;
+    }
     apiRetStatus = CyFxSpiInit(0x100);
 
     CyFxSpiFastRead(CyTrue);
