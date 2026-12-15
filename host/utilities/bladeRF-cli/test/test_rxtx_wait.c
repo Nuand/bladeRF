@@ -35,7 +35,8 @@ static bool armed;
 static MUTEX probe_lock   = PTHREAD_MUTEX_INITIALIZER;
 static COND probe_changed = PTHREAD_COND_INITIALIZER;
 static bool rate_started, rate_busy, overlap;
-static int reads, stream_error;
+static int reads, stream_error, reads_before_rate;
+static bool admission_test, setter_issued;
 static unsigned int call_timeout;
 
 static size_t channel_count(struct bladerf *dev, bladerf_direction dir)
@@ -80,7 +81,24 @@ static int delayed_rate(struct bladerf *dev,
 static void *issue_rate_change(void *arg)
 {
     char *cmd[] = { "set", "samplerate", "rx", "10M" };
+    MUTEX_LOCK(&probe_lock);
+    setter_issued = true;
+    COND_BROADCAST(&probe_changed);
+    MUTEX_UNLOCK(&probe_lock);
     return (void *)(intptr_t)set_samplerate(arg, 4, cmd);
+}
+
+static void *receive_until_rate(void *arg)
+{
+    struct cli_state *s = arg;
+    int16_t samples[2];
+    for (unsigned i = 0; i < 16; ++i) {
+        int status = rxtx_sync(s, s->rx, samples, 1, 1000);
+        if (status != 0) {
+            return (void *)(intptr_t)status;
+        }
+    }
+    return NULL;
 }
 
 static int configure(struct bladerf *dev,
@@ -103,6 +121,17 @@ static int receive(struct bladerf *dev,
     int status = 0;
     MUTEX_LOCK(&probe_lock);
     ++reads;
+    if (admission_test) {
+        reads_before_rate += !rate_started;
+        COND_BROADCAST(&probe_changed);
+        while (!setter_issued) {
+            COND_WAIT(&probe_changed, &probe_lock);
+        }
+        MUTEX_UNLOCK(&probe_lock);
+        usleep(10000);
+        memset(samples, 0, count * 4);
+        return 0;
+    }
     if (reads == 2) {
         call_timeout = timeout;
         overlap      = rate_busy;
@@ -161,7 +190,8 @@ int main(int argc, char **args)
     }
 
 #ifdef TEST_TRIGGER_TIMEOUT
-    if (argc == 2 && strcmp(args[1], "--rate-transfers") == 0) {
+    if (argc == 2 && (strcmp(args[1], "--rate-transfers") == 0 ||
+                      strcmp(args[1], "--rate-admission") == 0)) {
         const struct board_fns board = {
             .get_channel_count        = channel_count,
             .device_speed             = device_speed,
@@ -235,6 +265,34 @@ int main(int argc, char **args)
                         call_timeout != cases[i].timeout ||
                         overlap != cases[i].overlap ||
                         error != cases[i].expected;
+        }
+        if (strcmp(args[1], "--rate-admission") == 0) {
+            admission_test = true;
+            armed = rate_started = setter_issued = false;
+            reads = 0;
+            rxtx->data_mgmt.timeout_configured = false;
+            THREAD reader;
+            void *read_result;
+            if (rxtx_cmd_start_check(&state, rxtx, "rx") != 0 ||
+                THREAD_CREATE(&reader, receive_until_rate, &state) != 0) {
+                return EXIT_FAILURE;
+            }
+            MUTEX_LOCK(&probe_lock);
+            while (reads == 0) {
+                COND_WAIT(&probe_changed, &probe_lock);
+            }
+            MUTEX_UNLOCK(&probe_lock);
+            THREAD setter;
+            void *rate_result;
+            if (THREAD_CREATE(&setter, issue_rate_change, &state) != 0) {
+                return EXIT_FAILURE;
+            }
+            THREAD_JOIN(setter, &rate_result);
+            THREAD_JOIN(reader, &read_result);
+            printf("queued rate: completed %d reads before setter, expected one\n",
+                   reads_before_rate);
+            failures += read_result != NULL || rate_result != NULL ||
+                        reads_before_rate != 1 || reads != 16;
         }
         state.dev = NULL;
         rxtx_shutdown(&state, rxtx);
