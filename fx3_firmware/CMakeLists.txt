@@ -200,19 +200,17 @@ configure_file(${CMAKE_CURRENT_SOURCE_DIR}/gdb/gdbinit_sample
                @ONLY)
 
 if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux")
-    add_custom_target(test_endpoint_reset
-        COMMAND cc -DCYU3P_FX3=1 -D__CYU3P_TX__=1 -ffunction-sections
-                -fdata-sections -Wl,--gc-sections "-I$<JOIN:${INCLUDE_DIRS},;-I>"
-                "${SRC_DIR}/rf.c" "${CMAKE_CURRENT_SOURCE_DIR}/test/endpoint_reset.c"
-                -o test_endpoint_reset
-        COMMAND ./test_endpoint_reset
-        COMMAND_EXPAND_LISTS VERBATIM)
+    function(add_fx3_test name)
+        add_custom_target(test_${name}
+            COMMAND cc -O2 -DCYU3P_FX3=1 -D__CYU3P_TX__=1 -ffunction-sections
+                    -fdata-sections -Wl,--gc-sections "-I$<JOIN:${INCLUDE_DIRS},;-I>"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/test/${name}.c" ${ARGN}
+                    -o test_${name}
+            COMMAND ./test_${name}
+            COMMAND_EXPAND_LISTS VERBATIM)
+    endfunction()
 
-    add_custom_target(test_control_request
-        COMMAND cc -O2 -DCYU3P_FX3=1 -D__CYU3P_TX__=1 -ffunction-sections
-                -fdata-sections -Wl,--gc-sections "-I$<JOIN:${INCLUDE_DIRS},;-I>"
-                "${CMAKE_CURRENT_SOURCE_DIR}/test/control_request.c"
-                -o test_control_request
-        COMMAND ./test_control_request
-        COMMAND_EXPAND_LISTS VERBATIM)
+    add_fx3_test(endpoint_reset "${SRC_DIR}/rf.c")
+    add_fx3_test(control_request)
+    add_fx3_test(fpga_dma -DZ7_DECL_Int32_AS_long)
 endif()
