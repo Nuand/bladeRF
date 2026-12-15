@@ -4096,6 +4096,7 @@ TEST(TEST_LIBBLADERF, primed_rx_teardown)
 {
     ASSERT_EQ(
         0, std::system("\"" BLADERF_TEST_STREAM_EVENTS "\" --primed-teardown"));
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_STREAM_EVENTS "\" --slow-reap"));
 }
 
 TEST(TEST_LIBBLADERF, stream_events) {
