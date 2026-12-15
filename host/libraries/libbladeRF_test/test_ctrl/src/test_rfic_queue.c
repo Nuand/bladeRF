@@ -170,7 +170,7 @@ static int delayed_transfer(void *driver, uint8_t endpoint, void *buffer,
     return 0;
 }
 
-static unsigned int backend_changes, primes, unexpected_callbacks;
+static unsigned int backend_changes, primes, sync_deinits, unexpected_callbacks;
 static unsigned int backend_fail_at;
 static bool backend_error_applied;
 static int backend_error, rffe_error;
@@ -223,7 +223,8 @@ static int enable_backend(struct bladerf *dev, bladerf_direction dir, bool enabl
 
 void sync_deinit(struct bladerf_sync *sync)
 {
-    ++unexpected_callbacks;
+    sync->initialized = false;
+    ++sync_deinits;
 }
 
 int sync_prime_stream(struct bladerf_sync *sync, unsigned int timeout_ms)
@@ -494,7 +495,8 @@ int main(int argc, char **argv)
         }
         return 0;
     }
-    if (argc == 2 && strcmp(argv[1], "--rx-enable") == 0) {
+    const bool dormant = argc == 2 && strcmp(argv[1], "--dormant-disable") == 0;
+    if (dormant || (argc == 2 && strcmp(argv[1], "--rx-enable") == 0)) {
         const struct backend_fns backend = {
             .rffe_control_read = read_rffe,
             .enable_module = enable_backend,
@@ -519,22 +521,32 @@ int main(int argc, char **argv)
                                     _get_rffe_control_bit_for_ch(channel + 2);
                             }
                         }
-                        data.sync[dir].initialized = true;
+                        data.sync[dir].initialized = enable || dormant;
                         data.sync[dir].stream_config.layout = dir | (mimo << 1);
-                        backend_changes = primes = unexpected_callbacks = 0;
-                        int status;
-                        if (mode == 0) {
-                            status = _rfic_host_enable_module(&dev, channel, enable);
-                        } else {
-                            status = _rfic_fpga_enable_module(&dev, channel, enable);
+                        data.module_format[dir] = data.sync[dir].initialized ? BLADERF_FORMAT_SC16_Q11 : (bladerf_format)-1;
+                        bladerf_format expected_format = BLADERF_FORMAT_SC16_Q11;
+                        const bool retire = dormant && !enable;
+                        if (!enable) {
+                            expected_format = (bladerf_format)-1;
                         }
-                        if (status != 0 || backend_changes != 0 || primes != 0 ||
-                            unexpected_callbacks != 0) {
-                            fprintf(stderr, "mode=%d dir=%d mimo=%d enable=%d: "
-                                    "status=%d backend=%u prime=%u unexpected=%u\n",
-                                    mode, dir, mimo, enable, status,
-                                    backend_changes, primes, unexpected_callbacks);
-                            ++failures;
+                        backend_changes = primes = sync_deinits = unexpected_callbacks = 0;
+                        for (unsigned int attempt = 0; attempt < 2; ++attempt) {
+                            int status;
+                            if (mode == 0) {
+                                status = _rfic_host_enable_module(&dev, channel, enable);
+                            } else {
+                                status = _rfic_fpga_enable_module(&dev, channel, enable);
+                            }
+                            if (status != 0 || backend_changes || primes ||
+                                unexpected_callbacks || sync_deinits != (unsigned int)retire ||
+                                data.sync[dir].initialized != (bool)enable ||
+                                data.module_format[dir] != expected_format) {
+                                fprintf(stderr, "mode=%d dir=%d mimo=%d enable=%d "
+                                        "attempt=%u status=%d sync_deinits=%u\n",
+                                        mode, dir, mimo, enable, attempt, status,
+                                        sync_deinits);
+                                ++failures;
+                            }
                         }
                     }
                 }

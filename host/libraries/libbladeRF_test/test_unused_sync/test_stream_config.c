@@ -293,13 +293,65 @@ static int check_trigger_rate(struct bladerf *dev, bool reconfigure)
     return status || test.rx_status || test.rate_status;
 }
 
+static int check_idle_disable(struct bladerf *dev, bladerf_direction dir)
+{
+    bladerf_tuning_mode mode;
+    int status = bladerf_get_tuning_mode(dev, &mode);
+    if (status != 0) {
+        return status;
+    }
+    for (int lane = 0; lane < 2; ++lane) {
+        status = bladerf_enable_module(dev, (lane << 1) | dir, false);
+        if (status != 0) {
+            return status;
+        }
+    }
+
+    bladerf_channel_layout layout = dir == BLADERF_RX ? BLADERF_RX_X1 : BLADERF_TX_X1;
+    int16_t samples[4096 * 2] = { 0 };
+    for (int selection = 0; selection < 3; ++selection) {
+        const int port = selection % 2;
+        CHECK_STATUS(bladerf_sync_config(dev, layout, BLADERF_FORMAT_SC16_Q11,
+                                         16, 4096, 8, 1000));
+        for (int lane = 0; lane < 2; ++lane) {
+            CHECK_STATUS(bladerf_enable_module(dev, (lane << 1) | dir,
+                                               lane == port));
+        }
+        for (int block = 0; block < 32; ++block) {
+            if (dir == BLADERF_RX) {
+                CHECK_STATUS(bladerf_sync_rx(dev, samples, 4096, NULL, 1000));
+            } else {
+                CHECK_STATUS(bladerf_sync_tx(dev, samples, 4096, NULL, 1000));
+            }
+        }
+        CHECK_STATUS(bladerf_enable_module(dev, (port << 1) | dir, false));
+    }
+
+    status = bladerf_sync_config(dev, layout, BLADERF_FORMAT_SC16_Q11,
+                                 16, 4096, 8, 1000);
+    if (status != 0) {
+        return status;
+    }
+    if (bladerf_set_tuning_mode(dev, mode) != BLADERF_ERR_INVAL) {
+        return 1;
+    }
+    status = bladerf_enable_module(dev, dir, false);
+    if (status != 0) {
+        return status;
+    }
+    status = bladerf_set_tuning_mode(dev, mode);
+    printf("mode=%d direction=%d controller selection after disable=%d\n",
+           mode, dir, status);
+    return status;
+}
+
 int main(int argc, char **argv)
 {
     struct bladerf *dev;
     if (argc != 3) {
         fprintf(stderr,
                 "Usage: %s DEVICE "
-                "{--classic-format-lock|--rate-lock|--transfer-timeout|--trigger-rate|--rx-reconfigure}\n",
+                "{--classic-format-lock|--rate-lock|--transfer-timeout|--trigger-rate|--rx-reconfigure|--idle-rx-disable|--idle-tx-disable}\n",
                 argv[0]);
         return 2;
     }
@@ -321,6 +373,12 @@ int main(int argc, char **argv)
                (strcmp(argv[2], "--trigger-rate") == 0 ||
                 strcmp(argv[2], "--rx-reconfigure") == 0)) {
         status = check_trigger_rate(dev, strcmp(argv[2], "--rx-reconfigure") == 0);
+    } else if (strcmp(bladerf_get_board_name(dev), "bladerf2") == 0 &&
+               (strcmp(argv[2], "--idle-rx-disable") == 0 ||
+                strcmp(argv[2], "--idle-tx-disable") == 0)) {
+        bladerf_direction dir = strcmp(argv[2], "--idle-rx-disable") == 0
+                                    ? BLADERF_RX : BLADERF_TX;
+        status = check_idle_disable(dev, dir);
     } else {
         fprintf(stderr, "Unknown check or incompatible board\n");
         status = 2;
