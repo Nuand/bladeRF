@@ -3999,6 +3999,8 @@ TEST(TEST_LIBBLADERF, tx_burst_tail)
 {
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_SYNC_TS_REMAINING
                              "\" --tx-burst-tail"));
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_SYNC_TS_REMAINING
+                             "\" --tx-burst-budget"));
 }
 TEST(TEST_LIBBLADERF, sync_timestamp_steps) {
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_SYNC_TS_REMAINING "\""));
