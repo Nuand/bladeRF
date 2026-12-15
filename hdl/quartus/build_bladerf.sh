@@ -54,7 +54,7 @@ function usage()
     echo "       gen                  Only generate the project files"
     echo "       synth                Synthesize the design"
     echo "       full (default)       Fit the design and create programming files"
-    echo "    -S <seed>             Fitter seed setting (default: 1)"
+    echo "    -S <seed>             Fitter seed (default: 2 for Micro hosted xA4 on Quartus 20.1, 1 otherwise)"
     echo "    -D                    Output directory name won't contain the date"
     echo "    -h                    Show this text"
     echo ""
@@ -137,7 +137,7 @@ fi
 clear_work_dir=1
 nios_rev="Tiny"
 flow="full"
-seed="1"
+unset seed
 omit_date=false
 
 build_all=0
@@ -251,6 +251,9 @@ if (( build_all || build_release )) || [[ $build_hosted == 1 ]]; then
         worker_options=()
         if [[ $clear_work_dir == 0 ]]; then
             worker_options=(-k)
+        fi
+        if [[ ${seed+x} ]]; then
+            worker_options+=(-S "$seed")
         fi
     fi
 
@@ -411,6 +414,12 @@ fi
 check_quartus_version ${PLATFORM_QUARTUS_VER[major]} ${PLATFORM_QUARTUS_VER[minor]}
 if [ $? -ne 0 ]; then
     exit 1
+fi
+
+if [[ "$board/$rev/$size/${QUARTUS_VER[major]}.${QUARTUS_VER[minor]}" == bladeRF-micro/hosted/A4/20.1 ]]; then
+    seed=${seed-2}
+else
+    seed=${seed-1}
 fi
 
 if [ $(expr ${QUARTUS_VER[major]} \>= 19 ) -eq 1 ]; then
