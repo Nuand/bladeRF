@@ -144,7 +144,10 @@ class BuildAll(unittest.TestCase):
                               ('nios2-bsp-create-settings', ': > bladeRF_nios_bsp/mem_init.mk'),
                               ('qsys-script', ':'), ('qsys-generate', ':'), ('make', ':')):
             tool = self.directory / name
-            tool.write_text('#!/bin/sh\n' + command + '\n')
+            tool.write_text('#!/bin/sh\n'
+                            'test "$LC_ALL" = C || '
+                            '{ echo "$0 inherited LC_ALL=$LC_ALL"; exit 1; }\n'
+                            + command + '\n')
             tool.chmod(0o755)
         path = str(self.directory) + os.pathsep + os.environ['PATH']
 
@@ -164,7 +167,7 @@ class BuildAll(unittest.TestCase):
                                   options=options):
                     result = self.build('-b', board, '-r', rev, '-s', size, '-l', 'gen',
                                         *options, QUARTUS_ROOTDIR=str(self.directory),
-                                        PATH=path)
+                                        PATH=path, LC_ALL='C.UTF-8')
                     self.assertEqual(result.returncode, 0, result.stdout)
                     self.assertRegex(result.stdout, ' -seed ' + expected + r'\s')
 
