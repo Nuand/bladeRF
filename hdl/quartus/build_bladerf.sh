@@ -54,7 +54,9 @@ function usage()
     echo "       gen                  Only generate the project files"
     echo "       synth                Synthesize the design"
     echo "       full (default)       Fit the design and create programming files"
-    echo "    -S <seed>             Fitter seed (default: 2 for Micro hosted xA4 on Quartus 20.1, 1 otherwise)"
+    echo "    -S <seed>             Fitter seed (default: 1)"
+    echo "                          Classic ATSC x115 defaults to 2."
+    echo "                          Micro hosted xA4 defaults to 2 on Quartus 20.1."
     echo "    -D                    Output directory name won't contain the date"
     echo "    -h                    Show this text"
     echo ""
@@ -419,7 +421,8 @@ if [ $? -ne 0 ]; then
     exit 1
 fi
 
-if [[ "$board/$rev/$size/${QUARTUS_VER[major]}.${QUARTUS_VER[minor]}" == bladeRF-micro/hosted/A4/20.1 ]]; then
+if [[ "$board/$rev/$size" == bladeRF/atsc_tx/115 ||
+      "$board/$rev/$size/${QUARTUS_VER[major]}.${QUARTUS_VER[minor]}" == bladeRF-micro/hosted/A4/20.1 ]]; then
     seed=${seed-2}
 else
     seed=${seed-1}
