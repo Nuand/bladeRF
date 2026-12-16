@@ -259,6 +259,7 @@ static bool retry_pending_rx;
 static pthread_mutex_t startup_gate = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t startup_changed = PTHREAD_COND_INITIALIZER;
 static bool event_failures;
+static uint8_t (*deferred_tx)[USB_MSG_SIZE_SS];
 static int event_error;
 static unsigned int disconnect_stage;
 static int16_t startup_samples[4][2048];
@@ -746,10 +747,31 @@ static int handle_completed_mock(libusb_context *context, struct timeval *timeou
         return 0;
     }
     if (event_failures) {
+        if (deferred_tx) {
+            struct lusb_stream_data *data = active_stream->backend_data;
+            if (waits == 1) {
+                unsigned int count = active_stream->samples_per_buffer;
+                void *samples = deferred_tx[2];
+                if (event_error) {
+                    count *= 2;
+                    samples = deferred_tx;
+                }
+                assert(sync_tx(active_stream->user_data, samples, count, NULL,
+                               100) == 0);
+            }
+            if (!event_error) {
+                stop_without_callback = data->num_avail == data->num_transfers;
+                if (!stop_without_callback) {
+                    assert(waits <= 2 && pending->length == USB_MSG_SIZE_SS);
+                    assert(!memcmp(pending->buffer, deferred_tx[waits],
+                                   USB_MSG_SIZE_SS));
+                }
+            }
+        }
         if (waits == 1 && event_error != 0) {
             return event_error;
         }
-        if (waits == 2 && event_error == LIBUSB_ERROR_IO) {
+        if (!deferred_tx && waits == 2 && event_error == LIBUSB_ERROR_IO) {
             return LIBUSB_ERROR_NO_MEM;
         }
         if (stop_without_callback) {
@@ -1053,6 +1075,7 @@ int main(int argc, char **argv)
     unsigned int failures = 0;
     if (argc == 2 && strcmp(argv[1], "--tx-completion-race") == 0) {
         const struct backend_fns functions = {
+            .stream = stream_backend,
             .submit_stream_buffer = submit_backend,
         };
         struct sync_worker worker = { .stream = &stream };
@@ -1117,6 +1140,34 @@ int main(int argc, char **argv)
                             i != n + 2;
             }
         }
+        /* Lose the first transfer with the second buffer still deferred. */
+        b->prod_i = 0;
+        b->num_buffers = 2;
+        b->submitter = SYNC_TX_SUBMITTER_FN;
+        sync.state = SYNC_STATE_BUFFER_READY;
+        sync.stream_config.num_xfers = 1;
+        data.num_transfers = data.num_avail = 1;
+        data.i = submissions = waits = 0;
+        stream.state = STREAM_IDLE;
+        COND_INIT(&stream.stream_started);
+        event_failures = true;
+        const struct board_fns board = { .submit_stream_buffer = submit_board };
+        dev.board = &board;
+        deferred_tx = input;
+        event_error = LIBUSB_ERROR_IO;
+        const int error = async_run_stream(&stream, BLADERF_TX_X1);
+        assert(error == BLADERF_ERR_IO && submissions == 1 && cancellations == 1);
+        assert(states[1] == SYNC_BUFFER_FULL);
+        worker.requests = SYNC_WORKER_START;
+        worker.state = exec_idle_state(&sync);
+        assert(worker.state == SYNC_WORKER_STATE_RUNNING);
+        waits = submissions = event_error = 0;
+        const int retry = async_run_stream(&stream, BLADERF_TX_X1);
+        printf("Restart after TX error %d: retry=%d submitted=%u expected=2\n",
+               error, retry, submissions);
+        failures += retry != 0 || submissions != 2 ||
+                    b->submitter != SYNC_TX_SUBMITTER_FN;
+        COND_DESTROY(&stream.stream_started);
         COND_DESTROY(&b->buf_ready);
         MUTEX_DESTROY(&b->lock);
         MUTEX_DESTROY(&worker.state_lock);
