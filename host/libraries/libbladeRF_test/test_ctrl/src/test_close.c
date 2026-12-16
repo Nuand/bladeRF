@@ -565,7 +565,9 @@ int main(int argc, char **argv)
         }
         return failures != 0;
     }
-    const bool active_rx = argc == 2 && strcmp(argv[1], "--async-rx-format") == 0;
+    const bool synchronous = argc == 2 && strcmp(argv[1], "--sync-rx-format") == 0;
+    const bool active_rx = synchronous ||
+                           (argc == 2 && strcmp(argv[1], "--async-rx-format") == 0);
     if (active_rx || (argc == 2 && strcmp(argv[1], "--format-conflicts") == 0)) {
         if (active_rx) {
             active_channels = (1u << _get_rffe_control_bit_for_dir(BLADERF_RX)) |
@@ -615,18 +617,19 @@ int main(int argc, char **argv)
                     const bool restart = active_rx && direction == BLADERF_RX &&
                                          compatible && formats[next] != BLADERF_FORMAT_SC16_Q11;
                     const int expected_stop = restart ? 0 : -1;
-                    const int expected_resume = restart ? 1 : -1;
+                    const int expected_resume = restart && !synchronous ? 1 : -1;
                     uint32_t gpio = 0;
                     format_gpio = &gpio;
                     rx_stop_after = rx_resume_after = -1;
                     rffe_reads = rffe_writes = 0;
                     const int status = perform_format_config(
-                        &dev, (bladerf_direction)direction, formats[next], false);
+                        &dev, (bladerf_direction)direction, formats[next], synchronous);
                     ++cases;
                     if (status != expected || rffe_reads != compatible ||
                         rffe_writes != compatible ||
                         rx_stop_after != expected_stop ||
                         rx_resume_after != expected_resume ||
+                        data.backend_pending[direction] != (restart && synchronous) ||
                         data.module_format[direction] != expected_format ||
                         data.module_format[1 - direction] != other) {
                         fprintf(stderr, "Format admission: dir=%u active=%d "

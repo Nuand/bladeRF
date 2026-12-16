@@ -3841,6 +3841,7 @@ TEST(TEST_LIBBLADERF, stream_throughput) {
 TEST(TEST_LIBBLADERF, sample_format_conflicts) {
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_CLOSE "\" --format-conflicts"));
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_CLOSE "\" --async-rx-format"));
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_CLOSE "\" --sync-rx-format"));
 }
 
 TEST(TEST_LIBBLADERF, close_disconnect)
