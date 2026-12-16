@@ -906,6 +906,32 @@ int main(int argc, char **argv)
                 if (cases[i].timeout_ms == 120 && elapsed_ms > wait_limit_ms) {
                     passed = false;
                 }
+                if (startup && direction == 1 && cases[i].wakes == 0) {
+                    struct bladerf_metadata burst = {
+                        .timestamp = 20000,
+                        .flags = BLADERF_META_FLAG_TX_BURST_START |
+                                 BLADERF_META_FLAG_TX_BURST_END,
+                    };
+                    sync.stream_config.format = BLADERF_FORMAT_SC16_Q11_META;
+                    sync.meta.msg_size = sizeof(storage[0]);
+                    sync.meta.msg_per_buf = 1;
+                    sync.meta.samples_per_msg = 2044;
+                    sync.meta.curr_timestamp = 10000;
+                    states[0] = states[1] = SYNC_BUFFER_EMPTY;
+                    sync.buf_mgmt.cons_i = 0;
+                    const int first = sync_tx(&sync, samples, 1, &burst, 5);
+                    passed &= first == BLADERF_ERR_TIMEOUT &&
+                              states[0] == SYNC_BUFFER_EMPTY &&
+                              states[1] == SYNC_BUFFER_EMPTY &&
+                              sync.meta.curr_timestamp == 10000;
+                    worker.state = SYNC_WORKER_STATE_RUNNING;
+                    const int retry = sync_tx(&sync, samples, 1, &burst, 100);
+                    printf("TX burst startup=%d retry=%d\n", first, retry);
+                    passed &= retry == 0 && states[0] == SYNC_BUFFER_FULL &&
+                              states[1] == SYNC_BUFFER_EMPTY &&
+                              metadata_get_timestamp(storage[0]) ==
+                                  burst.timestamp;
+                }
                 printf("%s direction=%u case=%u timeout=%u "
                        "result=%d elapsed_ms=%.2f passed=%u\n", argv[1], direction, i,
                        timeout_ms, result, elapsed_ms, passed);
