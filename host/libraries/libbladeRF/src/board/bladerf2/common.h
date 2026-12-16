@@ -489,17 +489,18 @@ extern char const *bladerf2_state_to_string[4];
  * requested format would not conflict with the other stream direction.
  *
  * @param           dev     Device handle
- * @param[in]       dir     Direction that is currently being configured
+ * @param[in]       layout  Channel layout being configured
  * @param[in]       format  Format the channel is being configured for
  *
- * @param[in]       synchronous    Configure a synchronous stream.
+ * @param[out]      resume_rx  Resume a matching RX layout after sync setup.
+ *                             Pass NULL for an asynchronous stream.
  *
  * @return 0 on success, BLADERF_ERR_* on failure
  */
 int perform_format_config(struct bladerf *dev,
-                          bladerf_direction dir,
+                          bladerf_channel_layout layout,
                           bladerf_format format,
-                          bool synchronous);
+                          bool *resume_rx);
 
 /**
  * Deconfigure and update any state pertaining what a format that a stream

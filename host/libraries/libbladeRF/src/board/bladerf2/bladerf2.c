@@ -2596,7 +2596,7 @@ static int bladerf2_stream(struct bladerf_stream *stream,
 
     WITH_MUTEX(&stream->dev->lock, {
         CHECK_STATUS_LOCKED(
-            perform_format_config(stream->dev, dir, stream->format, false));
+            perform_format_config(stream->dev, layout, stream->format, NULL));
     });
 
     rv = async_run_stream(stream, layout);
@@ -2691,8 +2691,9 @@ static int bladerf2_sync_config(struct bladerf *dev,
 
     CHECK_STATUS(sync_validate_config(dev, format, num_buffers, num_transfers));
 
+    bool resume_rx;
     sync_config_changing(&board_data->sync[dir], true);
-    status = perform_format_config(dev, dir, format, true);
+    status = perform_format_config(dev, layout, format, &resume_rx);
     if (0 == status) {
         status = sync_init(&board_data->sync[dir], dev, layout, format,
                            num_buffers, buffer_size, board_data->msg_size,
@@ -2704,7 +2705,7 @@ static int bladerf2_sync_config(struct bladerf *dev,
             status = async_set_transfer_timeout(
 		board_data->sync[dir].worker->stream, stream_timeout);
         }
-        if (status == 0 && dir == BLADERF_RX && board_data->backend_pending[dir]) {
+        if (status == 0 && resume_rx) {
             status = sync_prime_stream(&board_data->sync[dir], 0);
             if (status == 0) {
                 status = dev->backend->enable_module(dev, dir, true);

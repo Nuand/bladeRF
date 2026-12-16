@@ -622,13 +622,16 @@ int main(int argc, char **argv)
                     format_gpio = &gpio;
                     rx_stop_after = rx_resume_after = -1;
                     rffe_reads = rffe_writes = 0;
+                    bool resume_rx = false;
+                    bool *resume = synchronous ? &resume_rx : NULL;
                     const int status = perform_format_config(
-                        &dev, (bladerf_direction)direction, formats[next], synchronous);
+                        &dev, (bladerf_channel_layout)direction, formats[next], resume);
                     ++cases;
                     if (status != expected || rffe_reads != compatible ||
                         rffe_writes != compatible ||
                         rx_stop_after != expected_stop ||
                         rx_resume_after != expected_resume ||
+                        resume_rx != (restart && synchronous) ||
                         data.backend_pending[direction] != (restart && synchronous) ||
                         data.module_format[direction] != expected_format ||
                         data.module_format[1 - direction] != other) {
@@ -644,7 +647,7 @@ int main(int argc, char **argv)
                         (formats[next] == BLADERF_FORMAT_SC16_Q11_META ||
                          formats[next] == BLADERF_FORMAT_SC8_Q7_META)) {
                         const int rx = perform_format_config(
-                            &dev, BLADERF_RX, formats[next], false);
+                            &dev, BLADERF_RX_X1, formats[next], NULL);
                         ++cases;
                         if (rx || rffe_reads != 2 || rffe_writes != 2 ||
                             rx_stop_after != 1 || rx_resume_after != 2 ||

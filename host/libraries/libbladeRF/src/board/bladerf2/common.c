@@ -71,13 +71,15 @@ static inline int requires_timestamps(bladerf_format format, bool *required)
 }
 
 int perform_format_config(struct bladerf *dev,
-                          bladerf_direction dir,
+                          bladerf_channel_layout layout,
                           bladerf_format format,
-                          bool synchronous)
+                          bool *resume_rx)
 {
     CHECK_BOARD_STATE(STATE_INITIALIZED);
 
     struct bladerf2_board_data *board_data = dev->board_data;
+    const bladerf_direction dir = layout & BLADERF_DIRECTION_MASK;
+    const bool synchronous = resume_rx != NULL;
     bool use_timestamps;
     bladerf_channel other;
     uint32_t gpio_val;
@@ -158,11 +160,21 @@ int perform_format_config(struct bladerf *dev,
     }
 
     bool restart_rx = false;
+    if (synchronous) {
+        *resume_rx = false;
+    }
     if (dir == BLADERF_RX &&
         (gpio_val != previous_gpio || board_data->backend_pending[dir])) {
         uint32_t reg;
         CHECK_STATUS(dev->backend->rffe_control_read(dev, &reg));
         restart_rx = _rffe_dir_enabled(reg, dir);
+        if (synchronous && restart_rx) {
+            const unsigned int active =
+                _rffe_ch_enabled(reg, BLADERF_CHANNEL_RX(0)) +
+                _rffe_ch_enabled(reg, BLADERF_CHANNEL_RX(1));
+            const unsigned int requested = layout == BLADERF_RX_X2 ? 2 : 1;
+            *resume_rx = active == requested;
+        }
         if (restart_rx || board_data->backend_pending[dir]) {
             board_data->backend_pending[dir] = true;
             CHECK_STATUS(dev->backend->enable_module(dev, dir, false));
