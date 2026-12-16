@@ -530,9 +530,11 @@ static int accept_format(struct bladerf *dev, uint32_t value)
     return 0;
 }
 
+static int stream_init_error;
+
 static int init_idle_stream(struct bladerf_stream *stream, size_t transfers)
 {
-    return 0;
+    return stream_init_error;
 }
 
 static void deinit_idle_stream(struct bladerf_stream *stream) {}
@@ -923,6 +925,17 @@ static void test_scheduled_tx(struct bladerf *dev,
                 i, overlap, BLADERF_ERR_TIME_PAST);
         REQUIRE(overlap == BLADERF_ERR_TIME_PAST);
     }
+    stream_init_error = BLADERF_ERR_MEM;
+    REQUIRE(bladerf_sync_config(dev, BLADERF_TX_X1, format, 8, 2048, 1,
+                                1000) == BLADERF_ERR_MEM);
+    stream_init_error = 0;
+    REQUIRE(!sync->initialized);
+    REQUIRE(bladerf_sync_config(dev, BLADERF_TX_X1, format, 8, 2048, 1,
+                                1000) == 0);
+    const int retry = bladerf_sync_tx(dev, samples, 1, &burst, 1000);
+    fprintf(stderr, "TX retry overlap %d expected %d\n", retry,
+            BLADERF_ERR_TIME_PAST);
+    REQUIRE(retry == BLADERF_ERR_TIME_PAST);
     burst.timestamp = 1000000 + 2044;
     REQUIRE(bladerf_sync_tx(dev, samples, 1, &burst, 1000) == 0);
     REQUIRE(sync_deinit(sync) == 0);
