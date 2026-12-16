@@ -93,10 +93,15 @@ b.tx.start();
 b.transmit([1; 1i], 2, 0, true, true);
 assert(calls{end}{1}, 'bladerf_sync_tx');
 assert(calls{end}{4}.value.flags, 7);
+assert(calls{end}{5}, 2);
 b.transmit(0, 0, 8192, true, false);
 assert(calls{end}{4}.value.flags, 1);
+assert(calls{end}{5}, 0);
 b.transmit(0, 0, 8200, false, true);
 assert(calls{end}{4}.value.flags, 10);
+b.transmit(0);
+assert(calls{end}{5}, 2 * b.tx.config.timeout_ms);
+b.transmit(0, 0, 0, false, true);
 b.tx.stop();
 
 for port = [2, 1]
