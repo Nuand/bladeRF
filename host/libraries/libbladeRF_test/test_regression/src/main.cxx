@@ -4236,6 +4236,18 @@ TEST(TEST_LIBBLADERF, timing_reports) {
 TEST(TEST_LIBBLADERF, patch_pipelines) {
     ASSERT_EQ(0, std::system("sh \"" BLADERF_TEST_COMPONENTS "\" patches"));
 }
+#ifdef BLADERF_TEST_OCTAVE
+TEST(TEST_LIBBLADERF, matlab_bindings)
+{
+    std::ostringstream cmd;
+    cmd << "sh \"" BLADERF_TEST_COMPONENTS "\" matlab_bindings \""
+           BLADERF_TEST_OCTAVE "\" "
+        << BLADERF_FORMAT_SC16_Q11 << " " << BLADERF_FORMAT_SC16_Q11_PACKED
+        << " " << BLADERF_FORMAT_SC16_Q11_META << " " << BLADERF_FORMAT_PACKET_META
+        << " " << BLADERF_FORMAT_SC8_Q7 << " " << BLADERF_FORMAT_SC8_Q7_META;
+    ASSERT_EQ(0, std::system(cmd.str().c_str()));
+}
+#endif
 TEST(TEST_LIBBLADERF, matlab_quick_tune)
 {
     ASSERT_EQ(

@@ -143,6 +143,11 @@ endif()
 if(UNIX)
     target_compile_definitions(${PROJECT_NAME} PRIVATE
         BLADERF_TEST_COMPONENTS="${CMAKE_CURRENT_SOURCE_DIR}/../../../test_component_build.sh")
+    find_program(BLADERF_TEST_OCTAVE NAMES octave-cli)
+    if(BLADERF_TEST_OCTAVE)
+        target_compile_definitions(${PROJECT_NAME} PRIVATE
+            BLADERF_TEST_OCTAVE="${BLADERF_TEST_OCTAVE}")
+    endif()
     find_program(BLADERF_TEST_MINGW_CC NAMES x86_64-w64-mingw32-gcc)
     find_program(BLADERF_TEST_MINGW_NM NAMES x86_64-w64-mingw32-nm)
     if(BLADERF_TEST_MINGW_CC AND BLADERF_TEST_MINGW_NM AND TARGET ad936x)

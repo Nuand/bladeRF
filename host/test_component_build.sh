@@ -42,6 +42,15 @@ case "$COMPONENT_MODE" in
         grep -F 'Channel must be 1 or 2' "$COMPONENT_BUILD/invalid"
         exit
         ;;
+    matlab_bindings)
+        octave=$2
+        shift 2
+        cd "$COMPONENT_BUILD"
+        : > libbladeRF_thunk_glnxa64.so
+        "$octave" -qfH --path "$COMPONENT_ROOT/host/libraries/libbladeRF_bindings/matlab" \
+            "$COMPONENT_ROOT/host/libraries/libbladeRF_test/test_regression/test_matlab.m" "$@"
+        exit
+        ;;
     matlab_quick_tune)
         awk '
             /^fcns\./ && /bladerf_get_quick_tune/ { getters++; getter = $0 }
