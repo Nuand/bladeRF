@@ -27,6 +27,7 @@
 #include "conversions.h"
 #include "iterators.h"
 #include "log.h"
+#include "streaming/sync.h"
 #include "test_rx_crossover.h"
 #include <cstdlib>
 #include <getopt.h>
@@ -3996,6 +3997,20 @@ TEST(TEST_LIBBLADERF, nios_vctcxo) {
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_NIOS_VCTCXO "\""));
 }
 #endif
+
+TEST(TEST_LIBBLADERF, sync_config_retry)
+{
+    struct bladerf_sync sync = {};
+    MUTEX_INIT(&sync.lock);
+    sync.admission = &sync.lock;
+    const auto idle = sync.config_state;
+    sync_config_changing(&sync, true);
+    EXPECT_NE(idle, sync.config_state);
+    sync_config_changing(&sync, false);
+    EXPECT_EQ(idle, sync.config_state);
+    EXPECT_EQ(0u, sync.generation);
+    MUTEX_DESTROY(&sync.lock);
+}
 
 #ifdef BLADERF_TEST_SYNC_INIT
 TEST(TEST_LIBBLADERF, sync_init) {
