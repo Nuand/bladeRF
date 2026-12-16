@@ -631,9 +631,19 @@ static int write_stream_gpio(struct bladerf *dev, uint32_t value)
     return 0;
 }
 
-static int read_idle_rffe(struct bladerf *dev, uint32_t *value)
+static uint32_t stream_rffe;
+static unsigned int rx_resumes;
+
+static int read_stream_rffe(struct bladerf *dev, uint32_t *value)
 {
-    *value = 0;
+    *value = stream_rffe;
+    return 0;
+}
+
+static int track_rx_resume(struct bladerf *dev, bladerf_direction dir, bool enable)
+{
+    REQUIRE(dir == BLADERF_RX);
+    rx_resumes += enable;
     return 0;
 }
 
@@ -772,11 +782,11 @@ static uint64_t device_tx_timestamp;
 static int timestamp_error;
 static int rate_error;
 
-static int read_tx_rate(struct bladerf *dev,
+static int read_stream_rate(struct bladerf *dev,
                         bladerf_channel ch,
                         bladerf_sample_rate *rate)
 {
-    REQUIRE(ch == BLADERF_CHANNEL_TX(0));
+    REQUIRE(ch == BLADERF_CHANNEL_TX(0) || ch == BLADERF_CHANNEL_RX(0));
     *rate = 2000000;
     return rate_error;
 }
@@ -812,7 +822,7 @@ static void test_scheduled_tx(struct bladerf *dev,
     bool passed                 = true;
     struct board_fns board           = *dev->board;
     const struct board_fns *original = dev->board;
-    board.get_sample_rate            = read_tx_rate;
+    board.get_sample_rate            = read_stream_rate;
     dev->board                       = &board;
     for (unsigned int mode = future; mode <= delivered; ++mode) {
         REQUIRE(bladerf_sync_config(dev, BLADERF_TX_X1, format, 8, 4096, 1,
@@ -997,10 +1007,12 @@ static void test_reconfiguration_deadline(struct bladerf *dev,
     REQUIRE(passed);
 }
 
-static void test_tx_format_order(struct bladerf *dev, const char *mode)
+static void test_format_order(struct bladerf *dev, const char *mode)
 {
     struct bladerf2_board_data *bd = dev->board_data;
-    struct bladerf_sync *sync      = &bd->sync[BLADERF_TX];
+    const bool rx                  = strcmp(mode, "--rx-format-order") == 0;
+    const bladerf_direction dir    = rx ? BLADERF_RX : BLADERF_TX;
+    struct bladerf_sync *sync      = &bd->sync[dir];
     struct backend_fns backend     = backend_fns_usb;
     const bladerf_format formats[] = { BLADERF_FORMAT_SC16_Q11,
                                        BLADERF_FORMAT_SC8_Q7,
@@ -1010,7 +1022,7 @@ static void test_tx_format_order(struct bladerf *dev, const char *mode)
     bool passed                    = true;
     backend.config_gpio_read       = read_stream_gpio;
     backend.config_gpio_write      = write_stream_gpio;
-    backend.rffe_control_read      = read_idle_rffe;
+    backend.rffe_control_read      = read_stream_rffe;
     backend.get_timestamp          = read_tx_timestamp;
     backend.init_stream            = init_idle_stream;
     backend.deinit_stream          = deinit_idle_stream;
@@ -1021,9 +1033,42 @@ static void test_tx_format_order(struct bladerf *dev, const char *mode)
     bd->capabilities |= BLADERF_CAP_FPGA_8BIT_SAMPLES;
     bd->rfic        = &rfic_fpga_control;
     bd->msg_size    = USB_MSG_SIZE_SS;
-    sync->admission = &bd->sync_admission[BLADERF_TX];
+    sync->admission = &bd->sync_admission[dir];
     MUTEX_INIT(sync->admission);
     COND_INIT(&sync->drained);
+    if (rx) {
+        struct board_fns board = *dev->board;
+        const bladerf_channel_layout layouts[] = { BLADERF_RX_X1,
+                                                   BLADERF_RX_X2 };
+        board.get_sample_rate = read_stream_rate;
+        dev->board            = &board;
+        backend.enable_module = track_rx_resume;
+        for (unsigned int mask = 1; mask <= 3; ++mask) {
+            stream_rffe = 1u << _get_rffe_control_bit_for_dir(BLADERF_RX);
+            for (unsigned int i = 0; i < 2; ++i) {
+                if (mask & (1u << i)) {
+                    const bladerf_channel ch = BLADERF_CHANNEL_RX(i);
+                    stream_rffe |= 1u << _get_rffe_control_bit_for_ch(ch);
+                }
+            }
+            for (size_t i = 0; i < ARRAY_SIZE(layouts); ++i) {
+                const bool match = (mask == 3) == (layouts[i] == BLADERF_RX_X2);
+                rx_resumes = stream_gpio = 0;
+                REQUIRE(bladerf_sync_config(dev, layouts[i],
+                                            BLADERF_FORMAT_SC16_Q11_META, 8,
+                                            4096, 1, 1000) == 0);
+                const bool running = sync_worker_get_state(sync->worker, NULL) ==
+                                     SYNC_WORKER_STATE_RUNNING;
+                fprintf(stderr, "RX mask=%u layout=%d resumed=%u expected=%d\n",
+                        mask, layouts[i], rx_resumes, match);
+                passed &= running == match && rx_resumes == match &&
+                          bd->backend_pending[dir] == !match;
+                REQUIRE(sync_deinit(sync) == 0);
+            }
+        }
+        dev->board = &bladerf2_board_fns;
+        goto out;
+    }
     if (strcmp(mode, "--tx-scheduled") == 0) {
         test_scheduled_tx(dev, sync, samples);
         goto out;
@@ -1303,7 +1348,7 @@ static void test_rejected_sync_config(struct bladerf *dev)
     const uint8_t image = 0;
     backend.config_gpio_read = read_stream_gpio;
     backend.config_gpio_write = write_stream_gpio;
-    backend.rffe_control_read = read_idle_rffe;
+    backend.rffe_control_read = read_stream_rffe;
     backend.load_fpga = fake_load_fpga;
     dev->backend = &backend;
     bd->state = STATE_INITIALIZED;
@@ -1551,10 +1596,11 @@ int main(int argc, char **argv)
     unsetenv("BLADERF_MICRO2_RX_SWITCHOVER_FREQ");
     bladerf_log_set_verbosity(BLADERF_LOG_LEVEL_CRITICAL);
     if (argc == 2 && (strcmp(argv[1], "--tx-format-order") == 0 ||
+                      strcmp(argv[1], "--rx-format-order") == 0 ||
                       strcmp(argv[1], "--tx-deferred") == 0 ||
                       strcmp(argv[1], "--tx-scheduled") == 0 ||
                       strcmp(argv[1], "--reconfiguration-deadline") == 0)) {
-        test_tx_format_order(&dev, argv[1]);
+        test_format_order(&dev, argv[1]);
         MUTEX_DESTROY(&dev.lock);
         return 0;
     }

@@ -3941,6 +3941,12 @@ TEST(TEST_LIBBLADERF, scheduled_tx_retirement)
               std::system("\"" BLADERF_TEST_TUNING_MODES "\" --tx-scheduled"));
 }
 
+TEST(TEST_LIBBLADERF, rx_format_order)
+{
+    ASSERT_EQ(
+        0, std::system("\"" BLADERF_TEST_TUNING_MODES "\" --rx-format-order"));
+}
+
 TEST(TEST_LIBBLADERF, tx_format_order)
 {
     ASSERT_EQ(
