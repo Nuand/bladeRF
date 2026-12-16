@@ -1262,7 +1262,7 @@ int main(int argc, char **argv)
         }
         for (unsigned int channels = 1; channels <= 2; ++channels) {
             for (size_t bytes = 2; bytes <= 4; bytes += 2) {
-                uint8_t storage[4][4096] = { { 0 } };
+                uint8_t storage[4][8192] = { { 0 } };
                 uint8_t output[4096] = { 0 };
                 void *buffers[] = { storage[0], storage[1],
                                     storage[2], storage[3] };
@@ -1290,7 +1290,6 @@ int main(int argc, char **argv)
                 if (bytes == 2) {
                     sync.stream_config.format = BLADERF_FORMAT_SC8_Q7_META;
                 }
-                sync.stream_config.samples_per_buffer = 4096 / bytes;
                 sync.stream_config.bytes_per_sample = bytes;
                 sync.stream_config.num_xfers = 2;
                 size_t lengths[ARRAY_SIZE(buffers)] = { 0 };
@@ -1301,39 +1300,46 @@ int main(int argc, char **argv)
                 sync.buf_mgmt.cons_i = sync.buf_mgmt.prod_i = 2;
                 sync.meta.state = SYNC_META_STATE_HEADER;
                 sync.meta.msg_size = 2048;
-                sync.meta.msg_per_buf = 2;
+                sync.meta.msg_per_buf = seek ? 4 : 2;
+                sync.stream_config.samples_per_buffer =
+                    sync.meta.msg_per_buf * sync.meta.msg_size / bytes;
                 sync.meta.samples_per_msg = count;
                 sync.meta.samples_per_ts = channels;
-                uint64_t second = 2000;
+                const unsigned int ticks = count / channels;
+                const unsigned int offsets[] = { 0, 1, 3, 5, 6 };
+                const unsigned int reads = seek ? ARRAY_SIZE(offsets) : 3;
                 uint32_t flags = 0;
                 if (hardware) {
                     flags = (1u << 0) | (1u << 16) | (1u << 17);
                 }
-                if (hardware || seek) {
-                    second = 1000 + count / channels;
+                for (unsigned int i = 0; i < reads; ++i) {
+                    uint8_t *msg = storage[2 + i / sync.meta.msg_per_buf] +
+                                   (i % sync.meta.msg_per_buf) * sync.meta.msg_size;
+                    uint64_t stamp = 1000 + i * ticks;
+                    unsigned int marker = METADATA_HEADER_SIZE;
+                    if (seek && i != 0) {
+                        stamp = 1000 + offsets[i] * ticks;
+                        marker += 2 * channels * bytes;
+                    } else if (!hardware && i != 0) {
+                        stamp = 2000 + (i - 1) * ticks;
+                    }
+                    metadata_set(msg, stamp, flags);
+                    flags = 0;
+                    msg[marker] = 42 + i;
                 }
-                metadata_set(storage[2], 1000, flags);
-                metadata_set(storage[2] + 2048, second, 0);
-                metadata_set(storage[3], second + count / channels, 0);
-                memset(storage[2] + METADATA_HEADER_SIZE, 42,
-                       2048 - METADATA_HEADER_SIZE);
-                memset(storage[2] + 2048 + METADATA_HEADER_SIZE, 43,
-                       2048 - METADATA_HEADER_SIZE);
-                memset(storage[3] + METADATA_HEADER_SIZE, 44,
-                       2048 - METADATA_HEADER_SIZE);
                 if (!hardware && !seek &&
                     rx_callback(NULL, NULL, NULL, storage[0],
                                              4096 / bytes, &sync) != storage[0]) {
                     fprintf(stderr, "Did not reach RX overrun recovery\n");
                     ++failures;
                 }
-                for (unsigned int read = 0; read < 3; ++read) {
+                for (unsigned int read = 0; read < reads; ++read) {
                     unsigned int requested = count;
                     if (seek) {
                         requested = 4 * channels;
                         if (read != 0) {
                             meta.flags = 0;
-                            meta.timestamp = 1000 + read * count / channels + 2;
+                            meta.timestamp = 1000 + offsets[read] * ticks + 2;
                         }
                     }
                     const int status = sync_rx(&sync, output, requested,
@@ -1341,7 +1347,8 @@ int main(int argc, char **argv)
                     uint32_t expected = 0;
                     if (hardware && read == 0) {
                         expected = (1u << 2) | (1u << 16) | (1u << 17);
-                    } else if (!hardware && !seek && read < 2) {
+                    } else if ((!hardware && !seek && read < 2) ||
+                               (seek && (read == 2 || read == 3))) {
                         expected = BLADERF_META_STATUS_OVERRUN;
                     }
                     if (status != 0 || meta.actual_count != requested ||
