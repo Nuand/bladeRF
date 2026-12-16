@@ -528,6 +528,30 @@ int main(int argc, char **argv)
                                     recovered);
                             ++failures;
                         }
+                        if (live_x2) {
+                            data.sync[BLADERF_RX].stream_config.layout = BLADERF_RX_X1;
+                            backend_changes = primes = 0;
+                            if (errors[i] != 0) {
+                                backend_fail_at = step - 1;
+                            }
+                            const int drop = enable(&dev, next, false);
+                            backend_fail_at = 0;
+                            const int again = enable(&dev, next, false);
+                            const unsigned int reduced = backend_changes;
+                            const int keep = enable(&dev, next ^ 2, true);
+                            ++cases;
+                            if (drop != errors[i] || again != 0 || keep != 0 ||
+                                !rx_started || _rffe_ch_enabled(rffe_control, next) ||
+                                !_rffe_ch_enabled(rffe_control, next ^ 2) ||
+                                backend_changes != reduced ||
+                                (errors[i] == 0 && (reduced != 2 || primes != 1))) {
+                                fprintf(stderr, "RX X2 to X1: mode=%d lane=%d "
+                                        "drop=%d retry=%d keep=%d backend=%u primes=%u\n",
+                                        mode, applied, drop, again, keep,
+                                        backend_changes, primes);
+                                ++failures;
+                            }
+                        }
                     }
                 }
             }
