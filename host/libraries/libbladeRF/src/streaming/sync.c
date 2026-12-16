@@ -238,7 +238,8 @@ int sync_init(struct bladerf_sync *sync,
         if (status != 0) {
             return status;
         }
-        if (same_format) {
+        if (format == BLADERF_FORMAT_SC16_Q11_META ||
+            format == BLADERF_FORMAT_SC8_Q7_META) {
             last_burst_end = sync->meta.last_burst_end;
         }
     } else {
@@ -492,7 +493,9 @@ static void wait_for_sync_calls(struct bladerf_sync *sync)
 
 int sync_deinit(struct bladerf_sync *sync)
 {
-    return stop_sync(sync, false);
+    int status = stop_sync(sync, false);
+    sync->meta.last_burst_end = 0;
+    return status;
 }
 
 static int stop_sync(struct bladerf_sync *sync, bool same_format)
