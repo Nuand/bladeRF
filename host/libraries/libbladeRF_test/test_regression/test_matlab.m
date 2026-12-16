@@ -58,7 +58,11 @@ function s = libstruct(name)
     end
 end
 
-function ptr = libpointer(~, value = [])
+function ptr = libpointer(name, value = [])
+    global rx_metadata
+    if strcmp(name, 'bladerf_metadata') && ~isempty(rx_metadata)
+        value = rx_metadata;
+    end
     ptr = struct('value', value, 'Value', value);
 end
 
@@ -67,6 +71,8 @@ function varargout = calllib(~, name, varargin)
     calls{end+1} = [{name}, varargin(2:end)];
     varargout = num2cell(zeros(1, nargout));
     switch name
+        case 'bladerf_sync_rx'
+            varargout{3} = varargin{2};
         case 'bladerf_enable_module'
             if reject_enable && varargin{3}
                 varargout{1} = -3;
@@ -157,6 +163,16 @@ b.rx.config.timeout_ms = 200;
 reject_enable = false;
 b.rx.start();
 assert(calls{end}, {'bladerf_enable_module', 0, true});
+global rx_metadata
+for result = [8 0 0; 8 4 0; 6 0 1; 8 1 1; 8 5 1]'
+    rx_metadata = struct('actual_count', result(1), 'status', uint32(result(2)), ...
+                         'timestamp', uint64(123456));
+    [~, timestamp, count, overrun] = b.receive(8);
+    assert(count, result(1));
+    assert(overrun, logical(result(3)));
+end
+assert(timestamp, rx_metadata.timestamp);
+rx_metadata = [];
 b.rx.stop();
 fail("b.rx.channel = 'TX2'", 'Invalid RX channel');
 fail("b.tx.channel = 'RX2'", 'Invalid TX channel');
