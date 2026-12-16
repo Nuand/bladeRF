@@ -1463,6 +1463,8 @@ int sync_tx(struct bladerf_sync *s,
         goto out;
     }
 
+    const bool was_in_burst = s->meta.in_burst;
+    const uint64_t previous_timestamp = s->meta.curr_timestamp;
     status = handle_tx_parameters(user_meta, s, &op);
     if (status != 0) {
         goto out;
@@ -1837,6 +1839,14 @@ int sync_tx(struct bladerf_sync *s,
                 break;
 
         }
+    }
+
+    if (status != 0 && samples_written == 0 && !was_in_burst &&
+        s->meta.in_burst) {
+        s->meta.in_burst = false;
+        s->meta.now = false;
+        s->meta.burst_start = 0;
+        s->meta.curr_timestamp = previous_timestamp;
     }
 
     if (status == 0 &&
