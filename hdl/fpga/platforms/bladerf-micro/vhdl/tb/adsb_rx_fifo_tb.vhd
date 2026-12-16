@@ -21,12 +21,14 @@
 library ieee;
 use ieee.std_logic_1164.all;
 use work.fifo_readwrite_p.all;
+use work.fx3_gpif_p.all;
 
 entity adsb_rx_fifo_tb is
 end entity;
 
 architecture sim of adsb_rx_fifo_tb is
     constant message : std_logic_vector(127 downto 0) := x"0123456789abcdeffedcba9876543210";
+    signal frame : std_logic_vector(message'range) := message;
     signal rx_clock, read_clock, valid, read_req, passed : std_logic := '0';
     signal reset : std_logic := '1';
     signal empty : std_logic;
@@ -47,7 +49,7 @@ begin
             loopback_fifo_wreq => '0', sample_fifo_raclr => reset,
             sample_fifo_rclock => read_clock, sample_fifo_rreq => read_req,
             sample_fifo_rdata => data, sample_fifo_rempty => empty,
-            adsb_data => message, adsb_valid => valid
+            adsb_data => frame, adsb_valid => valid
         );
 
     stimulus : process
@@ -70,6 +72,32 @@ begin
         read_req <= '0';
         wait until falling_edge(read_clock);
         assert empty = '1' report "Extra ADS-B FIFO data" severity failure;
+
+        -- GPIF waits for a complete USB buffer before starting its read.
+        wait until falling_edge(rx_clock);
+        valid <= '1';
+        for slot in 1 to GPIF_BUF_SIZE_SS / 4 loop
+            wait until falling_edge(rx_clock);
+        end loop;
+        frame <= not message;
+        wait until falling_edge(rx_clock);
+        valid <= '0';
+
+        wait until falling_edge(read_clock);
+        read_req <= '1';
+        for word in 0 to GPIF_BUF_SIZE_SS - 1 loop
+            wait until rising_edge(read_clock);
+            assert empty = '0' and data = message(32*(word mod 4)+31 downto 32*(word mod 4))
+                report "Unexpected ADS-B block word " & integer'image(word) severity failure;
+        end loop;
+        for word in 0 to 3 loop
+            wait until rising_edge(read_clock);
+            assert empty = '0' and data = frame(32*word+31 downto 32*word)
+                report "Lost ADS-B frame at the GPIF block boundary" severity failure;
+        end loop;
+        read_req <= '0';
+        wait until falling_edge(read_clock);
+        assert empty = '1' report "Extra ADS-B frame" severity failure;
         passed <= '1';
         wait;
     end process;

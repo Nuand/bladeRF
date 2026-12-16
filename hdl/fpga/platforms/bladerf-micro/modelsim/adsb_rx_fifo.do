@@ -32,7 +32,7 @@ source [file join $ip nuand.do]
 compile_nuand $ip bladerf-micro
 vcom -2008 -work nuand $vhdl/bladerf_p.vhd $vhdl/wrappers/adsbfifo.vhd $vhdl/rx-adsb.vhd $vhdl/tb/adsb_rx_fifo_tb.vhd
 vsim -t ps -voptargs=+acc nuand.adsb_rx_fifo_tb
-run 2 us
+run 40 us
 if {[examine -radix unsigned sim:/adsb_rx_fifo_tb/passed] != 1} {
     error "ADS-B receive FIFO did not deliver the complete message"
 }
