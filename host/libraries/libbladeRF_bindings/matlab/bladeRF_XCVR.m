@@ -150,12 +150,6 @@ classdef bladeRF_XCVR < handle
 
         % Configures the automatic gain control setting
         function set.agc(obj, val)
-            if strcmpi(obj.direction,'RX') == true
-                ch = 'BLADERF_CHANNEL_RX1';
-            else
-                ch = 'BLADERF_CHANNEL_TX1';
-            end
-
             switch lower(val)
                 case 'auto'
                     agc_val = 'BLADERF_GAIN_DEFAULT';
@@ -172,7 +166,7 @@ classdef bladeRF_XCVR < handle
                 otherwise
                     error(strcat('Invalid AGC setting: ', val));
             end
-            [status, ~] = calllib('libbladeRF', 'bladerf_set_gain_mode', obj.bladerf.device, bladeRF.str2ch(ch), agc_val);
+            [status, ~] = calllib('libbladeRF', 'bladerf_set_gain_mode', obj.bladerf.device, bladeRF.str2ch(obj.current_channel), agc_val);
             if status == -8
                 if obj.bladerf.info.gen == 1
                     disp('Cannot enable AGC. AGC DC LUT file is missing, run `cal table agc rx'' in bladeRF-cli.')
@@ -185,14 +179,9 @@ classdef bladeRF_XCVR < handle
         % Reads the current automatic gain control setting
         function val = get.agc(obj)
             val = int32(0);
-            if strcmpi(obj.direction,'RX') == true
-                ch = 'BLADERF_CHANNEL_RX1';
-            else
-                ch = 'BLADERF_CHANNEL_TX1';
-            end
 
             tmp = int32(0);
-            [status, ~, mode] = calllib('libbladeRF', 'bladerf_get_gain_mode', obj.bladerf.device, bladeRF.str2ch(ch), tmp);
+            [status, ~, mode] = calllib('libbladeRF', 'bladerf_get_gain_mode', obj.bladerf.device, bladeRF.str2ch(obj.current_channel), tmp);
             bladeRF.check_status('bladerf_get_gain_mode', status);
 
             switch mode
@@ -214,35 +203,29 @@ classdef bladeRF_XCVR < handle
 
         % Configures active channel setting
         function set.channel(obj, val)
-            if (strcmpi(val,'RX') == true || strcmpi(val, 'RX1') || strcmp(val, 'BLADERF_CHANNEL_RX1'))
-                channel = 'BLADERF_CHANNEL_RX1';
-            elseif (strcmpi(val, 'RX2') || strcmp(val, 'BLADERF_CHANNEL_RX2'))
-                channel = 'BLADERF_CHANNEL_RX2';
-            elseif (strcmpi(val,'TX') == true || strcmpi(val, 'TX1') || strcmp(val, 'BLADERF_CHANNEL_TX1'))
-                channel = 'BLADERF_CHANNEL_TX1';
-            elseif (strcmpi(val, 'TX2') || strcmp(val, 'BLADERF_CHANNEL_TX2'))
-                channel = 'BLADERF_CHANNEL_TX2';
+            direction = upper(obj.direction);
+            prefix = ['BLADERF_CHANNEL_' direction];
+            switch upper(val)
+                case {direction, [direction '1'], [prefix '1']}
+                    channel = [prefix '1'];
+                case {[direction '2'], [prefix '2']}
+                    channel = [prefix '2'];
+                otherwise
+                    error('Invalid %s channel: %s', direction, val);
             end
 
+            if strcmp(obj.current_channel, channel)
+                return;
+            end
+
+            restart = obj.running;
+            if restart
+                obj.stop();
+            end
             obj.current_channel = channel;
-
-            if obj.running
-                [status, ~] = calllib('libbladeRF', 'bladerf_enable_module', ...
-                                      obj.bladerf.device, ...
-                                      bladeRF.str2ch(obj.current_channel), ...
-                                      false);
-
-                bladeRF.check_status('bladerf_enable_module', status);
-
-
-                [status, ~] = calllib('libbladeRF', 'bladerf_enable_module', ...
-                                      obj.bladerf.device, ...
-                                      channel, ...
-                                      true);
-
-                bladeRF.check_status('bladerf_enable_module', status);
+            if restart
+                obj.start();
             end
-
         end
 
         % Reads the current active channel setting
@@ -256,26 +239,16 @@ classdef bladeRF_XCVR < handle
                 warning(['Cannot set ' obj.direction ' gain when AGC is in ' obj.agc ' mode'])
             end
 
-            if strcmpi(obj.direction,'RX') == true
-                ch = 'BLADERF_CHANNEL_RX1';
-            else
-                ch = 'BLADERF_CHANNEL_TX1';
-            end
-            [status, ~] = calllib('libbladeRF', 'bladerf_set_gain', obj.bladerf.device, bladeRF.str2ch(ch), val);
+            [status, ~] = calllib('libbladeRF', 'bladerf_set_gain', obj.bladerf.device, bladeRF.str2ch(obj.current_channel), val);
             bladeRF.check_status('bladerf_set_gain', status);
         end
 
         % Reads the current universal gain configuration
         function val = get.gain(obj)
             val = int32(0);
-            if strcmpi(obj.direction,'RX') == true
-                ch = 'BLADERF_CHANNEL_RX1';
-            else
-                ch = 'BLADERF_CHANNEL_TX1';
-            end
 
             tmp = int32(0);
-            [status, ~, val] = calllib('libbladeRF', 'bladerf_get_gain', obj.bladerf.device, bladeRF.str2ch(ch), tmp);
+            [status, ~, val] = calllib('libbladeRF', 'bladerf_get_gain', obj.bladerf.device, bladeRF.str2ch(obj.current_channel), tmp);
             bladeRF.check_status('bladerf_get_gain', status);
 
             %fprintf('Read %s gain: %d\n', obj.direction, val);
@@ -599,9 +572,6 @@ classdef bladeRF_XCVR < handle
         %
             %fprintf('Starting %s stream.\n', obj.direction);
 
-            obj.running = true;
-            obj.config.lock();
-
             % If we're starting up a TX module, reset our cached EOB/SOB
             % flags so that we can internally take care of these if the
             % user doesn't want to worry about them.
@@ -629,6 +599,8 @@ classdef bladeRF_XCVR < handle
                                   true);
 
             bladeRF.check_status('bladerf_enable_module', status);
+            obj.config.lock();
+            obj.running = true;
         end
 
         function stop(obj)
