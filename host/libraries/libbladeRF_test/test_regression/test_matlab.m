@@ -72,6 +72,8 @@ function varargout = calllib(~, name, varargin)
             varargout{3} = 'BLADERF_FPGA_A9';
         case 'bladerf_get_gain_mode'
             varargout{3} = 'BLADERF_GAIN_MGC';
+        case 'bladerf_get_rx_mux'
+            varargout{3} = 'BLADERF_RX_MUX_BASEBAND';
         case 'bladerf_device_speed'
             varargout{1} = 'BLADERF_DEVICE_SPEED_SUPER';
     end
@@ -141,4 +143,10 @@ assert(calls{end}, {'bladerf_enable_module', 0, true});
 b.rx.stop();
 fail("b.rx.channel = 'TX2'", 'Invalid RX channel');
 fail("b.tx.channel = 'RX2'", 'Invalid TX channel');
+
+b.rx.mux = b.rx.mux;
+assert(calls{end}, {'bladerf_set_rx_mux', 'BLADERF_RX_MUX_BASEBAND'});
+b.rx.mux = 'baseband_lms';
+assert(calls{end}, {'bladerf_set_rx_mux', 'BLADERF_RX_MUX_BASEBAND_LMS'});
+fail("b.rx.mux = 'invalid'", 'Invalid RX mux mode');
 delete(b);
