@@ -2703,11 +2703,16 @@ static int bladerf2_sync_config(struct bladerf *dev,
 	    }
             status = async_set_transfer_timeout(
 		board_data->sync[dir].worker->stream, stream_timeout);
-            if (status != 0) {
-                sync_deinit(&board_data->sync[dir]);
+        }
+        if (status == 0 && dir == BLADERF_RX && board_data->backend_pending[dir]) {
+            status = sync_prime_stream(&board_data->sync[dir], 0);
+            if (status == 0) {
+                status = dev->backend->enable_module(dev, dir, true);
+                board_data->backend_pending[dir] = status != 0;
             }
         }
         if (status != 0) {
+            sync_deinit(&board_data->sync[dir]);
             perform_format_deconfig(dev, dir);
         }
     }

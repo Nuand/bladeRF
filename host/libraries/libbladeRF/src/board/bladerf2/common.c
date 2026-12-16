@@ -147,24 +147,26 @@ int perform_format_config(struct bladerf *dev,
        gpio_val &= ~BLADERF_GPIO_HIGHLY_PACKED_MODE;
     }
 
-    if (synchronous && dir == BLADERF_TX && board_data->sync[dir].initialized &&
+    if (synchronous && board_data->sync[dir].initialized &&
         board_data->sync[dir].stream_config.format != format) {
         board_data->module_format[dir] = (bladerf_format)-1;
-        status = sync_retire_tx(&board_data->sync[dir], false);
-        if (status != 0) {
-            return status;
+        if (dir == BLADERF_TX) {
+            CHECK_STATUS(sync_retire_tx(&board_data->sync[dir], false));
+        } else {
+            CHECK_STATUS(sync_deinit(&board_data->sync[dir]));
         }
     }
 
     bool restart_rx = false;
-    if (!synchronous && dir == BLADERF_RX &&
+    if (dir == BLADERF_RX &&
         (gpio_val != previous_gpio || board_data->backend_pending[dir])) {
         uint32_t reg;
         CHECK_STATUS(dev->backend->rffe_control_read(dev, &reg));
         restart_rx = _rffe_dir_enabled(reg, dir);
-        if (restart_rx) {
+        if (restart_rx || board_data->backend_pending[dir]) {
             board_data->backend_pending[dir] = true;
             CHECK_STATUS(dev->backend->enable_module(dev, dir, false));
+            board_data->backend_pending[dir] = restart_rx;
         }
     }
 
@@ -178,7 +180,7 @@ int perform_format_config(struct bladerf *dev,
     }
 
     status = dev->backend->config_gpio_write(dev, gpio_val);
-    if (restart_rx) {
+    if (restart_rx && (!synchronous || status != 0)) {
         int resume = dev->backend->enable_module(dev, dir, true);
         board_data->backend_pending[dir] = resume != 0;
         if (status == 0) {
