@@ -98,7 +98,6 @@ architecture arch of tx is
     signal sample_fifo_rempty_untriggered : std_logic;
 
     signal sample_fifo_holdoff            : std_logic;
-    signal sample_fifo_holdoff_i          : std_logic;
 
 begin
 
@@ -170,32 +169,9 @@ begin
         if( rising_edge(tx_clock) ) then
             loopback_fifo_wdata <= sample_fifo.rdata;
             loopback_fifo_wreq  <= sample_fifo.rreq and loopback_enabled;
-        end if;
-    end process;
-
-    -- Pass through loopback_fifo_wfull immediately
-    sample_fifo_holdoff <=  sample_fifo_holdoff_i or
-                            (loopback_enabled and loopback_fifo_wfull);
-
-    -- Persist sample fifo holdoff for a number of clocks, to give time for
-    -- the FIFO to drain properly
-    sample_fifo_holdoff_proc : process( tx_clock )
-        variable backoff_downcount : natural range 0 to 3;
-    begin
-        if( rising_edge(tx_clock) ) then
-            sample_fifo_holdoff_i <= '0';
-
-            if( loopback_enabled = '1' ) then
-                if( backoff_downcount /= 0 ) then
-                    backoff_downcount       := backoff_downcount - 1;
-                    sample_fifo_holdoff_i   <= '1';
-                end if;
-
-                if( loopback_fifo_wfull = '1' ) then
-                    backoff_downcount       := 3;
-                    sample_fifo_holdoff_i   <= '1';
-                end if;
-            end if;
+            -- Leave space for reads already in flight when the writer pauses.
+            sample_fifo_holdoff <= loopback_enabled and
+                (loopback_fifo_wfull or loopback_fifo_wused(loopback_fifo_wused'high));
         end if;
     end process;
 
