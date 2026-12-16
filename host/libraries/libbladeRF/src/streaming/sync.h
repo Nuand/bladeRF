@@ -217,6 +217,12 @@ struct sync_meta {
                               * consumed up to */
 };
 
+typedef enum {
+    SYNC_CONFIG_IDLE,
+    SYNC_CONFIG_CHANGING,
+    SYNC_CONFIG_RETIRED
+} sync_config_state;
+
 struct bladerf_sync {
     MUTEX lock;
     MUTEX *admission;
@@ -224,11 +230,7 @@ struct bladerf_sync {
     unsigned int active_calls;
     unsigned int waiting_calls;
     uint64_t generation;
-    enum {
-        SYNC_CONFIG_IDLE,
-        SYNC_CONFIG_CHANGING,
-        SYNC_CONFIG_RETIRED
-    } config_state;
+    sync_config_state config_state;
     unsigned int rate_controls;
     bool stopping;
     struct bladerf *dev;
