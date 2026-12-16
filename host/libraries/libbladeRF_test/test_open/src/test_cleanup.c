@@ -759,6 +759,20 @@ static int test_timeout_lifetime(void)
                    value == 211);
             assert(bladerf_enable_module(dev, dir, false) == 0);
         }
+
+        struct bladerf_sync *tx = timeout_sync;
+        assert(!tx->initialized);
+        assert(bladerf_sync_config(dev, BLADERF_RX_X1, BLADERF_FORMAT_SC16_Q11_META,
+                                   4, 2048, 2, 211) == 0);
+        assert(gpio & BLADERF_GPIO_TIMESTAMP);
+        tx->meta.last_burst_end = 1002044;
+        assert(bladerf_sync_config(dev, BLADERF_RX_X1, BLADERF_FORMAT_SC16_Q11,
+                                   4, 2048, 2, 211) == 0);
+        assert(!(gpio & BLADERF_GPIO_TIMESTAMP));
+        printf("board %u TX bound after RX clock reset %" PRIu64 "\n",
+               model, tx->meta.last_burst_end);
+        failures += tx->meta.last_burst_end != 0;
+        assert(bladerf_enable_module(dev, BLADERF_CHANNEL_RX(0), false) == 0);
         if (!classic) {
             ((struct bladerf2_board_data *)dev->board_data)->rfic = original;
         }

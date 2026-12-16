@@ -619,6 +619,7 @@ static int stop_after_discovery(struct bladerf *dev, uint8_t addr, uint16_t data
 
 static uint32_t stream_gpio;
 static unsigned int stream_gpio_writes;
+static int stream_gpio_error;
 
 static int read_stream_gpio(struct bladerf *dev, uint32_t *value)
 {
@@ -629,6 +630,9 @@ static int read_stream_gpio(struct bladerf *dev, uint32_t *value)
 static int write_stream_gpio(struct bladerf *dev, uint32_t value)
 {
     ++stream_gpio_writes;
+    if (stream_gpio_error != 0) {
+        return stream_gpio_error;
+    }
     stream_gpio = value;
     return 0;
 }
@@ -938,6 +942,33 @@ static void test_scheduled_tx(struct bladerf *dev,
     REQUIRE(retry == BLADERF_ERR_TIME_PAST);
     burst.timestamp = 1000000 + 2044;
     REQUIRE(bladerf_sync_tx(dev, samples, 1, &burst, 1000) == 0);
+
+    device_tx_timestamp = 2000000;
+    stream_init_error = BLADERF_ERR_MEM;
+    REQUIRE(bladerf_sync_config(dev, BLADERF_TX_X1, format, 8, 2048, 1,
+                                1000) == BLADERF_ERR_MEM);
+    stream_init_error = 0;
+    REQUIRE(!sync->initialized);
+    stream_gpio_error = BLADERF_ERR_IO;
+    REQUIRE(perform_format_config(dev, BLADERF_RX_X1, BLADERF_FORMAT_SC16_Q11,
+                                  NULL) == BLADERF_ERR_IO);
+    REQUIRE(stream_gpio & BLADERF_GPIO_TIMESTAMP);
+    REQUIRE(sync->meta.last_burst_end == 1000000 + 2044);
+    stream_gpio_error = 0;
+    REQUIRE(perform_format_config(dev, BLADERF_RX_X1, BLADERF_FORMAT_SC16_Q11,
+                                  NULL) == 0);
+    REQUIRE(!(stream_gpio & BLADERF_GPIO_TIMESTAMP));
+    device_tx_timestamp = 100;
+    REQUIRE(perform_format_config(dev, BLADERF_RX_X1, format, NULL) == 0);
+    REQUIRE(stream_gpio & BLADERF_GPIO_TIMESTAMP);
+    REQUIRE(bladerf_sync_config(dev, BLADERF_TX_X1, format, 8, 2048, 1,
+                                1000) == 0);
+    burst.timestamp = 500000;
+    const int restart = bladerf_sync_tx(dev, samples, 1, &burst, 1000);
+    fprintf(stderr, "TX after RX clock reset %d expected 0\n", restart);
+    REQUIRE(perform_format_deconfig(dev, BLADERF_RX) == 0);
+    passed &= restart == 0;
+
     REQUIRE(sync_deinit(sync) == 0);
     REQUIRE(bladerf_sync_config(dev, BLADERF_TX_X1, format, 8, 2048, 1, 1000) == 0);
     tx_completions = 0;
