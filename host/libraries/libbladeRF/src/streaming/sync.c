@@ -1843,9 +1843,6 @@ int sync_tx(struct bladerf_sync *s,
         (s->stream_config.format == BLADERF_FORMAT_SC16_Q11_META ||
          s->stream_config.format == BLADERF_FORMAT_SC8_Q7_META) &&
         (user_meta->flags & BLADERF_META_FLAG_TX_BURST_END)) {
-        if (!s->meta.now) {
-            s->meta.last_burst_end = s->meta.curr_timestamp;
-        }
         s->meta.in_burst = false;
         s->meta.now      = false;
     }

@@ -37,6 +37,7 @@
 #include "async.h"
 #include "sync.h"
 #include "sync_worker.h"
+#include "metadata.h"
 #include "helpers/timeout.h"
 
 #include "board/board.h"
@@ -274,6 +275,22 @@ static void *tx_callback(struct bladerf *dev,
     if (samples != NULL) {
         completed_idx = sync_buf2idx(b, samples);
         assert(b->status[completed_idx] == SYNC_BUFFER_IN_FLIGHT);
+        if (s->stream_config.format == BLADERF_FORMAT_SC16_Q11_META ||
+            s->stream_config.format == BLADERF_FORMAT_SC8_Q7_META) {
+            const size_t bytes = num_samples * s->stream_config.bytes_per_sample;
+            const size_t messages = bytes / s->meta.msg_size;
+            if (messages != 0) {
+                const uint8_t *last = (const uint8_t *)samples +
+                                      (messages - 1) * s->meta.msg_size;
+                const uint64_t timestamp = metadata_get_timestamp(last);
+                if (timestamp != 0) {
+                    const unsigned int ticks =
+                        s->meta.samples_per_msg / s->meta.samples_per_ts;
+                    s->meta.last_burst_end =
+                        u64_max(s->meta.last_burst_end, timestamp + ticks);
+                }
+            }
+        }
         b->status[completed_idx] = SYNC_BUFFER_EMPTY;
         b->tx_slot_released = true;
         COND_SIGNAL(&b->buf_ready);
