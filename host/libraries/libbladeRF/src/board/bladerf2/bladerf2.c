@@ -2694,7 +2694,9 @@ static int bladerf2_sync_config(struct bladerf *dev,
             }
         }
         if (status != 0) {
-            sync_deinit(&board_data->sync[dir]);
+            if (board_data->sync[dir].initialized) {
+                sync_deinit(&board_data->sync[dir]);
+            }
             perform_format_deconfig(dev, dir);
         }
     }
