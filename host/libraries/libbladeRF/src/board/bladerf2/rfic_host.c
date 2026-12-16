@@ -402,8 +402,7 @@ static int _rfic_host_enable_module(struct bladerf *dev,
     }
 
     /* Reset FIFO if we are enabling an additional RX channel */
-    backend_clear = enable && ch_pending && !dir_pending &&
-                    BLADERF_RX == dir && !mimo_enabled;
+    backend_clear = enable && dir == BLADERF_RX && !dir_pending && reg != reg_old;
     backend_clear |= dir_enable && board_data->backend_pending[dir];
 
     if (dir_pending || backend_clear) {
