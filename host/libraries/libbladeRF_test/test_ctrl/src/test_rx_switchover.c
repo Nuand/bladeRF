@@ -24,11 +24,18 @@
  */
 
 #include "board/bladerf2/rfic_host.c"
+#include "test_rx_crossover.h"
 
 #include <stdlib.h>
 
 const struct controller_fns rfic_fpga_control;
 static uint32_t rx_port;
+
+static int host_tuning(struct bladerf *dev, bladerf_tuning_mode *mode)
+{
+    *mode = BLADERF_TUNING_MODE_HOST;
+    return 0;
+}
 
 int32_t ad9361_set_rx_rf_port_input(struct ad9361_rf_phy *phy, uint32_t port)
 {
@@ -70,6 +77,7 @@ static int check_route(struct bladerf *dev, bladerf_frequency frequency,
 
 int main(void)
 {
+    const struct board_fns board = { .get_tuning_mode = host_tuning };
     const struct backend_fns backend = {
         .rffe_control_read = read_rffe, .rffe_control_write = write_rffe,
     };
@@ -101,6 +109,20 @@ int main(void)
     }
     if (default_tuning_mode(&second, &mode) || mode != BLADERF_TUNING_MODE_HOST) {
         return EXIT_FAILURE;
+    }
+    struct bladerf *devices[] = { &first, &second };
+    const bladerf_frequency expected[] = { 2000000000ULL, 2538000000ULL };
+    for (size_t i = 0; i < ARRAY_SIZE(devices); ++i) {
+        struct bladerf *dev = devices[i];
+        bladerf_frequency crossover = 0;
+        dev->board = &board;
+        MUTEX_INIT(&dev->lock);
+        if (test_rx_crossover(dev, &crossover) || crossover != expected[i]) {
+            fprintf(stderr, "RX crossover %" PRIu64 " expected %" PRIu64 "\n",
+                    crossover, expected[i]);
+            ++failures;
+        }
+        MUTEX_DESTROY(&dev->lock);
     }
     failures += check_route(&second, 2400000000ULL, RFFE_CONTROL_SPDT_LOWBAND,
                             AD936X_B_BALANCED);
