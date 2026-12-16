@@ -309,7 +309,7 @@ int main(int argc, char *argv[])
     config.tx_bandwidth  = BANDWIDTH;
 
     config.samples_per_buffer = 4096;
-    config.num_buffers = 16;
+    config.num_buffers = module == BLADERF_MODULE_RX ? 64 : 16;
     config.num_transfers = 8;
 
     status = devcfg_apply(dev, &config);
