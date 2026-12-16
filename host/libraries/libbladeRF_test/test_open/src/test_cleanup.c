@@ -644,6 +644,27 @@ static void *change_timeout(void *arg)
     return NULL;
 }
 
+static int rx_notice[2];
+static int retired_status;
+
+static int hold_rx(struct bladerf_stream *stream, bladerf_channel_layout layout)
+{
+    assert(write(rx_notice[1], "R", 1) == 1);
+    int status = lane_stream(stream, layout);
+    /* Keep the mock transport alive until its blocked caller has returned. */
+    assert(read(rx_notice[0], &retired_status, sizeof(retired_status)) ==
+           sizeof(retired_status));
+    return status;
+}
+
+static void *receive_until_retired(void *arg)
+{
+    int16_t sample[2];
+    int status = bladerf_sync_rx(arg, sample, 1, NULL, 500);
+    assert(write(rx_notice[1], &status, sizeof(status)) == sizeof(status));
+    return NULL;
+}
+
 static int test_timeout_lifetime(void)
 {
     struct backend_fns be   = backend;
@@ -653,6 +674,7 @@ static int test_timeout_lifetime(void)
     be.deinit_stream        = backend_fns_usb.deinit_stream;
     be.submit_stream_buffer = backend_fns_usb.submit_stream_buffer;
     be.enable_module        = lane_backend_enable;
+    be.stream               = hold_rx;
 
     for (unsigned int model = 0; model < 3; ++model) {
         struct bladerf *dev = NULL;
@@ -679,7 +701,30 @@ static int test_timeout_lifetime(void)
             assert(bladerf_get_stream_timeout(dev, dir, &value) == 0 &&
                    value == 617);
             assert(bladerf_set_stream_timeout(dev, dir, 173) == 0);
-            assert(bladerf_enable_module(dev, dir, false) == 0);
+            if (dir == BLADERF_RX) {
+                for (unsigned int disable = 0; disable <= 1; ++disable) {
+                    pthread_t reader;
+                    char ready;
+                    assert(pipe(rx_notice) == 0);
+                    assert(pthread_create(&reader, NULL, receive_until_retired,
+                                          dev) == 0);
+                    assert(read(rx_notice[0], &ready, 1) == 1 && ready == 'R');
+                    if (disable) {
+                        assert(bladerf_enable_module(dev, dir, false) == 0);
+                    } else {
+                        assert(bladerf_sync_config(dev, layout,
+                                                   BLADERF_FORMAT_SC16_Q11, 4,
+                                                   2048, 2, 173) == 0);
+                    }
+                    assert(pthread_join(reader, NULL) == 0);
+                    assert(close(rx_notice[0]) == 0 && close(rx_notice[1]) == 0);
+                    printf("board %u RX disable=%u status=%d expected=%d\n",
+                           model, disable, retired_status, BLADERF_ERR_INVAL);
+                    failures += retired_status != BLADERF_ERR_INVAL;
+                }
+            } else {
+                assert(bladerf_enable_module(dev, dir, false) == 0);
+            }
             assert(!timeout_sync->initialized);
             int status = dir == BLADERF_RX
                              ? bladerf_sync_rx(dev, sample, 1, NULL, 10)
