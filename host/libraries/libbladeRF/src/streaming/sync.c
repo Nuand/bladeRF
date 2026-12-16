@@ -188,6 +188,7 @@ int sync_init(struct bladerf_sync *sync,
     size_t bytes_per_buffer;
     size_t gpif_buffer_size = USB_MSG_SIZE_SS;
     size_t valid_buffer_size = gpif_buffer_size;
+    uint64_t last_burst_end = 0;
     struct bladerf_version fx3_version = FW_LARGER_BUFFER_VERSION;
 
     status = dev->board->get_fw_version(dev, &fx3_version);
@@ -236,6 +237,9 @@ int sync_init(struct bladerf_sync *sync,
         if (status != 0) {
             return status;
         }
+        if (same_format) {
+            last_burst_end = sync->meta.last_burst_end;
+        }
     } else {
         sync_deinit(sync);
     }
@@ -265,6 +269,8 @@ int sync_init(struct bladerf_sync *sync,
     sync->stream_config.bytes_per_sample = bytes_per_sample;
 
     memset(&sync->meta, 0, sizeof(sync->meta));
+    sync->meta.last_burst_end = last_burst_end;
+    sync->meta.curr_timestamp = last_burst_end;
     sync->meta.state = SYNC_META_STATE_HEADER;
     sync->meta.have_timestamp = false;
     sync->buf_mgmt.overrun_pending = false;
@@ -1833,6 +1839,9 @@ int sync_tx(struct bladerf_sync *s,
         (s->stream_config.format == BLADERF_FORMAT_SC16_Q11_META ||
          s->stream_config.format == BLADERF_FORMAT_SC8_Q7_META) &&
         (user_meta->flags & BLADERF_META_FLAG_TX_BURST_END)) {
+        if (!s->meta.now) {
+            s->meta.last_burst_end = s->meta.curr_timestamp;
+        }
         s->meta.in_burst = false;
         s->meta.now      = false;
     }
