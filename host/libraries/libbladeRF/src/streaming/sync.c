@@ -1414,6 +1414,13 @@ static inline int handle_tx_parameters(struct bladerf_metadata *user_meta,
     return 0;
 }
 
+static inline void advance_tx_samples(struct sync_meta *meta, size_t samples)
+{
+    const size_t partial = meta->curr_msg_off % meta->samples_per_ts;
+    meta->curr_msg_off += samples;
+    meta->curr_timestamp += (partial + samples) / meta->samples_per_ts;
+}
+
 int sync_tx(struct bladerf_sync *s,
             void const *samples,
             unsigned int num_samples,
@@ -1669,9 +1676,13 @@ int sync_tx(struct bladerf_sync *s,
                                         __FUNCTION__, user_meta->timestamp,
                                         s->meta.curr_timestamp, delta);
 
-                            if (delta < left_in_msg(s) /
-                                        s->meta.samples_per_ts) {
+                            if (delta <= left_in_msg(s) /
+                                         s->meta.samples_per_ts) {
                                 to_zero = (size_t)delta * s->meta.samples_per_ts;
+                                if (delta != 0) {
+                                    to_zero -= s->meta.curr_msg_off %
+                                               s->meta.samples_per_ts;
+                                }
 
                                 log_verbose("%s: Padded subset of msg "
                                             "(%" PRIu64 " samples)\n",
@@ -1688,10 +1699,7 @@ int sync_tx(struct bladerf_sync *s,
                                        samples2bytes(s, s->meta.curr_msg_off),
                                    0, samples2bytes(s, to_zero));
 
-                            s->meta.curr_msg_off += to_zero;
-
-                            s->meta.curr_timestamp +=
-                                to_zero / s->meta.samples_per_ts;
+                            advance_tx_samples(&s->meta, to_zero);
                             if (s->meta.curr_timestamp ==
                                 user_meta->timestamp) {
                                 op.zero_pad = false;
@@ -1710,11 +1718,7 @@ int sync_tx(struct bladerf_sync *s,
                                        samples2bytes(s, samples_written),
                                    samples2bytes(s, samples_to_copy));
 
-                            s->meta.curr_msg_off += samples_to_copy;
-                            if (s->stream_config.layout == BLADERF_TX_X2)
-                               s->meta.curr_timestamp += samples_to_copy / 2;
-                            else
-                               s->meta.curr_timestamp += samples_to_copy;
+                            advance_tx_samples(&s->meta, samples_to_copy);
 
                             samples_written += samples_to_copy;
 
@@ -1758,9 +1762,7 @@ int sync_tx(struct bladerf_sync *s,
                                             s->meta.samples_per_ts);
                                 messages = s->meta.msg_num + 2;
                             }
-                            s->meta.curr_msg_off += to_zero;
-                            s->meta.curr_timestamp +=
-                                to_zero / s->meta.samples_per_ts;
+                            advance_tx_samples(&s->meta, to_zero);
                         }
 
                         if (left_in_msg(s) == 0) {
