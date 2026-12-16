@@ -375,7 +375,10 @@ classdef bladeRF < handle
                         error(strcat('Unsupported architecture: ', arch))
                 end
 
-                if isempty(notfound) == false
+                if isequal(notfound, {'bladerf_update_quick_tune'})
+                    warning('bladeRF:QuickTuneUnavailable', ...
+                        'bladerf_update_quick_tune requires libbladeRF 2.7.0 or newer.');
+                elseif ~isempty(notfound)
                     error('Failed to find functions in libbladeRF.');
                 end
 
