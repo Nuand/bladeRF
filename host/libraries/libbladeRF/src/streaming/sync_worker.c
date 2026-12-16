@@ -242,6 +242,27 @@ static void *rx_callback(struct bladerf *dev,
     return next_buf;
 }
 
+static void record_tx_completion(void *user_data, const void *samples, size_t bytes)
+{
+    struct bladerf_sync *s = user_data;
+    if (s->stream_config.format != BLADERF_FORMAT_SC16_Q11_META &&
+        s->stream_config.format != BLADERF_FORMAT_SC8_Q7_META) {
+        return;
+    }
+    const size_t messages = bytes / s->meta.msg_size;
+    if (messages != 0) {
+        const uint8_t *last = (const uint8_t *)samples +
+                              (messages - 1) * s->meta.msg_size;
+        const uint64_t timestamp = metadata_get_timestamp(last);
+        if (timestamp != 0) {
+            const unsigned int ticks =
+                s->meta.samples_per_msg / s->meta.samples_per_ts;
+            s->meta.last_burst_end =
+                u64_max(s->meta.last_burst_end, timestamp + ticks);
+        }
+    }
+}
+
 static void *tx_callback(struct bladerf *dev,
                          struct bladerf_stream *stream,
                          struct bladerf_metadata *meta,
@@ -257,6 +278,11 @@ static void *tx_callback(struct bladerf *dev,
     struct buffer_mgmt  *b = &s->buf_mgmt;
 
     void *ret = BLADERF_STREAM_NO_DATA;
+
+    if (samples != NULL) {
+        record_tx_completion(s, samples,
+                             num_samples * s->stream_config.bytes_per_sample);
+    }
 
     /* Check if the caller has requested us to shut down. We'll keep the
      * SHUTDOWN bit set through our transition into the IDLE state so we
@@ -275,22 +301,6 @@ static void *tx_callback(struct bladerf *dev,
     if (samples != NULL) {
         completed_idx = sync_buf2idx(b, samples);
         assert(b->status[completed_idx] == SYNC_BUFFER_IN_FLIGHT);
-        if (s->stream_config.format == BLADERF_FORMAT_SC16_Q11_META ||
-            s->stream_config.format == BLADERF_FORMAT_SC8_Q7_META) {
-            const size_t bytes = num_samples * s->stream_config.bytes_per_sample;
-            const size_t messages = bytes / s->meta.msg_size;
-            if (messages != 0) {
-                const uint8_t *last = (const uint8_t *)samples +
-                                      (messages - 1) * s->meta.msg_size;
-                const uint64_t timestamp = metadata_get_timestamp(last);
-                if (timestamp != 0) {
-                    const unsigned int ticks =
-                        s->meta.samples_per_msg / s->meta.samples_per_ts;
-                    s->meta.last_burst_end =
-                        u64_max(s->meta.last_burst_end, timestamp + ticks);
-                }
-            }
-        }
         b->status[completed_idx] = SYNC_BUFFER_EMPTY;
         b->tx_slot_released = true;
         COND_SIGNAL(&b->buf_ready);
@@ -357,6 +367,9 @@ int sync_worker_init(struct bladerf_sync *s)
 
     s->worker->stream->tx_count_from_callback =
         sync_tx_variable_length(s->stream_config.format);
+    if (s->worker->cb == tx_callback) {
+        s->worker->stream->tx_completion = record_tx_completion;
+    }
 
     status = async_set_transfer_timeout(
         s->worker->stream,

@@ -711,6 +711,8 @@ static int cyapi_stream(void *driver, struct bladerf_stream *stream,
                 size_t length = async_callback_bytes(stream, &meta);
                 status = submit_transfer(stream, buffer, length);
             }
+        } else if (status == 0) {
+            async_tx_completion(stream, buffer, len);
         }
     }
 
@@ -722,8 +724,10 @@ static int cyapi_stream(void *driver, struct bladerf_stream *stream,
             if (xfer->handle) {
                 LONG len = 0;
                 data->ep->WaitForXfer(&xfer->event, INFINITE);
-                data->ep->FinishDataXfer(xfer->buffer, len, &xfer->event,
-                                         xfer->handle);
+                if (data->ep->FinishDataXfer(xfer->buffer, len, &xfer->event,
+                                             xfer->handle)) {
+                    async_tx_completion(stream, xfer->buffer, len);
+                }
                 xfer->handle = NULL;
                 xfer->buffer = NULL;
             }

@@ -1178,8 +1178,11 @@ static void LIBUSB_CALL lusb_stream_cb(struct libusb_transfer *transfer)
                 stream->state = STREAM_SHUTTING_DOWN;
             }
         }
+    } else if (transfer->status == LIBUSB_TRANSFER_COMPLETED ||
+               transfer->status == LIBUSB_TRANSFER_CANCELLED ||
+               transfer->status == LIBUSB_TRANSFER_TIMED_OUT) {
+        async_tx_completion(stream, transfer->buffer, transfer->actual_length);
     }
-
 
     /* Check to see if all the transfers have been cancelled,
      * and if so, clean up the stream */

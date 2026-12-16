@@ -47,6 +47,7 @@ struct bladerf_stream {
     unsigned int transfer_timeout;
     bool tx_count_from_callback;
     bladerf_stream_cb cb;
+    void (*tx_completion)(void *user_data, const void *samples, size_t bytes);
     void *user_data;
     size_t samples_per_buffer;
     size_t num_buffers;
@@ -70,6 +71,14 @@ struct bladerf_stream {
 static inline size_t async_stream_buf_bytes(struct bladerf_stream *s)
 {
     return samples_to_bytes(s->format, s->samples_per_buffer);
+}
+
+static inline void async_tx_completion(struct bladerf_stream *s,
+                                       const void *buffer, size_t bytes)
+{
+    if (s->tx_completion && bytes && bytes <= async_stream_buf_bytes(s)) {
+        s->tx_completion(s->user_data, buffer, bytes);
+    }
 }
 
 static inline size_t async_callback_bytes(struct bladerf_stream *s,

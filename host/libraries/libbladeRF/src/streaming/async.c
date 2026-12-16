@@ -123,6 +123,7 @@ int async_init_stream(struct bladerf_stream **stream,
 
     lstream->dev = dev;
     lstream->tx_count_from_callback = false;
+    lstream->tx_completion = NULL;
     lstream->error_code = 0;
     lstream->stop_count = 0;
     lstream->drain_on_shutdown = false;
