@@ -270,48 +270,41 @@ static void *tx_callback(struct bladerf *dev,
         return NULL;
     }
 
-    /* The initial set of callbacks will do not provide us with any
-     * completed sample buffers */
+    MUTEX_LOCK(&b->lock);
     if (samples != NULL) {
-        MUTEX_LOCK(&b->lock);
-
-        /* Mark the completed buffer as being empty */
         completed_idx = sync_buf2idx(b, samples);
         assert(b->status[completed_idx] == SYNC_BUFFER_IN_FLIGHT);
         b->status[completed_idx] = SYNC_BUFFER_EMPTY;
         b->tx_slot_released = true;
         COND_SIGNAL(&b->buf_ready);
-
-        /* If the callback is assigned to be the submitter, there are
-         * buffers pending submission */
-        if (b->submitter == SYNC_TX_SUBMITTER_CALLBACK) {
-            assert(b->cons_i != BUFFER_MGMT_INVALID_INDEX);
-            if (b->status[b->cons_i] == SYNC_BUFFER_FULL) {
-                /* This buffer is ready to ship out ("consume") */
-                log_verbose("%s: Submitting deferred buf[%u]\n",
-                            __FUNCTION__, b->cons_i);
-
-                ret = b->buffers[b->cons_i];
-                if (sync_tx_variable_length(s->stream_config.format)) {
-                    meta->actual_count =
-                        b->actual_lengths[b->cons_i] / sizeof(uint32_t);
-                }
-                b->status[b->cons_i] = SYNC_BUFFER_IN_FLIGHT;
-                b->cons_i = (b->cons_i + 1) % b->num_buffers;
-            } else {
-                log_verbose("%s: No deferred buffer available. "
-                            "Assigning submitter=FN\n", __FUNCTION__);
-
-                b->submitter = SYNC_TX_SUBMITTER_FN;
-                b->cons_i = BUFFER_MGMT_INVALID_INDEX;
-            }
-        }
-
-        MUTEX_UNLOCK(&b->lock);
-
         log_verbose("%s worker: Buffer %u emptied.\r\n",
                     worker2str(s), completed_idx);
     }
+
+    if (b->submitter == SYNC_TX_SUBMITTER_CALLBACK) {
+        assert(b->cons_i != BUFFER_MGMT_INVALID_INDEX);
+        if (b->status[b->cons_i] == SYNC_BUFFER_FULL) {
+            /* This buffer is ready to ship out ("consume") */
+            log_verbose("%s: Submitting deferred buf[%u]\n",
+                        __FUNCTION__, b->cons_i);
+
+            ret = b->buffers[b->cons_i];
+            if (sync_tx_variable_length(s->stream_config.format)) {
+                meta->actual_count =
+                    b->actual_lengths[b->cons_i] / sizeof(uint32_t);
+            }
+            b->status[b->cons_i] = SYNC_BUFFER_IN_FLIGHT;
+            b->cons_i = (b->cons_i + 1) % b->num_buffers;
+        } else {
+            log_verbose("%s: No deferred buffer available. "
+                        "Assigning submitter=FN\n", __FUNCTION__);
+
+            b->submitter = SYNC_TX_SUBMITTER_FN;
+            b->cons_i = BUFFER_MGMT_INVALID_INDEX;
+        }
+    }
+
+    MUTEX_UNLOCK(&b->lock);
 
     return ret;
 }
