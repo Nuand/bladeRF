@@ -239,6 +239,19 @@ static unsigned int pattern_case(enum data_mode mode, bladerf_format format,
         memmove(capture + 97 * bytes, capture + 96 * bytes, 31 * bytes);
     } else if (fault == 3) {
         memmove(capture + 96 * bytes, capture + 97 * bytes, 32 * bytes);
+    } else if (fault == 4) {
+        for (unsigned int i = 0; i < count; ++i) {
+            unsigned char *q = capture + i * bytes + bytes / 2;
+            memcpy(q, q + bytes, bytes / 2);
+        }
+    } else if (fault == 5) {
+        memmove(capture + bytes, capture, (count - 1) * bytes);
+        if (bytes == 2) {
+            memset(capture, 0x80, bytes);
+        } else {
+            ((int16_t *)capture)[0] = -2048;
+            ((int16_t *)capture)[1] = 2048;
+        }
     }
     rx_callback(NULL, &stream, &metadata, capture, count / 2, &rx);
     rx_callback(NULL, &stream, &metadata, capture + count / 2 * bytes,
@@ -325,8 +338,14 @@ int main(int argc, char **argv)
     for (unsigned int f = 0; f < ARRAY_SIZE(formats); ++f) {
         for (int mode = DATA_CONSTANT; mode <= DATA_RANDOM; ++mode) {
             failures += ownership_case(mode, formats[f]);
+            if (mode == DATA_COUNTING) {
+                const unsigned int wrap =
+                    formats[f] == BLADERF_FORMAT_SC8_Q7 ? 128 : 2048;
+                failures += pattern_case(mode, formats[f], wrap, 5);
+            }
             for (unsigned int o = 0; o < ARRAY_SIZE(offsets); ++o) {
-                for (unsigned int fault = 0; fault < 4; ++fault) {
+                const unsigned int faults = mode == DATA_COUNTING ? 5 : 4;
+                for (unsigned int fault = 0; fault < faults; ++fault) {
                     if (mode == DATA_CONSTANT && fault > 1) {
                         continue;
                     }
