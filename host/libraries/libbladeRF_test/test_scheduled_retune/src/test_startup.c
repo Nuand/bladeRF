@@ -78,7 +78,11 @@ static int receive(struct bladerf *dev,
         if (meta->timestamp < now) {
             return BLADERF_ERR_TIME_PAST;
         }
-        ++reads;
+        if (++reads == ITERATIONS + 1) {
+            meta->status = BLADERF_META_STATUS_OVERRUN;
+            meta->actual_count = count / 2;
+            return 0;
+        }
     }
     now                = meta->timestamp + count;
     meta->actual_count = count;
@@ -94,9 +98,14 @@ int main(void)
     struct bladerf dev           = { .board = &board };
     struct hop_params hop        = { .f = 900000000 };
     struct hop_set hops          = { .count = 1, .params = &hop };
-    int status;
+    int status, short_status;
     MUTEX_INIT(&dev.lock);
     status = run_test(&dev, BLADERF_MODULE_RX, &hops, true);
+    short_status = run_test(&dev, BLADERF_MODULE_RX, &hops, true);
     MUTEX_DESTROY(&dev.lock);
-    return status == 0 && reads == ITERATIONS ? EXIT_SUCCESS : EXIT_FAILURE;
+    if (status != 0 || short_status != BLADERF_ERR_UNEXPECTED ||
+        reads != ITERATIONS + 1) {
+        return EXIT_FAILURE;
+    }
+    return EXIT_SUCCESS;
 }
