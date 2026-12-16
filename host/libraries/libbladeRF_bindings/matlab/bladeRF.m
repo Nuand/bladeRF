@@ -693,8 +693,6 @@ classdef bladeRF < handle
 
             pmetad = libpointer('bladerf_metadata', metad);
 
-            overrun = false;
-
             [status, ~, s16, ~] = calllib('libbladeRF', 'bladerf_sync_rx', ...
                                           obj.device, ...
                                           s16, ...
@@ -704,10 +702,9 @@ classdef bladeRF < handle
 
             bladeRF.check_status('bladerf_sync_rx', status);
 
-            actual_count = pmetad.value.actual_count;
-            if actual_count ~= num_samples
-                overrun = true;
-            end
+            metad = pmetad.value;
+            actual_count = metad.actual_count;
+            overrun = actual_count ~= num_samples || bitand(metad.status, 1) ~= 0;
 
             % Deinterleve and scale to [-1.0, 1.0).
             samples = (double(s16(1:2:end)) + double(s16(2:2:end))*1j) ./ 2048.0;
