@@ -407,8 +407,10 @@ int main(int argc, char **argv)
     }
 
     if (argc == 2 && (strcmp(argv[1], "--rx-enable-retry") == 0 ||
+                      strcmp(argv[1], "--rx-x2-live") == 0 ||
                       strcmp(argv[1], "--rx-enable-frontend-retry") == 0 ||
                       strcmp(argv[1], "--mimo-frequency") == 0)) {
+        const bool live_x2 = strcmp(argv[1], "--rx-x2-live") == 0;
         frontend_retry = strcmp(argv[1], "--rx-enable-frontend-retry") == 0;
         const struct backend_fns backend = {
             .rffe_control_read = read_rffe,
@@ -477,14 +479,20 @@ int main(int argc, char **argv)
                         rx_started = false;
                         const int initial = enable(
                             &dev, BLADERF_CHANNEL_RX(0), true);
+                        bladerf_channel next = BLADERF_CHANNEL_RX(1);
+                        if (live_x2) {
+                            data.sync[BLADERF_RX].initialized = true;
+                            data.sync[BLADERF_RX].stream_config.layout = BLADERF_RX_X2;
+                            next = BLADERF_CHANNEL_RX(applied);
+                            primes = 0;
+                        }
                         backend_error = errors[i];
                         if (frontend_retry) {
                             frontend_error = errors[i];
                         } else if (backend_error != 0) {
                             backend_fail_at = step;
                         }
-                        const int first = enable(
-                            &dev, BLADERF_CHANNEL_RX(1), true);
+                        const int first = enable(&dev, next, true);
                         frontend_error = 0;
                         bool removed_ok = true;
                         if (errors[i] == BLADERF_ERR_NODEV) {
@@ -497,8 +505,7 @@ int main(int argc, char **argv)
                                 backend_changes == before && writes == commands;
                             rffe_error = 0;
                         }
-                        const int retry = enable(
-                            &dev, BLADERF_CHANNEL_RX(1), true);
+                        const int retry = enable(&dev, next, true);
                         const unsigned int recovered = backend_changes;
                         const int repeat = enable(
                             &dev, BLADERF_CHANNEL_RX(1), true);
@@ -509,6 +516,8 @@ int main(int argc, char **argv)
                         if (initial != 0 || first != errors[i] || retry != 0 ||
                             repeat != 0 || !rx_started || !channels_enabled ||
                             !removed_ok || backend_changes != recovered ||
+                            (live_x2 && errors[i] == 0 &&
+                             (recovered != 3 || primes != 1)) ||
                             (frontend_retry && recovered != 3)) {
                             fprintf(stderr, "RX enable retry: mode=%d step=%u "
                                     "applied=%d error=%d initial=%d first=%d "

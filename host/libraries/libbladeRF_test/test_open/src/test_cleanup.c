@@ -596,9 +596,22 @@ static int lane_frequency(struct bladerf *dev, bladerf_channel ch,
     return __real_rfic_host_control.select_band(dev, ch, frequency);
 }
 
+static unsigned int lane_backend_calls;
+
+static int lane_stream(struct bladerf_stream *stream, bladerf_channel_layout layout)
+{
+    MUTEX_LOCK(&stream->lock);
+    while (stream->state == STREAM_RUNNING) {
+        COND_WAIT(&stream->stream_started, &stream->lock);
+    }
+    MUTEX_UNLOCK(&stream->lock);
+    return 0;
+}
+
 static int lane_backend_enable(struct bladerf *dev, bladerf_direction dir,
                                bool enabled)
 {
+    ++lane_backend_calls;
     return 0;
 }
 #endif
@@ -1029,6 +1042,7 @@ int main(int argc, char **argv)
         be.deinit_stream = backend_fns_usb.deinit_stream;
         be.submit_stream_buffer = backend_fns_usb.submit_stream_buffer;
         be.enable_module = lane_backend_enable;
+        be.stream = lane_stream;
         unsigned int failures = 0;
         for (unsigned int dir = 0; dir < 2; ++dir) {
             for (unsigned int lane = 0; lane < 2; ++lane) {
@@ -1058,6 +1072,7 @@ int main(int argc, char **argv)
                                                4, 2048, 2, 1000) == 0);
                     bool changed = dir == BLADERF_RX || peer;
                     frequency_reads = frequency_writes = 0;
+                    lane_backend_calls = 0;
                     requested_frequency = 0;
                     frequency_error = BLADERF_ERR_IO;
                     int first = bladerf_enable_module(dev, next, true);
@@ -1081,8 +1096,11 @@ int main(int argc, char **argv)
                     }
                     frequency_error = 0;
                     int retry = bladerf_enable_module(dev, next, true);
+                    const unsigned int restarted = lane_backend_calls;
                     int repeat = bladerf_enable_module(dev, next, true);
                     passed &= retry == 0 && repeat == 0 &&
+                              restarted == 2u * (dir == BLADERF_RX) &&
+                              lane_backend_calls == restarted &&
                               frequency_reads == 2u * changed &&
                               frequency_writes == 2u * changed;
                     if (changed) {
