@@ -654,6 +654,66 @@ begin
     --
     -- Tx Sample Check
     --
+    immediate_tx_boundary : if NUM_MIMO_STREAMS = 2 and ENABLE_CHANNEL_0 /= ENABLE_CHANNEL_1
+                               and TX_TIMESTAMP_STEP = 0 generate
+        constant payload : natural := GPIF_BUF_SIZE_SS - 4;
+        signal data : std_logic_vector(63 downto 0);
+        signal samples : sample_streams_t(dac_controls'range);
+        signal data_read, data_empty, meta_read, meta_empty : std_logic;
+        signal pairs, headers, delivered : natural := 0;
+    begin
+        data <= x"0000" & std_logic_vector(to_unsigned((2*pairs+1) mod 1024, 16)) &
+                x"0000" & std_logic_vector(to_unsigned((2*pairs) mod 1024, 16));
+        data_empty <= '1' when pairs = payload else '0';
+        -- The 64-bit FIFO can present the next pair before the 128-bit header.
+        meta_empty <= '1' when headers = 2 or (headers = 1 and pairs < payload/2) else '0';
+
+        reader : entity nuand.fifo_reader
+            generic map (NUM_STREAMS => 2, FIFO_READ_THROTTLE => 0, FIFO_DATA_WIDTH => 64)
+            port map (
+                clock => tx_clock, reset => tx_reset, enable => not tx_reset,
+                usb_speed => '0', meta_en => '1', packet_en => '0',
+                eight_bit_mode_en => '0', highly_packed_mode_en => '0',
+                timestamp => tx_timestamp, fifo_usedw => (others => '0'),
+                fifo_read => data_read, fifo_empty => data_empty, fifo_data => data,
+                packet_control => open, packet_empty => open, packet_ready => '1',
+                meta_fifo_usedw => (others => '0'), meta_fifo_read => meta_read,
+                meta_fifo_empty => meta_empty, meta_fifo_data => (others => '0'),
+                in_sample_controls => dac_controls, out_samples => samples,
+                underflow_led => open, underflow_count => open,
+                underflow_duration => (others => '0'));
+
+        process(tx_clock)
+        begin
+            if rising_edge(tx_clock) then
+                if data_read = '1' then
+                    pairs <= pairs + 1;
+                end if;
+                if meta_read = '1' then
+                    headers <= headers + 1;
+                end if;
+                for i in samples'range loop
+                    if samples(i).data_v = '1' then
+                        assert dac_controls(i).enable = '1' and
+                               samples(i).data_i = delivered mod 1024
+                            report "Immediate TX sample out of order" severity failure;
+                        delivered <= delivered + 1;
+                    end if;
+                end loop;
+            end if;
+        end process;
+
+        process
+        begin
+            wait until tx_reset = '0';
+            wait for (2 * payload * DAC_REQUEST_PERIOD + 32) * (2 * TX_HALF_PERIOD);
+            assert headers = 2 and pairs = payload and delivered = 2 * payload
+                report "Immediate TX stalled after " & to_string(delivered) & " samples"
+                severity failure;
+            wait;
+        end process;
+    end generate;
+
     tx_sample_start_check_legacy : if TX_TIMESTAMP_STEP = 0 generate
     tx_sample_start_check: process
         type time_state_t is (
