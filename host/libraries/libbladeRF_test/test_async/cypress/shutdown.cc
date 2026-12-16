@@ -325,6 +325,37 @@ static int test_sync_start()
             expire, status, submitted, ep.finishes, passed ? "pass" : "fail");
         ok &= passed;
     }
+    for (unsigned int delivered = 0; delivered <= 1; ++delivered) {
+        ResetEvent(ep.submitted);
+        ep.completed_bytes = delivered ? USB_MSG_SIZE_SS : 0;
+        ep.finishes = ep.canceled = ep.premature = 0;
+        if (sync_init(&f.sync, &dev, BLADERF_TX_X1, BLADERF_FORMAT_SC16_Q11_META,
+                      4, 2048, USB_MSG_SIZE_SS, 1, 0) != 0) {
+            ok = false;
+            break;
+        }
+        struct bladerf_metadata meta = {};
+        meta.flags = BLADERF_META_FLAG_TX_BURST_START | BLADERF_META_FLAG_TX_BURST_END;
+        meta.timestamp = 1000000;
+        struct bladerf_stream *tx = f.sync.worker->stream;
+        int status = sync_tx(&f.sync, f.samples, 1, &meta, 1000);
+        bool submitted = WaitForSingleObject(ep.submitted, 200) == WAIT_OBJECT_0;
+        MUTEX_LOCK(&tx->lock);
+        tx->retiring = true;
+        int stop = submit_sync_stream(tx, BLADERF_STREAM_SHUTDOWN, NULL, 0, false);
+        if (delivered && ep.pending[0]) {
+            SetEvent(ep.pending[0]->hEvent);
+        }
+        MUTEX_UNLOCK(&tx->lock);
+        const int retired = sync_retire_tx(&f.sync, true);
+        const uint64_t expected = delivered ? 1002044 : 0;
+        printf("Late TX delivered=%u end=%llu expected=%llu\n", delivered,
+               (unsigned long long)f.sync.meta.last_burst_end,
+               (unsigned long long)expected);
+        ok &= !status && submitted && !stop && !retired && ep.finishes == 1 &&
+              ep.canceled == 1 - delivered && !ep.premature &&
+              f.sync.meta.last_burst_end == expected;
+    }
     CloseHandle(f.allow_start);
     CloseHandle(ep.submitted);
     return !ok;

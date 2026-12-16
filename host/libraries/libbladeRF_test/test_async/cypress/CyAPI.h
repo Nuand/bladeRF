@@ -41,6 +41,7 @@ struct CCyBulkEndPoint {
     HANDLE submitted;
     OVERLAPPED *pending[2];
     unsigned int finishes, canceled, premature;
+    LONG completed_bytes = 4;
     bool fail;
 
     PUCHAR BeginDataXfer(PUCHAR buf, LONG, OVERLAPPED *ov)
@@ -69,7 +70,7 @@ struct CCyBulkEndPoint {
             if (slot == ov && handle && WaitForXfer(ov, 0)) {
                 slot = NULL;
                 ++finishes;
-                len = 4;
+                len = completed_bytes;
                 return !fail;
             }
         }

@@ -2386,6 +2386,46 @@ int main(int argc, char **argv)
         return !passed;
     }
     if (argc == 2 && strcmp(argv[1], "--tx-reconfigure") == 0) {
+        const struct backend_fns functions = {
+            .init_stream = init_backend, .deinit_stream = deinit_backend,
+            .stream = stream_backend, .submit_stream_buffer = submit_backend,
+        };
+        const struct board_fns board = {
+            .get_fw_version = firmware_version, .get_capabilities = capabilities,
+        };
+        dev.backend = &functions;
+        dev.board = &board;
+        for (unsigned int delivered = 0; delivered <= 1; ++delivered) {
+            struct bladerf_sync sync = { .initialized = false };
+            const bladerf_format format = BLADERF_FORMAT_SC16_Q11_META;
+            assert(sync_init(&sync, &dev, BLADERF_TX_X1, format, 4, 2048,
+                             USB_MSG_SIZE_SS, 1, 0) == 0);
+            struct bladerf_stream *tx = sync.worker->stream;
+            uint8_t *buffer = sync.buf_mgmt.buffers[0];
+            size_t length = USB_MSG_SIZE_SS;
+            metadata_set(buffer, 1000000, 0);
+            sync.buf_mgmt.status[0] = SYNC_BUFFER_IN_FLIGHT;
+            MUTEX_LOCK(&tx->lock);
+            tx->layout = BLADERF_TX_X1;
+            tx->state = STREAM_RUNNING;
+            assert(submit_backend(tx, buffer, &length, 0, false) == 0);
+            tx->retiring = true;
+            assert(submit_backend(tx, BLADERF_STREAM_SHUTDOWN, NULL, 0, false) == 0);
+            MUTEX_UNLOCK(&tx->lock);
+            pending->status = delivered ? LIBUSB_TRANSFER_COMPLETED
+                                        : LIBUSB_TRANSFER_CANCELLED;
+            pending->actual_length = delivered ? pending->length : 0;
+            lusb_stream_cb(pending);
+            assert(tx->state == STREAM_DONE);
+            assert(sync_init(&sync, &dev, BLADERF_TX_X1, format, 4, 2048,
+                             USB_MSG_SIZE_SS, 1, 0) == 0);
+            const uint64_t expected = delivered ? 1002044 : 0;
+            printf("Late TX delivered=%u restart=%llu expected=%llu\n",
+                   delivered, (unsigned long long)sync.meta.curr_timestamp,
+                   (unsigned long long)expected);
+            failures += sync.meta.curr_timestamp != expected;
+            assert(sync_deinit(&sync) == 0);
+        }
         for (unsigned int run = 0; run < 6; ++run) {
             stream.state = STREAM_RUNNING;
             stream.layout = BLADERF_TX_X1;
