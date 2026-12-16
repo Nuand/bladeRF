@@ -192,6 +192,10 @@ int perform_format_config(struct bladerf *dev,
     }
 
     status = dev->backend->config_gpio_write(dev, gpio_val);
+    if (status == 0 && !use_timestamps &&
+        !board_data->sync[BLADERF_TX].initialized) {
+        board_data->sync[BLADERF_TX].meta.last_burst_end = 0;
+    }
     if (restart_rx && (!synchronous || status != 0)) {
         int resume = dev->backend->enable_module(dev, dir, true);
         board_data->backend_pending[dir] = resume != 0;

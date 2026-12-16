@@ -2786,6 +2786,9 @@ static int perform_format_config(struct bladerf *dev,
 
     status = dev->backend->config_gpio_write(dev, gpio_val);
     if (status == 0) {
+        if (!use_timestamps && !board_data->sync[BLADERF_TX].initialized) {
+            board_data->sync[BLADERF_TX].meta.last_burst_end = 0;
+        }
         board_data->module_format[dir] = format;
     }
 
