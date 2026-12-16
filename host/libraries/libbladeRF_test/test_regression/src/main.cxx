@@ -3088,7 +3088,8 @@ TEST_F(hil, scheduled_bursts) {
                                              &idle, 3000));
                 uint64_t start;
                 ASSERT_EQ(0, bladerf_get_timestamp(tx, BLADERF_TX, &start));
-                start += 500000;
+                constexpr uint64_t lead = 500000;
+                start += lead;
                 tx_status = 0;
                 transmitter = std::thread([this, tx, start, period, format] {
                     std::vector<int8_t> raw;
@@ -3124,9 +3125,13 @@ TEST_F(hil, scheduled_bursts) {
                         }
                     }
                 });
+                uint64_t capture_end;
+                ASSERT_EQ(0, bladerf_get_timestamp(rx, BLADERF_RX, &capture_end));
+                capture_end += lead + 10 * period;
                 std::vector<int16_t> samples;
                 uint64_t next = 0;
-                for (unsigned block = 0; block < 16; ++block) {
+                for (unsigned block = 0; block < 16 || next < capture_end; ++block) {
+                    ASSERT_LT(block, 32u);
                     bladerf_metadata meta{};
                     meta.flags = BLADERF_META_FLAG_RX_NOW;
                     const auto data = capture(receiver, 65536, &meta);
@@ -3142,6 +3147,7 @@ TEST_F(hil, scheduled_bursts) {
                 ASSERT_EQ(10u, edges.size()) << "sender=" << sender
                                              << " lane=" << lane
                                              << " mimo=" << mimo;
+                ASSERT_LT(edges.back().second, samples.size() / 4);
                 for (size_t index = 0; index < edges.size(); ++index) {
                     EXPECT_NEAR(8192, edges[index].second - edges[index].first, 16);
                     EXPECT_NEAR(index * period,
