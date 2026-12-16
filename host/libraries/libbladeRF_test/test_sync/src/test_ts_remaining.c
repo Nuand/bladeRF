@@ -37,9 +37,9 @@ static int buffer_wait(COND *condition, MUTEX *lock, unsigned int timeout_ms);
 static struct bladerf_sync *reorder_sync;
 static unsigned int reorder_runs;
 static bool reorder_shutdown;
-static bool reorder_release;
+static bool worker_release;
+static bool reorder_partial;
 static struct bladerf_sync *disconnect_sync;
-static bool disconnect_released;
 static unsigned int disconnect_runs;
 static unsigned int unexpected_submissions;
 static struct bladerf_sync *startup_sync;
@@ -130,12 +130,11 @@ static int buffer_wait(COND *condition, MUTEX *lock, unsigned int timeout_ms)
         MUTEX_LOCK(lock);
         return THREAD_TIMEOUT;
     }
-    if (disconnect_sync != NULL &&
-        condition == &disconnect_sync->buf_mgmt.buf_ready) {
-        MUTEX_LOCK(&disconnect_sync->worker->request_lock);
-        disconnect_released = true;
-        COND_SIGNAL(&disconnect_sync->worker->requests_pending);
-        MUTEX_UNLOCK(&disconnect_sync->worker->request_lock);
+    if (reorder_sync != NULL && condition == &reorder_sync->buf_mgmt.buf_ready) {
+        MUTEX_LOCK(&reorder_sync->worker->request_lock);
+        worker_release = true;
+        COND_SIGNAL(&reorder_sync->worker->requests_pending);
+        MUTEX_UNLOCK(&reorder_sync->worker->request_lock);
     }
     if (timeout_ms == 0) return pthread_cond_wait(condition, lock);
     return posix_cond_timedwait(condition, lock, timeout_ms);
@@ -167,7 +166,7 @@ int async_run_stream(struct bladerf_stream *stream, bladerf_channel_layout layou
     if (disconnect_sync != NULL) {
         ++disconnect_runs;
         MUTEX_LOCK(&sync->worker->request_lock);
-        while (!disconnect_released) {
+        while (!worker_release) {
             COND_WAIT(&sync->worker->requests_pending,
                        &sync->worker->request_lock);
         }
@@ -177,15 +176,17 @@ int async_run_stream(struct bladerf_stream *stream, bladerf_channel_layout layou
     ++reorder_runs;
     if (reorder_runs == 1) {
         MUTEX_LOCK(&sync->worker->request_lock);
-        while (!reorder_release &&
+        while (!worker_release &&
                !(sync->worker->requests & SYNC_WORKER_STOP)) {
             COND_WAIT(&sync->worker->requests_pending,
                        &sync->worker->request_lock);
         }
         MUTEX_UNLOCK(&sync->worker->request_lock);
-        rx_callback(NULL, NULL, NULL, sync->buf_mgmt.buffers[1], 512, sync);
+        const unsigned int first = reorder_partial ? 1 : 0;
+        void **buffers = sync->buf_mgmt.buffers;
+        rx_callback(NULL, NULL, NULL, buffers[first + 1], 512, sync);
         reorder_shutdown = rx_callback(NULL, NULL, NULL,
-            sync->buf_mgmt.buffers[0], 512, sync) == BLADERF_STREAM_SHUTDOWN;
+            buffers[first], 512, sync) == BLADERF_STREAM_SHUTDOWN;
         if (reorder_shutdown) return 0;
     } else {
         uint8_t *buffer = sync->buf_mgmt.buffers[0];
@@ -1056,7 +1057,7 @@ int main(int argc, char **argv)
                 }
                 worker.state = SYNC_WORKER_STATE_IDLE;
                 worker.err_code = BLADERF_ERR_NODEV;
-                disconnect_released = false;
+                worker_release = false;
                 disconnect_runs = 0;
                 disconnect_sync = &sync;
                 reorder_sync = &sync;
@@ -1094,7 +1095,7 @@ int main(int argc, char **argv)
                 if (running) {
                     if (result == BLADERF_ERR_NODEV) {
                         MUTEX_LOCK(&worker.request_lock);
-                        disconnect_released = false;
+                        worker_release = false;
                         MUTEX_UNLOCK(&worker.request_lock);
                         if (direction == 0) {
                             result = sync_rx(&sync, samples, 1, NULL, 100);
@@ -1124,7 +1125,8 @@ int main(int argc, char **argv)
         }
         return failures != 0 || unexpected_submissions != 0;
     }
-    if (argc == 2 && strcmp(argv[1], "--rx-reorder") == 0) {
+    reorder_partial = argc == 2 && strcmp(argv[1], "--rx-reorder-partial") == 0;
+    if (reorder_partial || (argc == 2 && strcmp(argv[1], "--rx-reorder") == 0)) {
         uint8_t storage[4][2048] = { { 0 } };
         void *buffers[] = {storage[0], storage[1], storage[2], storage[3]};
         sync_buffer_status states[4] = { SYNC_BUFFER_EMPTY };
@@ -1134,7 +1136,7 @@ int main(int argc, char **argv)
         struct bladerf_stream stream = { .state = STREAM_IDLE };
         struct sync_worker worker = { .stream = &stream };
         struct bladerf_metadata meta = { .flags = BLADERF_META_FLAG_RX_NOW };
-        int16_t output[2];
+        int16_t output[2 * 512];
         alarm(5);
         MUTEX_INIT(&stream.lock);
         MUTEX_INIT(&sync.lock);
@@ -1166,17 +1168,27 @@ int main(int argc, char **argv)
             status = sync_worker_wait_for_state(&worker,
                                                 SYNC_WORKER_STATE_IDLE, 1000);
             if (status == 0) status = sync_prime_stream(&sync, 1000);
-            MUTEX_LOCK(&worker.request_lock);
-            reorder_release = true;
-            COND_SIGNAL(&worker.requests_pending);
-            MUTEX_UNLOCK(&worker.request_lock);
+            if (status == 0 && reorder_partial) {
+                const unsigned int count = sync.meta.samples_per_msg;
+                metadata_set(storage[0], 1000, 0);
+                storage[0][METADATA_HEADER_SIZE] = 24;
+                rx_callback(NULL, NULL, NULL, buffers[0], 512, &sync);
+                status = sync_rx(&sync, output, count + 1, &meta, 500);
+                printf("prefix count=%u time=%llu flags=%x\n", meta.actual_count,
+                       (unsigned long long)meta.timestamp, meta.status);
+                if (meta.actual_count != count || meta.timestamp != 1000 ||
+                    meta.status != BLADERF_META_STATUS_OVERRUN || output[0] != 24) {
+                    status = BLADERF_ERR_UNEXPECTED;
+                }
+            }
             if (status == 0) status = sync_rx(&sync, output, 1, &meta, 500);
             sync_worker_submit_request(&worker, SYNC_WORKER_STOP);
             THREAD_JOIN(worker.thread, NULL);
         }
+        const unsigned int expected = reorder_partial ? 0 : BLADERF_META_STATUS_OVERRUN;
         const bool passed = status == 0 && reorder_shutdown &&
             reorder_runs == 2 && output[0] == 42 && meta.actual_count == 1 &&
-            meta.timestamp == 2000 && meta.status == BLADERF_META_STATUS_OVERRUN;
+            meta.timestamp == 2000 && meta.status == expected;
         printf("status=%d shutdown=%u runs=%u count=%u flags=%x\n",
                status, reorder_shutdown, reorder_runs, meta.actual_count,
                meta.status);
