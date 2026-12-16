@@ -1,5 +1,14 @@
 cmake_minimum_required(VERSION 3.10...3.27)
 
+add_library(test_rx_crossover STATIC common/src/test_rx_crossover.c)
+target_include_directories(test_rx_crossover PRIVATE
+    common/include ${libbladeRF_SOURCE_DIR}/src ${libbladeRF_SOURCE_DIR}/include
+    ${BLADERF_HOST_COMMON_INCLUDE_DIRS} ${BLADERF_FPGA_COMMON_INCLUDE_DIR})
+target_link_libraries(test_rx_crossover PUBLIC libbladerf_shared)
+if(BUILD_AD936X)
+    target_compile_definitions(test_rx_crossover PRIVATE BUILD_AD936X)
+endif()
+
 add_subdirectory(test_async)
 add_subdirectory(test_bootloader_recovery)
 add_subdirectory(test_c)

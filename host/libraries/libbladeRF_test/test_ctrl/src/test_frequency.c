@@ -30,6 +30,7 @@ DECLARE_TEST_CASE(frequency);
 
 static failure_count check_rx_band_boundary(struct bladerf *dev,
                                             bladerf_channel ch,
+                                            bladerf_frequency max,
                                             bool module_enabled,
                                             bool quiet)
 {
@@ -69,6 +70,9 @@ static failure_count check_rx_band_boundary(struct bladerf *dev,
     }
 
     for (i = 0; i < ARRAY_SIZE(cases); ++i) {
+        if (cases[i].frequency > max) {
+            continue;
+        }
         status = bladerf_set_frequency(dev, ch, cases[i].frequency);
         if (status == 0) {
             status = bladerf_get_rf_switch_config(dev, &config);
@@ -246,11 +250,6 @@ failure_count test_frequency(struct bladerf *dev,
 
             PRINT("%s: Testing %s...\n", __FUNCTION__, direction2str(dir));
 
-            if (dir == BLADERF_RX) {
-                failures += check_rx_band_boundary(dev, ch, p->module_enabled,
-                                                   quiet);
-            }
-
             status = bladerf_get_frequency_range(dev, ch, &range);
             if (status < 0) {
                 PR_ERROR("Failed to get %s frequency range: %s\n",
@@ -260,6 +259,11 @@ failure_count test_frequency(struct bladerf *dev,
 
             min = (bladerf_frequency)(range->min * range->scale);
             max = (bladerf_frequency)(range->max * range->scale);
+
+            if (dir == BLADERF_RX) {
+                failures += check_rx_band_boundary(dev, ch, max,
+                                                   p->module_enabled, quiet);
+            }
 
             PRINT("%s: %s range: %" BLADERF_PRIuFREQ " to %" BLADERF_PRIuFREQ
                   "\n",

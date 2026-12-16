@@ -992,8 +992,12 @@ TEST_F(hil, calibrated_rx_switchover)
         check(2700000000ULL <= crossover);
         ASSERT_EQ(0, bladerf_set_frequency(device, ch, crossover));
         check(true);
-        ASSERT_EQ(0, bladerf_set_frequency(device, ch, crossover + 1));
-        check(false);
+        const bladerf_range *range;
+        ASSERT_EQ(0, bladerf_get_frequency_range(device, ch, &range));
+        if (crossover < static_cast<bladerf_frequency>(range->max * range->scale)) {
+            ASSERT_EQ(0, bladerf_set_frequency(device, ch, crossover + 1));
+            check(false);
+        }
         ASSERT_EQ(0, bladerf_set_frequency(device, ch, 2700000000ULL));
         ASSERT_EQ(0, bladerf_load_gain_calibration(
                          device, BLADERF_CHANNEL_RX(1), rx.string().c_str()));

@@ -32,7 +32,7 @@ if(BUILD_AD936X AND UNIX AND NOT APPLE)
         ${libbladeRF_SOURCE_DIR}/src ${libbladeRF_BINARY_DIR}/src
         ${BLADERF_FW_COMMON_INCLUDE_DIR} ${BLADERF_FPGA_COMMON_INCLUDE_DIR})
     target_compile_definitions(libbladeRF_test_rx_switchover PRIVATE LOGGING_ENABLED=1)
-    target_link_libraries(libbladeRF_test_rx_switchover libbladerf_shared)
+    target_link_libraries(libbladeRF_test_rx_switchover test_rx_crossover)
     add_dependencies(libbladeRF_test_rx_switchover ad936x)
     target_compile_options(libbladeRF_test_rx_switchover PRIVATE
         -ffunction-sections -fdata-sections)
@@ -68,7 +68,7 @@ add_executable(libbladeRF_test_ctrl ${SRC})
 target_include_directories(libbladeRF_test_ctrl PRIVATE ${libbladeRF_SOURCE_DIR}/src)
 target_compile_definitions(libbladeRF_test_ctrl PRIVATE
     BLADERF_TEST_STREAM_COUNTERS)
-target_link_libraries(libbladeRF_test_ctrl ${LIBS})
+target_link_libraries(libbladeRF_test_ctrl test_rx_crossover ${LIBS})
 
 if(UNIX)
     add_executable(libbladeRF_test_config_lock src/test_config_lock.c

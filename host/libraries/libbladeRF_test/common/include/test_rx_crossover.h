@@ -25,29 +25,16 @@
 #ifndef TEST_RX_CROSSOVER_H_
 #define TEST_RX_CROSSOVER_H_
 
-#include "board/board.h"
+#include <libbladeRF.h>
 
-static inline int test_rx_crossover(struct bladerf *dev,
-                                    bladerf_frequency *crossover)
-{
-    bladerf_tuning_mode mode;
-    uint32_t modes;
-    int status = bladerf_get_tuning_mode(dev, &mode);
+#ifdef __cplusplus
+extern "C" {
+#endif
 
-    if (status != 0) {
-        return status;
-    }
-    *crossover = 2538000000ULL;
-    if (mode == BLADERF_TUNING_MODE_FPGA) {
-        MUTEX_LOCK(&dev->lock);
-        status = dev->backend->get_tuning_modes(dev, &modes);
-        MUTEX_UNLOCK(&dev->lock);
-        if (status == BLADERF_ERR_UNSUPPORTED) {
-            *crossover = 3000000000ULL;
-            return 0;
-        }
-    }
-    return status;
+int test_rx_crossover(struct bladerf *dev, bladerf_frequency *crossover);
+
+#ifdef __cplusplus
 }
+#endif
 
 #endif
