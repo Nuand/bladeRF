@@ -54,16 +54,24 @@ function ptr = libpointer(~, value = [])
 end
 
 function varargout = calllib(~, name, varargin)
-    global calls
+    global calls reject_enable
     calls{end+1} = [{name}, varargin(2:end)];
     varargout = num2cell(zeros(1, nargout));
     switch name
+        case 'bladerf_enable_module'
+            if reject_enable && varargin{3}
+                varargout{1} = -3;
+            end
+        case 'bladerf_strerror'
+            varargout{1} = 'Invalid parameter';
         case 'bladerf_is_fpga_configured'
             varargout{1} = 1;
         case 'bladerf_get_devinfo'
             varargout{3} = struct('serial', '', 'backend', 'BLADERF_BACKEND_LIBUSB');
         case 'bladerf_get_fpga_size'
             varargout{3} = 'BLADERF_FPGA_A9';
+        case 'bladerf_get_gain_mode'
+            varargout{3} = 'BLADERF_GAIN_MGC';
         case 'bladerf_device_speed'
             varargout{1} = 'BLADERF_DEVICE_SPEED_SUPER';
     end
@@ -77,8 +85,9 @@ assert([fmt.BLADERF_FORMAT_SC16_Q11; fmt.BLADERF_FORMAT_SC16_Q11_PACKED;
         fmt.BLADERF_FORMAT_SC16_Q11_META; fmt.BLADERF_FORMAT_PACKET_META;
         fmt.BLADERF_FORMAT_SC8_Q7; fmt.BLADERF_FORMAT_SC8_Q7_META], expected);
 
-global calls
+global calls reject_enable
 calls = {};
+reject_enable = false;
 b = bladeRF();
 b.tx.start();
 b.transmit([1; 1i], 2, 0, true, true);
@@ -89,4 +98,42 @@ assert(calls{end}{4}.value.flags, 1);
 b.transmit(0, 0, 8200, false, true);
 assert(calls{end}{4}.value.flags, 10);
 b.tx.stop();
+
+for port = [2, 1]
+    b.tx.channel = sprintf('TX%d', port);
+    b.rx.channel = sprintf('RX%d', port);
+    tx = 2 * port - 1;
+    rx = tx - 1;
+    b.tx.gain = -10;
+    assert(calls{end}, {'bladerf_set_gain', tx, -10});
+    gain = b.tx.gain;
+    assert(calls{end}(1:2), {'bladerf_get_gain', tx});
+    b.rx.agc = 'manual';
+    assert(calls{end}, {'bladerf_set_gain_mode', rx, 'BLADERF_GAIN_MGC'});
+    assert(b.rx.agc, 'manual');
+    assert(calls{end}(1:2), {'bladerf_get_gain_mode', rx});
+    b.rx.gain = 20;
+    assert(calls{end}, {'bladerf_set_gain', rx, 20});
+    gain = b.rx.gain;
+    assert(calls{end}(1:2), {'bladerf_get_gain', rx});
+end
+
+b.rx.start();
+b.rx.channel = 'RX2';
+assert(calls{end-2}, {'bladerf_enable_module', 0, false});
+assert(calls{end-1}(1:3), {'bladerf_sync_config', 0, 'BLADERF_FORMAT_SC16_Q11_META'});
+assert(calls{end}, {'bladerf_enable_module', 2, true});
+b.rx.agc = 'manual';
+assert(calls{end}, {'bladerf_set_gain_mode', 2, 'BLADERF_GAIN_MGC'});
+
+reject_enable = true;
+fail("b.rx.channel = 'RX1'", 'bladerf_enable_module');
+assert(~b.rx.running);
+b.rx.config.timeout_ms = 200;
+reject_enable = false;
+b.rx.start();
+assert(calls{end}, {'bladerf_enable_module', 0, true});
+b.rx.stop();
+fail("b.rx.channel = 'TX2'", 'Invalid RX channel');
+fail("b.tx.channel = 'RX2'", 'Invalid TX channel');
 delete(b);
