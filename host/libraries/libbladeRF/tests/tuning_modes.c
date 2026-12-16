@@ -877,6 +877,18 @@ static void test_scheduled_tx(struct bladerf *dev,
         passed &= status == expected && sync->initialized == (expected == 0);
         if (mode == delivered) {
             passed &= tx_completions == 1;
+            meta.timestamp = 1000001;
+            const int overlap = bladerf_sync_tx(dev, samples, 1, &meta, 1000);
+            fprintf(stderr, "Delivered open TX overlap %d expected %d\n",
+                    overlap, BLADERF_ERR_TIME_PAST);
+            REQUIRE(overlap == BLADERF_ERR_TIME_PAST);
+            /* Two messages reached USB. The last eight samples did not. */
+            meta.timestamp = 1000000 + 2 * 2044;
+            REQUIRE(bladerf_sync_tx(dev, samples, 1, &meta, 1000) == 0);
+            REQUIRE(sync_deinit(sync) == 0);
+        } else if (mode == future) {
+            REQUIRE(tx_completions == 0);
+            REQUIRE(bladerf_sync_tx(dev, samples, 1, &meta, 1000) == 0);
         }
         tx_stalled          = false;
         tx_completion_error = 0;
