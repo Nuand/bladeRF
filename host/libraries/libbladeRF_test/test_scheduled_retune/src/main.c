@@ -180,6 +180,13 @@ int run_test(struct bladerf *dev, bladerf_module module,
                 goto out;
             }
 
+            if (meta.actual_count != NUM_SAMPLES) {
+                fprintf(stderr, "Short RX @ iteration %u: %u of %d samples\n",
+                        i + 1, meta.actual_count, NUM_SAMPLES);
+                status = BLADERF_ERR_UNEXPECTED;
+                goto out;
+            }
+
             n_written = fwrite(samples, 2 * sizeof(int16_t), NUM_SAMPLES, out);
             if (n_written != NUM_SAMPLES) {
                 fprintf(stderr, "File write of samples failed.\n");
