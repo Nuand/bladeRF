@@ -1327,6 +1327,28 @@ int main(int argc, char **argv)
                         ++failures;
                     }
                 }
+                if (!hardware && !seek) {
+                    sync.stream_config.format = BLADERF_FORMAT_SC16_Q11;
+                    if (bytes == 2) {
+                        sync.stream_config.format = BLADERF_FORMAT_SC8_Q7;
+                    }
+                    sync.state = SYNC_STATE_USING_BUFFER;
+                    sync.buf_mgmt.overrun_pending = true;
+                    for (unsigned int read = 0; read < 2; ++read) {
+                        const int status = sync_rx(&sync, output, channels,
+                                                   &meta, 100);
+                        const uint32_t expected =
+                            read == 0 ? BLADERF_META_STATUS_OVERRUN : 0;
+                        if (status || meta.actual_count != channels ||
+                            meta.status != expected) {
+                            fprintf(stderr, "Plain X%u bytes=%zu read=%u: "
+                                    "status=%d flags=%x count=%u\n", channels,
+                                    bytes, read, status, meta.status,
+                                    meta.actual_count);
+                            ++failures;
+                        }
+                    }
+                }
                 MUTEX_DESTROY(&worker.request_lock);
                 MUTEX_DESTROY(&sync.buf_mgmt.lock);
                 MUTEX_DESTROY(&sync.lock);
