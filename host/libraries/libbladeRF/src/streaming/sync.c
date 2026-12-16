@@ -858,7 +858,7 @@ int sync_rx(struct bladerf_sync *s, void *samples, unsigned num_samples,
                 /* When the RX stream starts up, it will submit the first T
                  * transfers, so the consumer index must be reset to 0 */
                 b->cons_i = 0;
-                s->meta.have_timestamp = false;
+                s->meta.have_timestamp = copied_data;
                 MUTEX_UNLOCK(&b->lock);
                 log_debug("%s: Reset buf_mgmt consumer index\n", __FUNCTION__);
                 s->state = SYNC_STATE_START_WORKER;
