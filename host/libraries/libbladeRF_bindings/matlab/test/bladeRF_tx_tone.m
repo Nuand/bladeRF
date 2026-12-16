@@ -74,23 +74,24 @@ disp(dev.tx.config)
 % end of it.
 dev.tx.start();
 
+duration_ms = ceil(1000 * num_seconds);
 switch tx_mode
     %% Send samples as a single burst
     case 'single burst'
-    dev.transmit(sig, 2 * num_seconds, 0, true, true);
+    dev.transmit(sig, 2 * duration_ms, 0, true, true);
 
 
     %% Send samples 3 times, but as a single burst split across 3 calls
     case 'split burst'
     end_i = round(10 * dev.tx.config.buffer_size);
-    dev.transmit(sig(1:end_i), num_seconds, 0, true, false);
+    dev.transmit(sig(1:end_i), duration_ms, 0, true, false);
 
     start_i = end_i + 1;
     end_i = round(length(sig) * 2 / 3);
-    dev.transmit(sig(start_i:end_i), num_seconds, 0, false, false);
+    dev.transmit(sig(start_i:end_i), duration_ms, 0, false, false);
 
     start_i = end_i + 1;
-    dev.transmit(sig(start_i:end), num_seconds, 0, false, true);
+    dev.transmit(sig(start_i:end), duration_ms, 0, false, true);
 
     %% Send samples via a stream-like use case.
     case 'stream'
