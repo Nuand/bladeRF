@@ -287,8 +287,9 @@ begin
                           -- through META_LOAD and META_WAIT after this.
                           meta_future.state <= META_LOAD;
                           if NUM_STREAMS = 2 and
-                             meta_current.meta_p_time_r > timestamp and
-                             meta_current.meta_p_time_r /= META_NOW then
+                             (meta_current.meta_fifo_empty = '1' or
+                              (meta_current.meta_p_time_r > timestamp and
+                               meta_current.meta_p_time_r /= META_NOW)) then
                               meta_future.meta_time_go <= '0';
                           end if;
                       end if;
