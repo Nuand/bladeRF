@@ -901,6 +901,10 @@ static void test_scheduled_tx(struct bladerf *dev,
     tx_completions = 0;
     REQUIRE(bladerf_sync_tx(dev, samples, 1, &burst, 1000) == 0);
     for (unsigned int i = 0; i < 2; ++i) {
+        if (i == 1) {
+            REQUIRE(bladerf_sync_config(dev, BLADERF_TX_X2, format, 8, 2048, 1,
+                                        1000) == 0);
+        }
         REQUIRE(bladerf_sync_config(dev, BLADERF_TX_X1, format, 8, 2048, 1,
                                     1000) == 0);
         REQUIRE(tx_completions == 1);
