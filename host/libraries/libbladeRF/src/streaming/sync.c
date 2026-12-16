@@ -697,13 +697,6 @@ static inline void advance_rx_buffer(struct buffer_mgmt *b)
     b->cons_i = (b->cons_i + 1) % b->num_buffers;
 }
 
-static inline unsigned int timestamp_to_msg(struct bladerf_sync *s, uint64_t t)
-{
-    uint64_t m =  t / s->meta.samples_per_msg;
-    assert(m <= UINT_MAX);
-    return (unsigned int) m;
-}
-
 static int lock_sync_call(struct bladerf_sync *sync,
                           struct timespec *deadline,
                           unsigned int timeout_ms)
@@ -1073,6 +1066,7 @@ int sync_rx(struct bladerf_sync *s, void *samples, unsigned num_samples,
                                       (unsigned long long)user_meta->timestamp);
 
                             status = BLADERF_ERR_TIME_PAST;
+                            break;
                         } else if ((user_meta->flags & BLADERF_META_FLAG_RX_NOW) ||
                                    target_timestamp == s->meta.curr_timestamp) {
 
@@ -1113,63 +1107,29 @@ int sync_rx(struct bladerf_sync *s, void *samples, unsigned num_samples,
 
                             log_verbose("After copying samples, t=%llu\n",
                                         (unsigned long long)s->meta.curr_timestamp);
-
-                            if (left_in_msg(s) == 0) {
-                                assert(s->meta.curr_msg_off == s->meta.samples_per_msg);
-
-                                s->meta.state = SYNC_META_STATE_HEADER;
-                                s->meta.msg_num++;
-
-                                if (s->meta.msg_num >= s->meta.msg_per_buf) {
-                                    assert(s->meta.msg_num == s->meta.msg_per_buf);
-                                    advance_rx_buffer(b);
-                                    s->meta.msg_num = 0;
-                                    s->state = SYNC_STATE_WAIT_FOR_BUFFER;
-                                }
-                            }
-
                         } else {
-                            const uint64_t time_delta = target_timestamp - s->meta.curr_timestamp;
-                            uint64_t samples_left = time_delta * s->meta.samples_per_ts;
-                            uint64_t left_in_buffer =
-                                (uint64_t) s->meta.samples_per_msg *
-                                    (s->meta.msg_per_buf - s->meta.msg_num);
+                            const unsigned int remaining = ts_remaining(s);
+                            uint64_t ticks =
+                                target_timestamp - s->meta.curr_timestamp;
+                            if (ticks > remaining) {
+                                ticks = remaining;
+                            }
+                            s->meta.curr_msg_off +=
+                                (size_t)ticks * s->meta.samples_per_ts;
+                            s->meta.curr_timestamp += ticks;
+                        }
 
-                            /* Account for current position in buffer */
-                            left_in_buffer -= s->meta.curr_msg_off;
+                        if (left_in_msg(s) == 0) {
+                            assert(s->meta.curr_msg_off == s->meta.samples_per_msg);
 
-                            if (samples_left >= left_in_buffer) {
-                                /* Discard the remainder of this buffer */
-                                s->meta.curr_timestamp +=
-                                    left_in_buffer / s->meta.samples_per_ts;
+                            s->meta.state = SYNC_META_STATE_HEADER;
+                            s->meta.msg_num++;
+
+                            if (s->meta.msg_num >= s->meta.msg_per_buf) {
+                                assert(s->meta.msg_num == s->meta.msg_per_buf);
                                 advance_rx_buffer(b);
+                                s->meta.msg_num = 0;
                                 s->state = SYNC_STATE_WAIT_FOR_BUFFER;
-                                s->meta.state = SYNC_META_STATE_HEADER;
-
-                                log_verbose("%s: Discarding rest of buffer.\n",
-                                            __FUNCTION__);
-
-                            } else if (time_delta <= ts_remaining(s)) {
-                                /* Fast forward within the current message */
-                                assert(time_delta <= SIZE_MAX);
-
-                                s->meta.curr_msg_off += (size_t)samples_left;
-                                s->meta.curr_timestamp += time_delta;
-
-                                log_verbose("%s: Seeking within message (t=%llu)\n",
-                                            __FUNCTION__,
-                                            s->meta.curr_timestamp);
-                            } else {
-                                const unsigned int messages = timestamp_to_msg(
-                                    s, samples_left + s->meta.curr_msg_off);
-                                s->meta.state = SYNC_META_STATE_HEADER;
-                                s->meta.msg_num += messages;
-                                s->meta.curr_timestamp = s->meta.msg_timestamp +
-                                    (uint64_t)messages *
-                                    s->meta.samples_per_msg / s->meta.samples_per_ts;
-
-                                log_verbose("%s: Seeking to message %u.\n",
-                                            __FUNCTION__, s->meta.msg_num);
                             }
                         }
                         break;
