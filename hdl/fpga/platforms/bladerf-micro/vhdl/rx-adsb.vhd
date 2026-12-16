@@ -151,6 +151,10 @@ begin
     sample_fifo.aclr   <= sample_fifo_raclr;
     sample_fifo.wclock <= rx_clock;
     U_rx_sample_fifo : entity work.adsbfifo
+        generic map (
+            LPM_NUMWORDS       => ADSB_FIFO_LENGTH,
+            ADD_USEDW_MSB_BIT  => "OFF"
+        )
         port map (
             aclr                => sample_fifo.aclr,
 
