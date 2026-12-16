@@ -231,9 +231,10 @@ int sync_init(struct bladerf_sync *sync,
 
     if ((layout & BLADERF_DIRECTION_MASK) == BLADERF_TX) {
         const bool same_format = sync->initialized &&
-                                 sync->stream_config.format == format &&
+                                 sync->stream_config.format == format;
+        const bool same_stream = same_format &&
                                  sync->stream_config.layout == layout;
-        status                 = sync_retire_tx(sync, same_format);
+        status = sync_retire_tx(sync, same_stream);
         if (status != 0) {
             return status;
         }
