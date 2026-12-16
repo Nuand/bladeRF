@@ -1402,7 +1402,7 @@ static int lusb_stream(void *driver, struct bladerf_stream *stream,
     stream_data->initial_submissions = true;
     stream_data->startup_pending = false;
     for (i = 0; i < stream_data->num_transfers; i++) {
-        if (stream->state != STREAM_RUNNING) {
+        if (stream->state != STREAM_RUNNING || stream_data->num_avail == 0) {
             break;
         }
         if ((layout & BLADERF_DIRECTION_MASK) == BLADERF_TX) {
