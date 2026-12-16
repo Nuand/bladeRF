@@ -105,6 +105,7 @@ struct bladerf1_board_data {
 
     /* Synchronous interface handles */
     struct bladerf_sync sync[NUM_MODULES];
+    MUTEX sync_admission[NUM_MODULES];
 };
 
 #define _CHECK_BOARD_STATE(_state, _locked) \
@@ -835,6 +836,11 @@ static int bladerf1_open(struct bladerf *dev, struct bladerf_devinfo *devinfo)
         return BLADERF_ERR_MEM;
     }
     dev->board_data = board_data;
+    for (size_t i = 0; i < ARRAY_SIZE(board_data->sync); ++i) {
+        MUTEX_INIT(&board_data->sync_admission[i]);
+        board_data->sync[i].admission = &board_data->sync_admission[i];
+        COND_INIT(&board_data->sync[i].drained);
+    }
 
     /* Allocate flash architecture */
     dev->flash_arch = calloc(1, sizeof(struct bladerf_flash_arch));
@@ -1210,6 +1216,17 @@ static void bladerf1_close(struct bladerf *dev)
 
         dc_cal_tbl_free(&board_data->cal.dc_rx);
         dc_cal_tbl_free(&board_data->cal.dc_tx);
+
+        for (size_t i = 0; i < ARRAY_SIZE(board_data->sync); ++i) {
+            struct bladerf_sync *sync = &board_data->sync[i];
+            MUTEX_LOCK(sync->admission);
+            while (sync->waiting_calls) {
+                COND_WAIT(&sync->drained, sync->admission);
+            }
+            MUTEX_UNLOCK(sync->admission);
+            COND_DESTROY(&sync->drained);
+            MUTEX_DESTROY(sync->admission);
+        }
 
         free(board_data);
         board_data = NULL;
@@ -2888,6 +2905,7 @@ static int bladerf1_sync_config(struct bladerf *dev, bladerf_channel_layout layo
         return status;
     }
 
+    sync_config_changing(&board_data->sync[dir], true);
     status = perform_format_config(dev, dir, format, dir == BLADERF_TX);
     if (status == 0) {
         status = sync_init(&board_data->sync[dir], dev, layout,
@@ -2899,6 +2917,7 @@ static int bladerf1_sync_config(struct bladerf *dev, bladerf_channel_layout layo
         }
     }
 
+    sync_config_changing(&board_data->sync[dir], false);
     return status;
 }
 
@@ -2909,16 +2928,8 @@ static int bladerf1_sync_tx(struct bladerf *dev,
                             unsigned int timeout_ms)
 {
     struct bladerf1_board_data *board_data = dev->board_data;
-    int status;
-
-    if (!board_data->sync[BLADERF_TX].initialized) {
-        return BLADERF_ERR_INVAL;
-    }
-
-    status = sync_tx(&board_data->sync[BLADERF_TX], samples, num_samples,
-                     metadata, timeout_ms);
-
-    return status;
+    return sync_tx(&board_data->sync[BLADERF_TX], samples, num_samples,
+                   metadata, timeout_ms);
 }
 
 static int bladerf1_sync_rx(struct bladerf *dev,
@@ -2928,16 +2939,8 @@ static int bladerf1_sync_rx(struct bladerf *dev,
                             unsigned int timeout_ms)
 {
     struct bladerf1_board_data *board_data = dev->board_data;
-    int status;
-
-    if (!board_data->sync[BLADERF_RX].initialized) {
-        return BLADERF_ERR_INVAL;
-    }
-
-    status = sync_rx(&board_data->sync[BLADERF_RX], samples, num_samples,
-                     metadata, timeout_ms);
-
-    return status;
+    return sync_rx(&board_data->sync[BLADERF_RX], samples, num_samples,
+                   metadata, timeout_ms);
 }
 
 static int bladerf1_get_timestamp(struct bladerf *dev,

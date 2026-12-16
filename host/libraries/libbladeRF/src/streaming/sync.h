@@ -240,6 +240,26 @@ struct bladerf_sync {
     struct sync_meta meta;
 };
 
+static inline void sync_config_changing(struct bladerf_sync *sync,
+                                        bool changing)
+{
+    if (sync->admission != NULL) {
+        MUTEX_LOCK(sync->admission);
+        if (changing) {
+            sync->config_state = SYNC_CONFIG_CHANGING;
+        } else {
+            if (sync->config_state == SYNC_CONFIG_RETIRED) {
+                ++sync->generation;
+            }
+            sync->config_state = SYNC_CONFIG_IDLE;
+            if (sync->waiting_calls) {
+                COND_BROADCAST(&sync->drained);
+            }
+        }
+        MUTEX_UNLOCK(sync->admission);
+    }
+}
+
 /* A rate reservation keeps new calls out if the device lock is released.
  * Clock changes can proceed before a trigger. Topology changes must drain. */
 static inline int sync_wait_for_rate_control(struct bladerf_sync *sync,

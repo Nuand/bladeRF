@@ -824,25 +824,6 @@ static int bladerf2_get_fw_version(struct bladerf *dev,
 /******************************************************************************/
 
 /* Device controls serialize configuration changes with dev->lock. */
-static void sync_config_changing(struct bladerf_sync *sync, bool changing)
-{
-    if (sync->admission != NULL) {
-        MUTEX_LOCK(sync->admission);
-        if (changing) {
-            sync->config_state = SYNC_CONFIG_CHANGING;
-        } else {
-            if (sync->config_state == SYNC_CONFIG_RETIRED) {
-                ++sync->generation;
-            }
-            sync->config_state = SYNC_CONFIG_IDLE;
-            if (sync->waiting_calls) {
-                COND_BROADCAST(&sync->drained);
-            }
-        }
-        MUTEX_UNLOCK(sync->admission);
-    }
-}
-
 static int bladerf2_enable_module(struct bladerf *dev,
                                   bladerf_channel ch,
                                   bool enable)
