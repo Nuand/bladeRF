@@ -321,7 +321,7 @@ static int _rfic_host_enable_module(struct bladerf *dev,
      * If we are disabling an nth channel, where n > 1:
      *  Channel:    Teardown SPDT, MIMO, TX Mute
      *  Direction:  no change
-     *  Backend:    no change
+     *  Backend:    Clear for synchronous RX
      */
 
     /* Read RFFE control register */
@@ -401,8 +401,8 @@ static int _rfic_host_enable_module(struct bladerf *dev,
         perform_format_deconfig(dev, dir);
     }
 
-    /* Reset FIFO if we are enabling an additional RX channel */
-    backend_clear = enable && dir == BLADERF_RX && !dir_pending && reg != reg_old;
+    backend_clear = dir == BLADERF_RX && dir_enable && !dir_pending &&
+                    reg != reg_old && (enable || board_data->sync[dir].initialized);
     backend_clear |= dir_enable && board_data->backend_pending[dir];
 
     if (dir_pending || backend_clear) {

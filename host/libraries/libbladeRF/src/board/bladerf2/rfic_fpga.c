@@ -390,7 +390,8 @@ static int _rfic_fpga_enable_module(struct bladerf *dev,
         dir_enable = ch_enable;
     }
     dir_pending = dir_enabled != dir_enable;
-    be_toggle   = dir == BLADERF_RX && ch_enable && ch_pending && !dir_pending;
+    be_toggle   = dir == BLADERF_RX && dir_enable && !dir_pending && ch_pending &&
+                  (ch_enable || board_data->sync[dir].initialized);
     be_toggle |= dir_enable && board_data->backend_pending[dir];
     be_setup    = be_toggle || (dir_pending && dir_enable);
     be_teardown = be_toggle || (!dir_enable &&
