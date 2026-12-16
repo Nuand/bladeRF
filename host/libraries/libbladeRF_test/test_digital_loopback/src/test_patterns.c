@@ -213,7 +213,7 @@ static unsigned int pattern_case(enum data_mode mode, bladerf_format format,
     uint64_t initial_random = rx.rand_state;
     void *empty_result = rx_callback(NULL, &stream, &metadata, capture, 0, &rx);
     bool empty_valid = empty_result == capture && !rx.aligned &&
-        rx.rand_state == initial_random && rx.i_count == 0 && rx.q_count == 0 &&
+        rx.rand_state == initial_random && rx.i_count == 0 &&
         good_count == 0 && bad_count == 0 && !do_shutdown;
     tx_callback(NULL, &stream, &metadata, NULL, offset + count + 1, &tx);
     bool generated_valid = true;

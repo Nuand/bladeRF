@@ -62,7 +62,7 @@ struct rx_buffer_state {
     unsigned int idx;
     unsigned int num;
     uint64_t rand_state;
-    int16_t i_count, q_count;
+    int16_t i_count;
     enum data_mode mode;
     enum loopback_mode lb_mode;
     size_t max_count;
@@ -368,10 +368,8 @@ void *rx_callback(struct bladerf *dev,
         if (state->mode == DATA_COUNTING) {
             if (stream->format == BLADERF_FORMAT_SC8_Q7) {
                 state->i_count = ((int8_t *)buf)[0];
-                state->q_count = ((int8_t *)buf)[1];
             } else {
                 state->i_count = (int16_t)buf[0];
-                state->q_count = (int16_t)buf[1];
             }
         } else if (state->mode == DATA_RANDOM) {
             if (num_samples < skip_by / 2 + 1) {
@@ -441,30 +439,26 @@ void *rx_callback(struct bladerf *dev,
                 break;
 
             case DATA_COUNTING:
-                expected_i = state->i_count++;
-                expected_q = state->q_count--;
-
-                if (check_rx(buf, i, expected_i, expected_q, stream->format)) {
+                if (state->i_count >= -sample_max &&
+                    state->i_count <= sample_max &&
+                    check_rx(buf, i, state->i_count, -state->i_count,
+                             stream->format)) {
                     ++good_count;
                 } else {
                     match = false;
                     ++bad_count;
 
-                    // resync...
                     if (stream->format == BLADERF_FORMAT_SC8_Q7) {
-                        state->i_count = ((int8_t *)buf)[i] + 1;
-                        state->q_count = ((int8_t *)buf)[i + 1] - 1;
+                        state->i_count = ((int8_t *)buf)[i];
                     } else {
-                        state->i_count = (int16_t)buf[i] + 1;
-                        state->q_count = (int16_t)buf[i + 1] - 1;
+                        state->i_count = (int16_t)buf[i];
                     }
                 }
 
-                if (state->i_count > sample_max) {
+                if (state->i_count >= sample_max) {
                     state->i_count = -sample_max;
-                }
-                if (state->q_count < -sample_max) {
-                    state->q_count = sample_max;
+                } else {
+                    ++state->i_count;
                 }
         }
     }
@@ -739,7 +733,6 @@ int main(int argc, char *argv[])
     rx_state.idx       = 0;
     rx_state.num       = NUM_TRANSFERS;
     rx_state.i_count   = 0;
-    rx_state.q_count   = 0;
     rx_state.mode      = test_data_mode;
     rx_state.lb_mode   = test_loopback_mode;
     rx_state.max_count = max_count;
