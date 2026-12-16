@@ -54,6 +54,9 @@ architecture arch of sample_stream_tb is
     -- Checking constants
     constant CHECK_OVERFLOW     :   boolean     := false ;
     constant CHECK_UNDERFLOW    :   boolean     := false ;
+    constant DUAL_LOOPBACK      : boolean := NUM_MIMO_STREAMS = 2 and
+        ENABLE_CHANNEL_0 = '1' and ENABLE_CHANNEL_1 = '1';
+    signal checked_words        : natural := 0;
 
     -- Clock half periods
     constant FX3_HALF_PERIOD    :   time        := 1.0/(100.0e6)/2.0*1 sec ;
@@ -165,8 +168,6 @@ architecture arch of sample_stream_tb is
     alias tx_reset      : std_logic is reset;
     alias meta_en_rx    : std_logic is meta_en;
     alias meta_en_tx    : std_logic is meta_en;
-    alias rx_ts_reset   : std_logic is rx_reset;
-    alias tx_ts_reset   : std_logic is tx_reset;
 
     signal rx_packet_control       :   packet_control_t;
     signal tx_packet_control       :   packet_control_t := PACKET_CONTROL_DEFAULT;
@@ -176,7 +177,7 @@ architecture arch of sample_stream_tb is
 begin
 
     usb_speed <= '0' ;
-    meta_en <= '1' ;
+    meta_en <= '0' when DUAL_LOOPBACK else '1';
 
     increment_tx_ts : process(tx_clock)
         variable ping : boolean := true ;
@@ -216,7 +217,7 @@ begin
             tx_enable            => tx_enable,
 
             meta_en              => meta_en_tx,
-            timestamp_reset      => tx_ts_reset,
+            timestamp_reset      => open,
             usb_speed            => usb_speed,
             tx_underflow_led     => underflow_led,
             tx_timestamp         => tx_timestamp,
@@ -271,7 +272,7 @@ begin
             rx_enable              => rx_enable,
 
             meta_en                => meta_en_rx,
-            timestamp_reset        => rx_ts_reset,
+            timestamp_reset        => open,
             usb_speed              => usb_speed,
             rx_mux_sel             => to_unsigned(4, 3), -- digital loopback
             rx_overflow_led        => overflow_led,
@@ -324,9 +325,7 @@ begin
         );
 
     gen_dac_controls : if( NUM_MIMO_STREAMS > 1 ) generate
-        -- The TX side of the AD9361 HDL is a FIFO pull interface
-        -- that expects a readahead FIFO. It toggles the data request
-        -- signal every other cycle. This behavior is mimicked here.
+        -- Hosted loopback overrides the alternating AD9361 data request.
         process( tx_clock, reset )
         begin
             if( reset = '1' ) then
@@ -337,8 +336,8 @@ begin
             elsif( rising_edge(tx_clock) ) then
                 for i in dac_controls'range loop
                     dac_controls(i) <= (
-                        enable   =>     dac_controls(i).enable,
-                        data_req => not dac_controls(i).data_req );
+                        enable   => dac_controls(i).enable,
+                        data_req => tx_loopback_enabled or not dac_controls(i).data_req );
                 end loop;
             end if;
         end process;
@@ -403,15 +402,13 @@ begin
                 tx_meta_fifo.wreq <= '0' ;
                 tx_meta_fifo.wdata <= (others =>'0') ;
                 for r in 1 to 1020 loop
-                    if( r = 1 or r = 1020 ) then
-                        sample_i := (others =>'0') ;
-                        sample_q := (others =>'0') ;
+                    if DUAL_LOOPBACK then
+                        sample_i := to_signed(r, sample_i'length);
+                        sample_q := -sample_i;
                     else
-                        sample_i := to_signed(2047, sample_i'length) ;
-                        sample_q := to_signed(2047, sample_q'length) ;
+                        sample_i := to_signed(integer(2047.0*cos(ang)),sample_i'length);
+                        sample_q := to_signed(integer(2047.0*sin(ang)),sample_q'length);
                     end if ;
-                    sample_i := to_signed(integer(2047.0*cos(ang)),sample_i'length);
-                    sample_q := to_signed(integer(2047.0*sin(ang)),sample_q'length);
                     tx_sample_fifo.wdata <= std_logic_vector(sample_q & sample_i) after 0.1 ns ;
                     tx_sample_fifo.wreq <= '1' after 0.1 ns ;
                     nop( fx3_clock, 1 );
@@ -430,6 +427,7 @@ begin
 
     -- RX FIFO Reader
     rx_reader : process
+        variable expected : signed(15 downto 0);
     begin
         if( reset = '1' ) then
             rx_sample_fifo.rreq <= '0' ;
@@ -440,6 +438,16 @@ begin
             for i in 1 to GPIF_BUF_SIZE_SS loop
                 rx_sample_fifo.rreq <= '1' ;
                 nop( fx3_clock, 1 ) ;
+                if DUAL_LOOPBACK then
+                    expected := to_signed(checked_words mod 1020 + 1, expected'length);
+                    assert rx_sample_fifo.rempty = '0' and
+                        rx_sample_fifo.rdata = std_logic_vector((-expected) & expected)
+                        report "Dual loopback mismatch at word " & integer'image(checked_words)
+                            & ": expected " & integer'image(to_integer(expected))
+                            & ", got " & integer'image(to_integer(signed(rx_sample_fifo.rdata(15 downto 0))))
+                        severity failure;
+                    checked_words <= checked_words + 1;
+                end if;
                 if( CHECK_OVERFLOW ) then
                     rx_sample_fifo.rreq <= '0' ;
                     nop( fx3_clock, 5 ) ;
@@ -461,6 +469,12 @@ begin
         nop( fx3_clock, 10 ) ;
         rx_enable <= '1' ;
         tx_enable <= '1' ;
+        if DUAL_LOOPBACK then
+            wait for 1 ms;
+            assert checked_words >= 2 * GPIF_BUF_SIZE_SS
+                report "Dual loopback did not return two GPIF blocks" severity failure;
+            report "Dual loopback verified " & integer'image(checked_words) & " words";
+        end if;
         nop( fx3_clock, 2000000 ) ;
         report "-- End of Simulation --" ;
         stop(2) ;

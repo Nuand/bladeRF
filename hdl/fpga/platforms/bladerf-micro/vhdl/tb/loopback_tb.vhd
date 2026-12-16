@@ -27,6 +27,10 @@ library ieee ;
 library nuand ;
 
 entity loopback_tb is
+    generic (
+        ENABLE_CHANNEL_0 : std_logic := '1';
+        ENABLE_CHANNEL_1 : std_logic := '0'
+    );
 end entity ; -- loopback_tb
 
 architecture arch of loopback_tb is
@@ -36,8 +40,8 @@ begin
       generic map (
         NUM_MIMO_STREAMS            => 2,
         FIFO_READER_READ_THROTTLE   => 0,
-        ENABLE_CHANNEL_0            => '1',
-        ENABLE_CHANNEL_1            => '0'
+        ENABLE_CHANNEL_0            => ENABLE_CHANNEL_0,
+        ENABLE_CHANNEL_1            => ENABLE_CHANNEL_1
       );
 
 end architecture ; -- arch
