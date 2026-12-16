@@ -203,9 +203,12 @@ int async_run_stream(struct bladerf_stream *stream, bladerf_channel_layout layou
     return 0;
 }
 
+enum tx_tail { full_frame, split_frame, partial_frame, retimed_frame };
+
 static bool tx_burst_tail(unsigned int channels, unsigned int bytes,
                           unsigned int spare, unsigned int user_zeros,
-                          unsigned int messages, unsigned int sent)
+                          unsigned int messages, unsigned int sent,
+                          enum tx_tail tail)
 {
     const unsigned int ticks = samples_per_msg(USB_MSG_SIZE_SS, bytes) / channels;
     const unsigned int frames = messages * ticks - spare;
@@ -248,11 +251,26 @@ static bool tx_burst_tail(unsigned int channels, unsigned int bytes,
     MUTEX_INIT(&sync.lock);
     MUTEX_INIT(&sync.buf_mgmt.lock);
 
-    int status = sync_tx(&sync, data, (frames - 1) * channels, &meta, 100);
+    unsigned int first = (frames - 1) * channels;
+    unsigned int last  = channels;
+    if (tail == split_frame) {
+        ++first;
+        --last;
+    } else if (tail == partial_frame) {
+        --last;
+    } else if (tail == retimed_frame) {
+        --first;
+        memset(data + first * bytes, 0, bytes);
+    }
+    int status = sync_tx(&sync, data, first, &meta, 100);
     meta.flags = BLADERF_META_FLAG_TX_BURST_END;
+    if (tail == retimed_frame) {
+        meta.flags |= BLADERF_META_FLAG_TX_UPDATE_TIMESTAMP;
+        meta.timestamp += frames - 1;
+        ++first;
+    }
     if (status == 0) {
-        status = sync_tx(&sync, data + (frames - 1) * frame_bytes, channels,
-                         &meta, 100);
+        status = sync_tx(&sync, data + first * bytes, last, &meta, 100);
     }
     bool passed = status == 0 && sync.buf_mgmt.prod_i == queued;
     if (sent && lengths[0] != sent * USB_MSG_SIZE_SS) {
@@ -261,7 +279,7 @@ static bool tx_burst_tail(unsigned int channels, unsigned int bytes,
         passed = false;
     }
     meta.flags = BLADERF_META_FLAG_TX_BURST_START;
-    meta.timestamp += queued * messages * ticks;
+    meta.timestamp = 1000 + queued * messages * ticks;
     if (passed) {
         --meta.timestamp;
         passed = sync_tx(&sync, data, channels, &meta, 100) == BLADERF_ERR_TIME_PAST;
@@ -290,9 +308,9 @@ static bool tx_burst_tail(unsigned int channels, unsigned int bytes,
     MUTEX_DESTROY(&sync.buf_mgmt.lock);
     MUTEX_DESTROY(&sync.lock);
     if (!passed) {
-        fprintf(stderr, "X%u %u-byte samples, %u free frames, %u user zeros: "
+        fprintf(stderr, "X%u %u-byte samples, %u free frames, %u user zeros, tail %u: "
                 "expected %u queued buffers, got %u (status %d)\n",
-                channels, bytes, spare, user_zeros, queued, sync.buf_mgmt.prod_i,
+                channels, bytes, spare, user_zeros, tail, queued, sync.buf_mgmt.prod_i,
                 status);
     }
     return passed;
@@ -445,23 +463,28 @@ int main(int argc, char **argv)
                 const unsigned int frames = 4098;
                 const unsigned int payload = (frames + ticks - 1) / ticks;
                 passed &= tx_burst_tail(channels, bytes, 16 * ticks - frames,
-                                        2, 16, payload + 1);
+                                        2, 16, payload + 1, full_frame);
                 passed &= tx_burst_tail(channels, bytes, 12 * ticks + 3,
-                                        0, 16, 5);
+                                        0, 16, 5, full_frame);
                 passed &= tx_burst_tail(channels, bytes, 12 * ticks + 2,
-                                        0, 16, 6);
+                                        0, 16, 6, full_frame);
             }
         }
         return !passed;
     }
     if (argc == 2 && strcmp(argv[1], "--tx-burst-tail") == 0) {
         unsigned int failures = 0;
+        for (unsigned int bytes = 2; bytes <= 4; bytes += 2) {
+            failures += !tx_burst_tail(2, bytes, 3, 0, 1, 0, split_frame);
+            failures += !tx_burst_tail(2, bytes, 3, 1, 1, 0, partial_frame);
+            failures += !tx_burst_tail(2, bytes, 3, 0, 1, 0, retimed_frame);
+        }
         for (unsigned int channels = 1; channels <= 2; ++channels) {
             for (unsigned int bytes = 2; bytes <= 4; bytes += 2) {
                 for (unsigned int spare = 0; spare <= 4; ++spare) {
                     for (unsigned int zeros = 0; zeros <= 3; ++zeros) {
                         if (!tx_burst_tail(channels, bytes, spare, zeros,
-                                           2, 0)) {
+                                           2, 0, full_frame)) {
                             ++failures;
                         }
                     }
