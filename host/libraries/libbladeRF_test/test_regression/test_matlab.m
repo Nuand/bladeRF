@@ -74,6 +74,8 @@ function varargout = calllib(~, name, varargin)
             varargout{3} = 'BLADERF_GAIN_MGC';
         case 'bladerf_get_rx_mux'
             varargout{3} = 'BLADERF_RX_MUX_BASEBAND';
+        case 'bladerf_get_timestamp'
+            varargout{3} = numel(calls) * 2^21;
         case 'bladerf_device_speed'
             varargout{1} = 'BLADERF_DEVICE_SPEED_SUPER';
     end
@@ -150,3 +152,15 @@ b.rx.mux = 'baseband_lms';
 assert(calls{end}, {'bladerf_set_rx_mux', 'BLADERF_RX_MUX_BASEBAND_LMS'});
 fail("b.rx.mux = 'invalid'", 'Invalid RX mux mode');
 delete(b);
+
+% Ignore property display in the example. Octave reads every dependent
+% property, including RX-only controls on the TX object.
+function disp(~)
+end
+
+addpath(fullfile(fileparts(which('libbladeRF_proto')), 'test'));
+calls = {};
+bladeRF_tx_tone('single burst', 915e6, 3e6, 1.5e6, 10e3, 1);
+bladeRF_tx_tone('split burst', 915e6, 3e6, 1.5e6, 10e3, 1);
+tx = calls(cellfun(@(call) strcmp(call{1}, 'bladerf_sync_tx'), calls));
+assert(cellfun(@(call) call{5}, tx), [2000, 1000, 1000, 1000]);
