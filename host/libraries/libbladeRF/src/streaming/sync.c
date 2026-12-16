@@ -809,6 +809,9 @@ int sync_rx(struct bladerf_sync *s, void *samples, unsigned num_samples,
         goto out;
     }
 
+    if (user_meta) {
+        user_meta->status = 0;
+    }
     if (s->stream_config.format == BLADERF_FORMAT_SC16_Q11_META ||
           s->stream_config.format == BLADERF_FORMAT_SC8_Q7_META ||
           s->stream_config.format == BLADERF_FORMAT_PACKET_META) {
@@ -817,7 +820,6 @@ int sync_rx(struct bladerf_sync *s, void *samples, unsigned num_samples,
             status = BLADERF_ERR_INVAL;
             goto out;
         } else {
-            user_meta->status = 0;
             target_timestamp = user_meta->timestamp;
         }
     }
