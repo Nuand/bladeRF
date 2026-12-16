@@ -260,6 +260,8 @@ static pthread_mutex_t startup_gate = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t startup_changed = PTHREAD_COND_INITIALIZER;
 static bool event_failures;
 static uint8_t (*deferred_tx)[USB_MSG_SIZE_SS];
+static bool prefill_tx;
+static unsigned int extra_starts;
 static int event_error;
 static unsigned int disconnect_stage;
 static int16_t startup_samples[4][2048];
@@ -443,6 +445,11 @@ static int stream_backend(struct bladerf_stream *stream,
                           bladerf_channel_layout layout)
 {
     struct bladerf_usb *usb = stream->dev->backend_data;
+    if (prefill_tx) {
+        assert(stream->state == STREAM_RUNNING);
+        assert(sync_tx(stream->user_data, deferred_tx + 1,
+                       2 * stream->samples_per_buffer, NULL, 100) == 0);
+    }
     return lusb_stream(usb->driver, stream, layout);
 }
 
@@ -749,7 +756,7 @@ static int handle_completed_mock(libusb_context *context, struct timeval *timeou
     if (event_failures) {
         if (deferred_tx) {
             struct lusb_stream_data *data = active_stream->backend_data;
-            if (waits == 1) {
+            if (waits == 1 && !prefill_tx) {
                 unsigned int count = active_stream->samples_per_buffer;
                 void *samples = deferred_tx[2];
                 if (event_error) {
@@ -878,6 +885,13 @@ static void *callback(struct bladerf *dev, struct bladerf_stream *stream,
     (void)meta;
     (void)num_samples;
     (void)user_data;
+    if (prefill_tx) {
+        if (buffer == NULL) {
+            ++extra_starts;
+            return BLADERF_STREAM_NO_DATA;
+        }
+        return tx_callback(dev, stream, meta, buffer, num_samples, user_data);
+    }
     if (submit_restart && buffer == NULL) {
         pthread_mutex_lock(&submit_gate);
         ++restart_starts;
@@ -1167,6 +1181,14 @@ int main(int argc, char **argv)
                error, retry, submissions);
         failures += retry != 0 || submissions != 2 ||
                     b->submitter != SYNC_TX_SUBMITTER_FN;
+        prefill_tx = true;
+        stop_without_callback = false;
+        stream.cb = callback;
+        waits = submissions = 0;
+        const int prefilled = async_run_stream(&stream, BLADERF_TX_X1);
+        printf("Occupied TX slot: callbacks without space=%u submitted=%u\n",
+               extra_starts, submissions);
+        failures += prefilled != 0 || extra_starts != 0 || submissions != 2;
         COND_DESTROY(&stream.stream_started);
         COND_DESTROY(&b->buf_ready);
         MUTEX_DESTROY(&b->lock);
