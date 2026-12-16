@@ -871,6 +871,28 @@ static void test_scheduled_tx(struct bladerf *dev,
         tx_stalled          = false;
         tx_completion_error = 0;
     }
+    struct bladerf_metadata burst = {
+        .timestamp = 1000000,
+        .flags = BLADERF_META_FLAG_TX_BURST_START | BLADERF_META_FLAG_TX_BURST_END
+    };
+    REQUIRE(bladerf_sync_config(dev, BLADERF_TX_X1, format, 8, 2048, 1, 1000) == 0);
+    tx_completions = 0;
+    REQUIRE(bladerf_sync_tx(dev, samples, 1, &burst, 1000) == 0);
+    for (unsigned int i = 0; i < 2; ++i) {
+        REQUIRE(bladerf_sync_config(dev, BLADERF_TX_X1, format, 8, 2048, 1,
+                                    1000) == 0);
+        REQUIRE(tx_completions == 1);
+        burst.flags = BLADERF_META_FLAG_TX_BURST_START;
+        burst.timestamp = 1000001;
+        REQUIRE(bladerf_sync_tx(dev, samples, 1, &burst, 1000) ==
+                BLADERF_ERR_TIME_PAST);
+    }
+    burst.timestamp = 1000000 + 2044;
+    REQUIRE(bladerf_sync_tx(dev, samples, 1, &burst, 1000) == 0);
+    REQUIRE(sync_deinit(sync) == 0);
+    REQUIRE(bladerf_sync_config(dev, BLADERF_TX_X1, format, 8, 2048, 1, 1000) == 0);
+    burst.timestamp = 100;
+    REQUIRE(bladerf_sync_tx(dev, samples, 1, &burst, 1000) == 0);
     dev->board = original;
     REQUIRE(passed);
 }
