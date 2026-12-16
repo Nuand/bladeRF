@@ -2314,6 +2314,7 @@ TEST_F(hil, tx_reconfiguration) {
         ASSERT_TRUE(rate == 2000000 || rate == 61440000);
     }
     RecordProperty("selected_rate", rate);
+    const unsigned rx_buffers = rate == 2000000 ? 64 : 16;
     for (size_t index = 0; index < devices.size(); ++index) {
         auto *device = devices[index];
         for (const auto mode : {BLADERF_TUNING_MODE_HOST,
@@ -2324,11 +2325,12 @@ TEST_F(hil, tx_reconfiguration) {
             ASSERT_EQ(0, bladerf_set_sample_rate(device, BLADERF_CHANNEL_RX(0),
                                                 rate, nullptr));
             ASSERT_EQ(0, bladerf_sync_config(device, BLADERF_RX_X1,
-                BLADERF_FORMAT_SC16_Q11_META, 16, 8192, 8, 1000));
+                BLADERF_FORMAT_SC16_Q11_META, rx_buffers, 8192, 8, 1000));
             ASSERT_EQ(0, bladerf_enable_module(device, BLADERF_CHANNEL_RX(0), true));
             ASSERT_EQ(0, bladerf_enable_module(device, BLADERF_CHANNEL_TX(0), true));
             std::atomic<bool> stop{false};
             std::atomic<int> rx_status{0};
+            std::ostringstream discontinuity;
             std::atomic<uint64_t> received{0};
             std::thread reader([&] {
                 std::vector<int16_t> samples(16384);
@@ -2346,7 +2348,11 @@ TEST_F(hil, tx_reconfiguration) {
                     if (rate == 2000000 &&
                         ((meta.status & BLADERF_META_STATUS_OVERRUN) != 0 ||
                          (started && meta.timestamp != next))) {
-                        rx_status = BLADERF_ERR_UNEXPECTED;
+                        discontinuity << "RX metadata status=" << meta.status
+                                      << " after " << received.load()
+                                      << " samples, next=" << next
+                                      << " got=" << meta.timestamp
+                                      << " count=" << meta.actual_count;
                         break;
                     }
                     next = meta.timestamp + meta.actual_count;
@@ -2381,6 +2387,7 @@ TEST_F(hil, tx_reconfiguration) {
             reader.join();
             EXPECT_EQ(0, tx_status);
             EXPECT_EQ(0, rx_status.load());
+            EXPECT_TRUE(discontinuity.str().empty()) << discontinuity.str();
             EXPECT_GE(rounds, 10u);
             EXPECT_GE(received.load(), 8192u);
             const auto suffix = "_" + std::to_string(index) + "_" +
