@@ -900,24 +900,42 @@ static void test_scheduled_tx(struct bladerf *dev,
     REQUIRE(bladerf_sync_config(dev, BLADERF_TX_X1, format, 8, 2048, 1, 1000) == 0);
     tx_completions = 0;
     REQUIRE(bladerf_sync_tx(dev, samples, 1, &burst, 1000) == 0);
-    for (unsigned int i = 0; i < 2; ++i) {
-        if (i == 1) {
-            REQUIRE(bladerf_sync_config(dev, BLADERF_TX_X2, format, 8, 2048, 1,
-                                        1000) == 0);
-        }
+    const struct {
+        bladerf_channel_layout layout;
+        bladerf_format format;
+    } replacements[] = {
+        { BLADERF_TX_X1, BLADERF_FORMAT_SC16_Q11_META },
+        { BLADERF_TX_X2, BLADERF_FORMAT_SC16_Q11_META },
+        { BLADERF_TX_X1, BLADERF_FORMAT_SC8_Q7_META },
+        { BLADERF_TX_X2, BLADERF_FORMAT_SC8_Q7_META },
+    };
+    for (size_t i = 0; i < ARRAY_SIZE(replacements); ++i) {
+        REQUIRE(bladerf_sync_config(dev, replacements[i].layout,
+                                    replacements[i].format, 8, 4096, 1,
+                                    1000) == 0);
         REQUIRE(bladerf_sync_config(dev, BLADERF_TX_X1, format, 8, 2048, 1,
                                     1000) == 0);
         REQUIRE(tx_completions == 1);
         burst.flags = BLADERF_META_FLAG_TX_BURST_START;
         burst.timestamp = 1000001;
-        REQUIRE(bladerf_sync_tx(dev, samples, 1, &burst, 1000) ==
-                BLADERF_ERR_TIME_PAST);
+        const int overlap = bladerf_sync_tx(dev, samples, 1, &burst, 1000);
+        fprintf(stderr, "TX replacement %zu overlap %d expected %d\n",
+                i, overlap, BLADERF_ERR_TIME_PAST);
+        REQUIRE(overlap == BLADERF_ERR_TIME_PAST);
     }
     burst.timestamp = 1000000 + 2044;
     REQUIRE(bladerf_sync_tx(dev, samples, 1, &burst, 1000) == 0);
     REQUIRE(sync_deinit(sync) == 0);
     REQUIRE(bladerf_sync_config(dev, BLADERF_TX_X1, format, 8, 2048, 1, 1000) == 0);
+    tx_completions = 0;
     burst.timestamp = 100;
+    burst.flags |= BLADERF_META_FLAG_TX_BURST_END;
+    REQUIRE(bladerf_sync_tx(dev, samples, 1, &burst, 1000) == 0);
+    REQUIRE(bladerf_sync_config(dev, BLADERF_TX_X1, BLADERF_FORMAT_SC16_Q11,
+                                8, 2048, 1, 1000) == 0);
+    REQUIRE(tx_completions == 1);
+    REQUIRE(bladerf_sync_config(dev, BLADERF_TX_X1, format, 8, 2048, 1, 1000) == 0);
+    burst.flags = BLADERF_META_FLAG_TX_BURST_START;
     REQUIRE(bladerf_sync_tx(dev, samples, 1, &burst, 1000) == 0);
     dev->board = original;
     REQUIRE(passed);
