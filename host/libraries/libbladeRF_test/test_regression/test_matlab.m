@@ -39,7 +39,16 @@ function access = immutable()
 end
 
 function loaded = libisloaded(~)
-    loaded = true;
+    global missing
+    loaded = isempty(missing);
+end
+
+function [notfound, warnings] = loadlibrary(lib, proto)
+    global missing
+    assert(lib, 'libbladeRF');
+    assert(func2str(proto), 'libbladeRF_proto');
+    notfound = missing;
+    warnings = '';
 end
 
 function s = libstruct(name)
@@ -89,10 +98,16 @@ assert([fmt.BLADERF_FORMAT_SC16_Q11; fmt.BLADERF_FORMAT_SC16_Q11_PACKED;
         fmt.BLADERF_FORMAT_SC16_Q11_META; fmt.BLADERF_FORMAT_PACKET_META;
         fmt.BLADERF_FORMAT_SC8_Q7; fmt.BLADERF_FORMAT_SC8_Q7_META], expected);
 
-global calls reject_enable
+global calls reject_enable missing
 calls = {};
 reject_enable = false;
+missing = {'bladerf_open'};
+fail("bladeRF.log_level('info')", 'Failed to find functions');
+missing = {'bladerf_update_quick_tune', 'bladerf_open'};
+fail("bladeRF.log_level('info')", 'Failed to find functions');
+missing = {'bladerf_update_quick_tune'};
 b = bladeRF();
+missing = {};
 b.tx.start();
 b.transmit([1; 1i], 2, 0, true, true);
 assert(calls{end}{1}, 'bladerf_sync_tx');
