@@ -3763,7 +3763,17 @@ TEST(TEST_LIBBLADERF, updater_versions) {
 }
 
 TEST(TEST_LIBBLADERF, bootloader_handoff) {
-    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_BOOTLOADER_HANDOFF "\""));
+    FILE *output = popen("\"" BLADERF_TEST_BOOTLOADER_HANDOFF "\" 2>&1", "r");
+    ASSERT_NE(nullptr, output);
+    char line[512];
+    std::string report;
+    while (fgets(line, sizeof(line), output)) {
+        report += line;
+    }
+    ASSERT_EQ(0, pclose(output)) << report;
+    EXPECT_EQ(std::string::npos, report.find("rerun bladeRF-update -y"));
+    EXPECT_NE(std::string::npos, report.find("bladeRF-cli -d"));
+    EXPECT_NE(std::string::npos, report.find("--flash-firmware"));
 }
 #endif
 
