@@ -4396,6 +4396,12 @@ TEST(TEST_LIBBLADERF, python_formats) {
 }
 #endif
 
+#ifdef BLADERF_TEST_THREAD_LAUNCH
+TEST(TEST_LIBBLADERF, thread_launch) {
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_THREAD_LAUNCH "\""));
+}
+#endif
+
 #ifdef BLADERF_TEST_CONFIG_LOCK
 TEST(TEST_LIBBLADERF, configuration_ranges) {
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_CONFIG_LOCK "\""));

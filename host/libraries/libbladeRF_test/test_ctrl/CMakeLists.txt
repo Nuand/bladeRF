@@ -71,6 +71,10 @@ target_compile_definitions(libbladeRF_test_ctrl PRIVATE
 target_link_libraries(libbladeRF_test_ctrl test_rx_crossover ${LIBS})
 
 if(UNIX)
+    add_executable(libbladeRF_test_thread_launch src/test_thread_launch.c
+        ${BLADERF_HOST_COMMON_SOURCE_DIR}/conversions.c)
+    target_link_libraries(libbladeRF_test_thread_launch ${LIBS})
+
     add_executable(libbladeRF_test_config_lock src/test_config_lock.c
         ${libbladeRF_SOURCE_DIR}/src/driver/fpga_trigger.c)
     target_include_directories(libbladeRF_test_config_lock PRIVATE

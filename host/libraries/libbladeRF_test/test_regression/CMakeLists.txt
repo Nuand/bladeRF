@@ -109,7 +109,7 @@ set(LIBBLADERF_REGRESSION_TARGETS
 
 foreach(fixture ctrl sync_init sync_ts_remaining device_cleanup rfic_port lms_dc config_lock
                 rfic_queue tuning_mode stream_events stream_config nios_vctcxo quick_readback close
-                gain_mode_failures flash_fpga_compression fpga_load
+                gain_mode_failures thread_launch flash_fpga_compression fpga_load
                 digital_loopback digital_patterns frequency_range oversample rx_meta)
     if(TARGET libbladeRF_test_${fixture})
         list(APPEND BLADERF_HIL_HOST_TARGETS libbladeRF_test_${fixture})
