@@ -33,7 +33,6 @@ EditLine *el = NULL;
 History *hist = NULL;
 char *last_line = NULL;
 static FILE *input = NULL;
-static char line_buf[CLI_MAX_LINE_LEN + 1];
 
 static char* bladerf_prompt(EditLine *el) {
     static char prompt[] = CLI_DEFAULT_PROMPT;
@@ -88,9 +87,10 @@ char * input_get_line(const char *prompt)
     }
 
     if (fileno(input) != 0) {
-        if (fgets(line_buf, sizeof(line_buf), input)) {
-            line_buf[strcspn(line_buf, "\r\n")] = '\0';
-            return line_buf;
+        size_t capacity = 0;
+        if (getline(&last_line, &capacity, input) >= 0) {
+            last_line[strcspn(last_line, "\r\n")] = '\0';
+            return last_line;
         }
         return NULL;
     }
