@@ -36,6 +36,9 @@ static int retune_error;
 static int bandwidth_error;
 static uint16_t bandwidth_register;
 static unsigned int bandwidth_read_count, bandwidth_read_occurrence;
+static unsigned int bandwidth_write_count, bandwidth_write_occurrence;
+static bool bandwidth_recovery;
+static uint64_t spi_trace;
 static bool retune_mode;
 static uint16_t retune_lock_register;
 static bool calibration_status;
@@ -78,6 +81,7 @@ void log_write(bladerf_log_level level, const char *format, ...)
 int __wrap_spi_read(struct spi_device *spi, uint16_t command, uint8_t *buffer,
                     unsigned int length)
 {
+    spi_trace = (spi_trace ^ command) * 1099511628211ULL;
     if (++operations == fail_operation) {
         return operation_error;
     }
@@ -111,6 +115,7 @@ int __wrap_spi_read(struct spi_device *spi, uint16_t command, uint8_t *buffer,
     }
     for (unsigned int i = 0; i < length; ++i) {
         buffer[i] = registers[address--];
+        spi_trace = (spi_trace ^ buffer[i]) * 1099511628211ULL;
     }
     return 0;
 }
@@ -118,12 +123,17 @@ int __wrap_spi_read(struct spi_device *spi, uint16_t command, uint8_t *buffer,
 int __wrap_spi_write(struct spi_device *spi, uint16_t command,
                      const uint8_t *buffer, unsigned int length)
 {
+    spi_trace = (spi_trace ^ command) * 1099511628211ULL;
     if (++operations == fail_operation) {
         return operation_error;
     }
     unsigned int address = command & 0x3ff;
     if (bandwidth_error != 0 && bandwidth_read_occurrence == 0 &&
-        address == bandwidth_register) {
+        address == bandwidth_register &&
+        (!bandwidth_recovery || address != REG_CALIBRATION_CTRL ||
+         (buffer[0] & TX_QUAD_CAL) != 0) &&
+        (bandwidth_write_occurrence == 0 ||
+         ++bandwidth_write_count == bandwidth_write_occurrence)) {
         return bandwidth_error;
     }
     if (tx_calibration && !calibration_status && !calibration_poll &&
@@ -133,6 +143,16 @@ int __wrap_spi_write(struct spi_device *spi, uint16_t command,
     }
     for (unsigned int i = 0; i < length; ++i) {
         registers[address--] = buffer[i];
+        spi_trace = (spi_trace ^ buffer[i]) * 1099511628211ULL;
+    }
+    if (bandwidth_recovery && (command & 0x3ff) == REG_ENSM_CONFIG_1) {
+        if (buffer[0] & FORCE_TX_ON) {
+            registers[REG_STATE] = ENSM_STATE_FDD;
+        } else if (buffer[0] & FORCE_RX_ON) {
+            registers[REG_STATE] = ENSM_STATE_RX;
+        } else if (buffer[0] & (FORCE_ALERT_STATE | TO_ALERT)) {
+            registers[REG_STATE] = ENSM_STATE_ALERT;
+        }
     }
     if (calibration_poll && (command & 0x3ff) == REG_CALIBRATION_CTRL) {
         failed_poll = false;
@@ -254,11 +274,14 @@ int main(int argc, char **argv)
     if (argc == 2 &&
         (strcmp(argv[1], "--retune-errors") == 0 ||
          strcmp(argv[1], "--bandwidth-errors") == 0 ||
-         strcmp(argv[1], "--bandwidth-calibration-errors") == 0)) {
+         strcmp(argv[1], "--bandwidth-calibration-errors") == 0 ||
+         strcmp(argv[1], "--bandwidth-recovery-errors") == 0)) {
+        bandwidth_recovery = strcmp(argv[1], "--bandwidth-recovery-errors") == 0;
         const bool calibration =
             strcmp(argv[1], "--bandwidth-calibration-errors") == 0;
         const bool bandwidth =
-            strcmp(argv[1], "--bandwidth-errors") == 0 || calibration;
+            strcmp(argv[1], "--bandwidth-errors") == 0 || calibration ||
+            bandwidth_recovery;
         struct clk clocks[NUM_AD9361_CLKS];
         struct clk reference         = { .rate = 40000000 };
         const unsigned int parents[] = {
@@ -317,29 +340,61 @@ int main(int argc, char **argv)
                     struct bandwidth_fault {
                         uint16_t address;
                         unsigned int read_occurrence;
+                        unsigned int write_occurrence;
                     };
                     const struct bandwidth_fault write_targets[] = {
-                        {REG_RX_BBF_TUNE_DIVIDE, 0}, {REG_RX_BBF_TUNE_CONFIG, 0},
-                        {REG_RX_BBBW_MHZ, 0}, {REG_RX_BBBW_KHZ, 0},
-                        {REG_RX_MIX_LO_CM, 0}, {REG_RX_MIX_GM_CONFIG, 0},
-                        {REG_RX1_TUNE_CTRL, 0}, {REG_RX2_TUNE_CTRL, 0},
-                        {REG_TX_BBF_TUNE_DIVIDER, 0}, {REG_TX_BBF_TUNE_MODE, 0},
-                        {REG_TX_TUNE_CTRL, 0},
+                        {REG_RX_BBF_TUNE_DIVIDE, 0, 0}, {REG_RX_BBF_TUNE_CONFIG, 0, 0},
+                        {REG_RX_BBBW_MHZ, 0, 0}, {REG_RX_BBBW_KHZ, 0, 0},
+                        {REG_RX_MIX_LO_CM, 0, 0}, {REG_RX_MIX_GM_CONFIG, 0, 0},
+                        {REG_RX1_TUNE_CTRL, 0, 0}, {REG_RX2_TUNE_CTRL, 0, 0},
+                        {REG_TX_BBF_TUNE_DIVIDER, 0, 0}, {REG_TX_BBF_TUNE_MODE, 0, 0},
+                        {REG_TX_TUNE_CTRL, 0, 0},
                     };
                     const struct bandwidth_fault calibration_targets[] = {
-                        {REG_RX_TIA_CONFIG, 0}, {REG_TIA1_C_LSB, 0},
-                        {REG_TIA1_C_MSB, 0}, {REG_TIA2_C_LSB, 0},
-                        {REG_TIA2_C_MSB, 0},
-                        {REG_RX_BBF_C3_MSB, 1}, {REG_RX_BBF_C3_LSB, 1},
-                        {REG_RX_BBF_R2346, 1},
-                        {REG_RX_BBF_C3_MSB, 2}, {REG_RX_BBF_C3_LSB, 2},
-                        {REG_RX_BBF_R2346, 2},
+                        {REG_RX_TIA_CONFIG, 0, 0}, {REG_TIA1_C_LSB, 0, 0},
+                        {REG_TIA1_C_MSB, 0, 0}, {REG_TIA2_C_LSB, 0, 0},
+                        {REG_TIA2_C_MSB, 0, 0},
+                        {REG_RX_BBF_C3_MSB, 1, 0}, {REG_RX_BBF_C3_LSB, 1, 0},
+                        {REG_RX_BBF_R2346, 1, 0},
+                        {REG_RX_BBF_C3_MSB, 2, 0}, {REG_RX_BBF_C3_LSB, 2, 0},
+                        {REG_RX_BBF_R2346, 2, 0},
                     };
+                    const struct bandwidth_fault tx_targets[] = {
+                        {REG_KEXP_2, 0, 0}, {REG_QUAD_CAL_COUNT, 0, 0},
+                        {REG_KEXP_1, 0, 0}, {REG_MAG_FTEST_THRESH, 0, 0},
+                        {REG_MAG_FTEST_THRESH_2, 0, 0},
+                        {REG_TX_QUAD_FULL_LMT_GAIN, 0, 0},
+                        {REG_QUAD_SETTLE_COUNT, 0, 0},
+                        {REG_TX_QUAD_LPF_GAIN, 0, 0},
+                        {REG_QUAD_CAL_NCO_FREQ_PHASE_OFFSET, 0, 0},
+                        {REG_QUAD_CAL_CTRL, 0, 0},
+                        {REG_CALIBRATION_CTRL, 0, 0},
+                        {REG_PARALLEL_PORT_CONF_2, 0, 0},
+                        {REG_PARALLEL_PORT_CONF_2, 1, 0},
+                        {REG_INVERT_BITS, 0, 0}, {REG_INVERT_BITS, 1, 0},
+                        {REG_RX_BBF_TUNE_DIVIDE, 0, 3},
+                        {REG_CALIBRATION_CONFIG_2, 0, 1},
+                        {REG_CALIBRATION_CONFIG_2, 0, 0},
+                        {REG_CALIBRATION_CONFIG_2, 0, 2},
+                    };
+                    struct bandwidth_fault recovery_targets[
+                        ARRAY_SIZE(write_targets) +
+                        ARRAY_SIZE(calibration_targets) + ARRAY_SIZE(tx_targets)];
+                    memcpy(recovery_targets, write_targets, sizeof(write_targets));
+                    memcpy(recovery_targets + ARRAY_SIZE(write_targets),
+                           calibration_targets, sizeof(calibration_targets));
+                    memcpy(recovery_targets + ARRAY_SIZE(write_targets) +
+                               ARRAY_SIZE(calibration_targets),
+                           tx_targets, sizeof(tx_targets));
                     const struct bandwidth_fault *targets = write_targets;
                     unsigned int target_count = ARRAY_SIZE(write_targets);
                     if (calibration) {
                         targets = calibration_targets;
                         target_count = ARRAY_SIZE(calibration_targets);
+                    }
+                    if (bandwidth_recovery) {
+                        targets = recovery_targets;
+                        target_count = ARRAY_SIZE(recovery_targets);
                     }
                     tx_calibration                     = true;
                     phy.current_rx_bw_Hz               = 16000000;
@@ -352,6 +407,15 @@ int main(int argc, char **argv)
                     registers[REG_QUAD_CAL_STATUS_TX1] = TX1_LO_CONV | TX1_SSB_CONV;
                     registers[REG_QUAD_CAL_STATUS_TX2] = TX1_LO_CONV | TX1_SSB_CONV;
                     bandwidth_error                    = 0;
+                    if (bandwidth_recovery) {
+                        pdata.rx1rx2_phase_inversion_en = true;
+                        phy.bbdc_track_en = true;
+                        phy.rfdc_track_en = true;
+                        phy.quad_track_en = true;
+                        registers[REG_PARALLEL_PORT_CONF_2] = INVERT_RX2;
+                        registers[REG_INVERT_BITS] =
+                            INVERT_RX1_RF_DC_CGIN_WORD | INVERT_RX2_RF_DC_CGIN_WORD;
+                    }
                     if (ad9361_set_rx_rf_bandwidth(&phy, 18000000) != 0) {
                         printf("initial bandwidth setup FAIL\n");
                         return 1;
@@ -363,16 +427,24 @@ int main(int argc, char **argv)
                     memcpy(initial_clocks, clocks, sizeof(clocks));
                     memcpy(initial_scales, scales, sizeof(scales));
                     memcpy(initial_registers, registers, sizeof(registers));
-                    const int healthy = set_bandwidth(&phy, 15625000);
+                    const unsigned int requested =
+                        bandwidth_recovery ? 2000000 : 15625000;
+                    spi_trace = 14695981039346656037ULL;
+                    const int healthy = set_bandwidth(&phy, requested);
+                    if (bandwidth_recovery) {
+                        printf("BW healthy tx=%u ops=%u trace=%llu state=%u\n",
+                               tx, operations, (unsigned long long)spi_trace,
+                               registers[REG_STATE]);
+                    }
                     memcpy(expected, registers, sizeof(registers));
                     uint32_t actual = phy.current_rx_bw_Hz;
                     if (tx) {
                         actual = phy.current_tx_bw_Hz;
                     }
                     operations         = 0;
-                    const int repeated = set_bandwidth(&phy, 15625000);
+                    const int repeated = set_bandwidth(&phy, requested);
                     ++cases;
-                    failures += healthy != 0 || actual != 15625000 || repeated != 0 ||
+                    failures += healthy != 0 || actual != requested || repeated != 0 ||
                                 operations != 0;
                     for (unsigned int target = 0; target < target_count; ++target) {
                         for (unsigned int fault = 1; fault < ARRAY_SIZE(errors); ++fault) {
@@ -381,34 +453,69 @@ int main(int argc, char **argv)
                             memcpy(scales, initial_scales, sizeof(scales));
                             memcpy(registers, initial_registers, sizeof(registers));
                             bandwidth_read_count = 0;
+                            bandwidth_write_count = 0;
+                            bandwidth_write_occurrence =
+                                targets[target].write_occurrence;
                             bandwidth_read_occurrence =
                                 targets[target].read_occurrence;
                             bandwidth_error    = errors[fault];
                             bandwidth_register = targets[target].address;
-                            const int status   = set_bandwidth(&phy, 15625000);
+                            const int status   = set_bandwidth(&phy, requested);
                             bool passed        = status == errors[fault] &&
                                           phy.current_rx_bw_Hz == 18000000 &&
                                           phy.current_tx_bw_Hz == 18000000;
                             passed &= (registers[REG_RX1_TUNE_CTRL] & RX1_PD_TUNE) != 0 &&
                                       (registers[REG_RX2_TUNE_CTRL] & RX2_PD_TUNE) != 0 &&
                                       (registers[REG_TX_TUNE_CTRL] & PD_TUNE) != 0;
+                            if (bandwidth_recovery) {
+                                passed &= registers[REG_STATE] == ENSM_STATE_FDD;
+                                passed &= registers[REG_ENSM_CONFIG_1] ==
+                                          initial_registers[REG_ENSM_CONFIG_1];
+                            }
                             bandwidth_error = 0;
                             operations      = 0;
-                            const int retry = set_bandwidth(&phy, 15625000);
+                            if (bandwidth_recovery &&
+                                (bandwidth_register == REG_QUAD_SETTLE_COUNT ||
+                                 bandwidth_register == REG_CALIBRATION_CONFIG_2)) {
+                                passed &= set_bandwidth(&phy, 18000000) == 0 &&
+                                          (operations > 0 || bandwidth_write_occurrence == 1) &&
+                                          registers[REG_RX_BBBW_MHZ] == 9 &&
+                                          registers[REG_DC_OFFSET_CONFIG2] ==
+                                              initial_registers[REG_DC_OFFSET_CONFIG2] &&
+                                          registers[REG_CALIBRATION_CONFIG_1] ==
+                                              initial_registers[REG_CALIBRATION_CONFIG_1];
+                                operations = 0;
+                            }
+                            const int retry = set_bandwidth(&phy, requested);
                             actual          = phy.current_rx_bw_Hz;
                             if (tx) {
                                 actual = phy.current_tx_bw_Hz;
                             }
-                            passed &= retry == 0 && operations > 0 && actual == 15625000;
+                            passed &= retry == 0 && operations > 0 &&
+                                      actual == requested;
                             for (unsigned int reg = 0; reg < target_count; ++reg) {
                                 passed &= registers[targets[reg].address] ==
                                           expected[targets[reg].address];
                             }
-                            if (calibration) {
+                            if (calibration || bandwidth_recovery) {
                                 for (unsigned int reg = 0x200; reg < 0x228; ++reg) {
                                     passed &=
                                         registers[reg] == expected[reg];
                                 }
+                            }
+                            if (bandwidth_recovery) {
+                                for (unsigned int reg = 0; reg < 5; ++reg) {
+                                    const unsigned int address =
+                                        calibration_targets[reg].address;
+                                    passed &= registers[address] == expected[address];
+                                }
+                                passed &= registers[REG_STATE] == ENSM_STATE_FDD;
+                                passed &= registers[REG_PARALLEL_PORT_CONF_2] ==
+                                          expected[REG_PARALLEL_PORT_CONF_2];
+                                passed &= registers[REG_INVERT_BITS] ==
+                                          expected[REG_INVERT_BITS];
+                                passed &= registers[REG_CALIBRATION_CONFIG_2] ==
+                                          expected[REG_CALIBRATION_CONFIG_2];
                             }
                             ++cases;
                             if (!passed) {
