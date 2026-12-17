@@ -1727,6 +1727,8 @@ static int check_and_load_bootloader(const UpdateInfo* update_info, struct blade
         }
     }
     fprintf(stderr, "[-] Could not identify the returning bladeRF on its original USB port.\n");
-    fprintf(stderr, "[!] Identify the device in normal mode and rerun bladeRF-update -y -d <device>.\n");
+    fprintf(stderr, "[!] Firmware was loaded into RAM only. Identify the returning device in normal mode.\n");
+    fprintf(stderr, "[!] Verify the firmware image and write it to flash before power cycling.\n");
+    fprintf(stderr, "    bladeRF-cli -d <device> --flash-firmware <firmware.img>\n");
     return BLADERF_ERR_NODEV;
 }
