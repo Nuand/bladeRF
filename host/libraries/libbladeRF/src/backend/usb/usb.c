@@ -115,7 +115,7 @@ static inline int change_setting(struct bladerf *dev, uint8_t setting)
     return status;
 }
 
-static int usb_is_fpga_configured(struct bladerf *dev)
+static int usb_fpga_status(struct bladerf *dev, bool explicit_load)
 {
     int result = -1;
     int status;
@@ -128,7 +128,7 @@ static int usb_is_fpga_configured(struct bladerf *dev)
      * libbladeRF. Specifically, this has proven to be a problem with pre-v0.0.1
      * FPGA images, as they do not provide version readback functionality.
      */
-    if (getenv("BLADERF_FORCE_NO_FPGA_PRESENT")) {
+    if (!explicit_load && getenv("BLADERF_FORCE_NO_FPGA_PRESENT")) {
         log_debug("Reporting no FPGA present - "
                   "BLADERF_FORCE_NO_FPGA_PRESENT is set.\n");
         return 0;
@@ -145,6 +145,11 @@ static int usb_is_fpga_configured(struct bladerf *dev)
         log_debug("Unexpected result from FPGA status query: %d\n", result);
         return BLADERF_ERR_UNEXPECTED;
     }
+}
+
+static int usb_is_fpga_configured(struct bladerf *dev)
+{
+    return usb_fpga_status(dev, false);
 }
 
 static int usb_set_fpga_protocol(struct bladerf *dev, backend_fpga_protocol fpga_protocol)
@@ -186,7 +191,8 @@ static bladerf_fpga_source usb_get_fpga_source(struct bladerf *dev)
  */
 static int restore_post_flash_setting(struct bladerf *dev)
 {
-    int fpga_loaded = usb_is_fpga_configured(dev);
+    struct bladerf_usb *usb = dev->backend_data;
+    int fpga_loaded = usb_fpga_status(dev, usb->fpga_programmed);
     int status;
 
     if (fpga_loaded < 0) {
@@ -431,6 +437,7 @@ static int usb_load_fpga(struct bladerf *dev, const uint8_t *image, size_t image
     }
 
     /* Begin programming */
+    usb->fpga_programmed = false;
     status = begin_fpga_programming(dev);
     if (status < 0) {
         log_debug("Failed to initiate FPGA programming: %s\n",
@@ -455,8 +462,9 @@ static int usb_load_fpga(struct bladerf *dev, const uint8_t *image, size_t image
     status = 0;
 
     while (wait_count > 0 && status == 0) {
-        status = usb_is_fpga_configured(dev);
+        status = usb_fpga_status(dev, true);
         if (status == 1) {
+            usb->fpga_programmed = true;
             break;
         }
 
