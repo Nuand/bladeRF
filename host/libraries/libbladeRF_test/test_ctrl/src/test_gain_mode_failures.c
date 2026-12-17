@@ -32,7 +32,12 @@ static unsigned int operations, fail_operation;
 static int operation_error;
 static bool tx_calibration;
 static int calibration_error;
+static int retune_error;
+static bool retune_mode;
+static uint16_t retune_lock_register;
 static bool calibration_status;
+static bool calibration_poll, failed_poll;
+static unsigned int reads_after_failed_poll, calibration_busy_polls;
 
 const char *bladerf_strerror(int error)
 {
@@ -50,6 +55,23 @@ int __wrap_spi_read(struct spi_device *spi, uint16_t command, uint8_t *buffer,
         return operation_error;
     }
     unsigned int address = command & 0x3ff;
+    if (retune_error != 0 && address == retune_lock_register) {
+        return retune_error;
+    }
+    if (calibration_poll && calibration_error == 0 &&
+        address == REG_CALIBRATION_CTRL && calibration_busy_polls != 0) {
+        --calibration_busy_polls;
+        buffer[0] = TX_QUAD_CAL;
+        return 0;
+    }
+    if (calibration_poll && calibration_error != 0 &&
+        address == REG_CALIBRATION_CTRL) {
+        if (failed_poll) {
+            ++reads_after_failed_poll;
+        }
+        failed_poll = true;
+        return calibration_error;
+    }
     if (calibration_status && calibration_error != 0 &&
         (address == REG_QUAD_CAL_STATUS_TX1 ||
          address == REG_QUAD_CAL_STATUS_TX2)) {
@@ -68,7 +90,7 @@ int __wrap_spi_write(struct spi_device *spi, uint16_t command,
         return operation_error;
     }
     unsigned int address = command & 0x3ff;
-    if (tx_calibration && !calibration_status &&
+    if (tx_calibration && !calibration_status && !calibration_poll &&
         address == REG_CALIBRATION_CTRL &&
         calibration_error != 0) {
         return calibration_error;
@@ -76,15 +98,24 @@ int __wrap_spi_write(struct spi_device *spi, uint16_t command,
     for (unsigned int i = 0; i < length; ++i) {
         registers[address--] = buffer[i];
     }
+    if (calibration_poll && (command & 0x3ff) == REG_CALIBRATION_CTRL) {
+        failed_poll = false;
+        calibration_busy_polls = 2;
+    }
     if (tx_calibration && (command & 0x3ff) == REG_CALIBRATION_CTRL) {
         registers[REG_CALIBRATION_CTRL] = 0;
     }
     return 0;
 }
 
+uint32_t __real_clk_get_rate(struct ad9361_rf_phy *, struct refclk_scale *);
+
 uint32_t __wrap_clk_get_rate(struct ad9361_rf_phy *phy,
                              struct refclk_scale *clock)
 {
+    if (retune_mode) {
+        return __real_clk_get_rate(phy, clock);
+    }
     if (tx_calibration) {
         return 56000000;
     }
@@ -115,6 +146,106 @@ int main(int argc, char **argv)
     for (unsigned int i = 0; i < NUM_AD9361_CLKS; ++i) {
         scales[i].source = i;
         phy.ref_clk_scale[i] = &scales[i];
+    }
+    if (argc == 2 && strcmp(argv[1], "--retune-errors") == 0) {
+        struct clk clocks[NUM_AD9361_CLKS];
+        struct clk reference         = { .rate = 40000000 };
+        const unsigned int parents[] = {
+            EXT_REF_CLK, EXT_REF_CLK, EXT_REF_CLK, BB_REFCLK, BBPLL_CLK,
+            ADC_CLK,     R2_CLK,      R1_CLK,      CLKRF_CLK, ADC_CLK,
+            DAC_CLK,     T2_CLK,      T1_CLK,      CLKTF_CLK, RX_REFCLK,
+            TX_REFCLK,   0,           0,           0,         0,
+        };
+        const uint32_t rates[] = {
+            40000000,  40000000,  40000000,  1000000000, 250000000,
+            125000000, 62500000,  31250000,  31250000,   250000000,
+            125000000, 62500000,  31250000,  31250000,   450000000,
+            460000000, 450000000, 460000000, 450000000,  460000000,
+        };
+        retune_mode   = true;
+        phy.clk_refin = &reference;
+        pdata.fdd     = true;
+        pdata.rx2tx2  = true;
+        for (unsigned int tx = 0; tx < 2; ++tx) {
+            const unsigned int source = tx ? TX_RFPLL : RX_RFPLL;
+            for (unsigned int error = 0; error < ARRAY_SIZE(errors); ++error) {
+                memset(clocks, 0, sizeof(clocks));
+                memset(scales, 0, sizeof(scales));
+                for (unsigned int i = 0; i < NUM_AD9361_CLKS; ++i) {
+                    clocks[i].rate          = rates[i];
+                    phy.clks[i]             = &clocks[i];
+                    scales[i].source        = i;
+                    scales[i].parent_source = parents[i];
+                    scales[i].phy           = &phy;
+                    scales[i].spi           = &spi;
+                    scales[i].mult = scales[i].div = 1;
+                }
+                phy.current_rx_lo_freq       = 450000000;
+                phy.current_tx_lo_freq       = 460000000;
+                phy.current_rx_use_tdd_table = false;
+                phy.current_tx_use_tdd_table = false;
+                memset(registers, 0, sizeof(registers));
+                registers[REG_INTEGER_BB_FREQ_WORD]     = 25;
+                registers[REG_BBPLL]                    = 2;
+                registers[REG_RX_ENABLE_FILTER_CTRL]    = 0xdc;
+                registers[REG_TX_ENABLE_FILTER_CTRL]    = 0xdc;
+                registers[REG_RX_INTEGER_BYTE_0]        = 180;
+                registers[REG_TX_INTEGER_BYTE_0]        = 184;
+                registers[REG_RFPLL_DIVIDERS]           = 0x22;
+                registers[REG_RX_CP_OVERRANGE_VCO_LOCK] = VCO_LOCK;
+                registers[REG_TX_CP_OVERRANGE_VCO_LOCK] = VCO_LOCK;
+                retune_lock_register = REG_RX_CP_OVERRANGE_VCO_LOCK;
+                if (tx) {
+                    retune_lock_register = REG_TX_CP_OVERRANGE_VCO_LOCK;
+                }
+                retune_error = errors[error];
+                operations   = 0;
+                int status;
+                if (tx) {
+                    status = ad9361_set_tx_lo_freq(&phy, 915000000);
+                } else {
+                    status = ad9361_set_rx_lo_freq(&phy, 915000000);
+                }
+                bool passed = status == errors[error];
+                if (error != 0) {
+                    passed &= clocks[source].rate == rates[source];
+                }
+                const unsigned int initial_operations = operations;
+                retune_error                          = 0;
+                operations                            = 0;
+                int retry;
+                if (tx) {
+                    retry = ad9361_set_tx_lo_freq(&phy, 915000000);
+                } else {
+                    retry = ad9361_set_rx_lo_freq(&phy, 915000000);
+                }
+                const unsigned int retry_operations = operations;
+                uint64_t actual                     = 0;
+                int readback;
+                if (tx) {
+                    readback = ad9361_get_tx_lo_freq(&phy, &actual);
+                } else {
+                    readback = ad9361_get_rx_lo_freq(&phy, &actual);
+                }
+                passed &= retry == 0 && readback == 0 && actual >= 914999998 &&
+                          actual <= 915000002;
+                if (error != 0) {
+                    passed &= retry_operations > 0;
+                }
+                ++cases;
+                if (!passed) {
+                    ++failures;
+                }
+                const char *result = passed ? "PASS" : "FAIL";
+                printf("retune tx=%u error=%d status=%d ops=%u retry=%d "
+                       "retry_ops=%u readback=%d actual=%llu %s\n",
+                       tx, errors[error], status, initial_operations, retry,
+                       retry_operations, readback, (unsigned long long)actual,
+                       result);
+            }
+        }
+        printf("retune errors: %u/%u failed\n", failures, cases);
+        return failures != 0;
     }
     if (argc == 2 && strcmp(argv[1], "--tracking-errors") == 0) {
         for (unsigned int layout = 0; layout < 3; ++layout) {
@@ -290,8 +421,10 @@ int main(int argc, char **argv)
     }
     if (argc == 2 &&
         (strcmp(argv[1], "--tx-calibration-errors") == 0 ||
-         strcmp(argv[1], "--tx-calibration-status") == 0)) {
+         strcmp(argv[1], "--tx-calibration-status") == 0 ||
+         strcmp(argv[1], "--tx-calibration-poll") == 0)) {
         calibration_status = strcmp(argv[1], "--tx-calibration-status") == 0;
+        calibration_poll = strcmp(argv[1], "--tx-calibration-poll") == 0;
         tx_calibration = true;
         phy.current_rx_bw_Hz = 56000000;
         phy.current_tx_bw_Hz = 56000000;
@@ -300,14 +433,21 @@ int main(int argc, char **argv)
             registers[REG_QUAD_CAL_STATUS_TX1] = TX1_LO_CONV | TX1_SSB_CONV;
             registers[REG_QUAD_CAL_STATUS_TX2] = TX1_LO_CONV | TX1_SSB_CONV;
             phy.last_tx_quad_cal_phase = 31;
-            if (calibration_status) {
+            if (calibration_status || calibration_poll) {
                 phy.last_tx_quad_cal_phase = 0xff;
             }
             operations = 0;
             calibration_error = errors[i];
+            failed_poll = false;
+            reads_after_failed_poll = 0;
             const int result = ad9361_do_calib(&phy, TX_QUAD_CAL, -1);
             printf("TX calibration error=%d result=%d operations=%u\n",
                    errors[i], result, operations);
+            if (calibration_poll && reads_after_failed_poll != 0) {
+                ++failures;
+                printf("continued polling after SPI failure: %u reads FAIL\n",
+                       reads_after_failed_poll);
+            }
             if (calibration_status && errors[i] != 0 &&
                 phy.last_tx_quad_cal_phase != 0xff) {
                 ++failures;
