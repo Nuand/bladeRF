@@ -668,6 +668,9 @@ static int run_queued_tx(struct bladerf_stream *stream,
     for (unsigned int i = 0; i < 5000; ++i) {
         MUTEX_LOCK(&stream->lock);
         bool stopping = stream->state != STREAM_RUNNING;
+        if (layout == BLADERF_RX_X1 && stream->format == BLADERF_FORMAT_SC16_Q11) {
+            stream->error_code = BLADERF_ERR_TIMEOUT;
+        }
         if (tx_queued && stream->drain_on_shutdown &&
             stream->transfer_timeout != 0 && !tx_stalled) {
             if (drain_notice[1] >= 0) {
@@ -1122,6 +1125,13 @@ static void test_format_order(struct bladerf *dev, const char *mode)
         board.get_sample_rate = read_stream_rate;
         dev->board            = &board;
         backend.enable_module = track_rx_resume;
+        int16_t sample[2];
+        REQUIRE(bladerf_sync_config(dev, BLADERF_RX_X1, BLADERF_FORMAT_SC16_Q11,
+                                    8, 4096, 1, 1000) == 0);
+        REQUIRE(bladerf_sync_rx(dev, sample, 1, NULL, 1000) ==
+                BLADERF_ERR_TIMEOUT);
+        REQUIRE(sync_worker_wait_for_state(sync->worker, SYNC_WORKER_STATE_IDLE,
+                                           1000) == 0);
         for (unsigned int mask = 1; mask <= 3; ++mask) {
             stream_rffe = 1u << _get_rffe_control_bit_for_dir(BLADERF_RX);
             for (unsigned int i = 0; i < 2; ++i) {
