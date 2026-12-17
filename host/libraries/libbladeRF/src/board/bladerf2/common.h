@@ -30,6 +30,8 @@
 #include "helpers/version.h"
 #include "streaming/sync.h"
 
+#define AD936X_TX_OUTPUT_MASK 0x40
+
 
 /******************************************************************************/
 /* Types */
@@ -182,6 +184,7 @@ struct bladerf2_board_data {
     /* Quick Tune Profile Status */
     uint16_t quick_tune_tx_profile;
     uint16_t quick_tune_rx_profile;
+    bladerf_frequency quick_tune_rx_frequency[NUM_BBP_FASTLOCK_PROFILES];
 
     /* RFIC backend command handling */
     struct controller_fns const *rfic;
@@ -492,6 +495,8 @@ bool is_valid_fpga_size(struct bladerf *dev,
                         size_t len);
 
 bool is_valid_fw_size(size_t len);
+
+int bladerf2_sync_peer_port(struct bladerf *dev, bladerf_channel ch);
 
 bladerf_tuning_mode default_tuning_mode(struct bladerf *dev);
 

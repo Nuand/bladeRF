@@ -22,6 +22,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "ad936x_helpers.h"
 #include "board/board.h"
 #include "capabilities.h"
 #include "common.h"
@@ -389,6 +390,31 @@ bool check_total_sample_rate(struct bladerf *dev)
     }
 
     return true;
+}
+
+/* A quick tune changes one live port without updating the host PHY.
+ * The next no-OS port setter programs both directions from that PHY. */
+int bladerf2_sync_peer_port(struct bladerf *dev, bladerf_channel ch)
+{
+    struct bladerf2_board_data *data = dev->board_data;
+    const bool tx = BLADERF_CHANNEL_IS_TX(ch);
+    uint64_t value;
+
+    if ((tx && !data->quick_tune_rx_profile) ||
+        (!tx && !data->quick_tune_tx_profile)) {
+        return 0;
+    }
+    CHECK_STATUS(dev->backend->ad9361_spi_read(
+        dev, AD936X_READ | AD936X_CNT(1) | AD936X_REG_INPUT_SELECT, &value));
+    const uint8_t ports = value >> AD936X_SPI_FIRST_BYTE_SHIFT;
+    if (!tx) {
+        data->phy->pdata->rf_tx_output_sel = (ports & AD936X_TX_OUTPUT_MASK) != 0;
+    } else if ((ports & AD936X_RX_INPUT_MASK) == 0x03) {
+        data->phy->pdata->rf_rx_input_sel = AD936X_A_BALANCED;
+    } else if ((ports & AD936X_RX_INPUT_MASK) == 0x0c) {
+        data->phy->pdata->rf_rx_input_sel = AD936X_B_BALANCED;
+    }
+    return 0;
 }
 
 bool does_rffe_dir_have_enabled_ch(uint32_t reg, bladerf_direction dir)

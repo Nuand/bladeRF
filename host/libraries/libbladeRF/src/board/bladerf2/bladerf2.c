@@ -1556,6 +1556,7 @@ static int bladerf2_set_rf_port(struct bladerf *dev,
         RETURN_INVAL("port", "is not valid");
     }
 
+    CHECK_STATUS(bladerf2_sync_peer_port(dev, ch));
     if (BLADERF_CHANNEL_IS_TX(ch)) {
         CHECK_AD936X(ad9361_set_tx_rf_port_output(phy, port_id));
     } else {
@@ -1793,6 +1794,9 @@ static int bladerf2_get_quick_tune(struct bladerf *dev,
     CHECK_STATUS(dev->backend->rffe_fastlock_save(
         dev, is_tx, next.rffe_profile, next.nios_profile));
 
+    if (!is_tx) {
+        board_data->quick_tune_rx_frequency[next.nios_profile] = freq;
+    }
     *quick_tune = next;
     if (!update) {
         (*profile_count)++;
@@ -1822,9 +1826,26 @@ static int bladerf2_schedule_retune(struct bladerf *dev,
         return BLADERF_ERR_UNSUPPORTED;
     }
 
-    return dev->backend->retune2(dev, ch, timestamp, quick_tune->nios_profile,
-                                 quick_tune->rffe_profile, quick_tune->port,
-                                 quick_tune->spdt);
+    struct bladerf_quick_tune profile = *quick_tune;
+    if (!BLADERF_CHANNEL_IS_TX(ch)) {
+        const bool calibrated = gain_cal_rx_crossover(dev->gain_tbls, 0) != 0;
+        if (profile.nios_profile < board_data->quick_tune_rx_profile) {
+            const bladerf_frequency freq =
+                board_data->quick_tune_rx_frequency[profile.nios_profile];
+            const bladerf_frequency normal =
+                board_data->tuning_mode == BLADERF_TUNING_MODE_HOST
+                    ? board_data->rx_switchover_hz
+                    : 0;
+            CHECK_STATUS(bladerf2_quick_tune_route(
+                ch, freq, calibrated ? GAIN_CAL_V1_RX_CROSSOVER_HZ : normal,
+                &profile));
+        } else if (calibrated) {
+            return BLADERF_ERR_INVAL;
+        }
+    }
+    return dev->backend->retune2(dev, ch, timestamp, profile.nios_profile,
+                                 profile.rffe_profile, profile.port,
+                                 profile.spdt);
 }
 
 static int bladerf2_cancel_scheduled_retunes(struct bladerf *dev,

@@ -367,6 +367,9 @@ static int _rfic_host_enable_module(struct bladerf *dev,
         }
 
         /* Select RFIC port */
+        if (dir_enable) {
+            CHECK_STATUS(bladerf2_sync_peer_port(dev, ch));
+        }
         CHECK_STATUS(
             set_ad9361_port_by_freq(phy, ch, dir_enable, freq, rx_crossover));
 
@@ -581,6 +584,10 @@ static int _rfic_host_select_band(struct bladerf *dev,
         if (enabled) {
             port_ch = bch;
         }
+    }
+
+    if (_rffe_ch_enabled(reg, port_ch)) {
+        CHECK_STATUS(bladerf2_sync_peer_port(dev, ch));
     }
 
     /* Write RFFE control register */
