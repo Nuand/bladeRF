@@ -1938,6 +1938,92 @@ TEST_F(hil, shared_lo_gain_calibration)
     fs::remove_all(dir);
 }
 
+#if LIBBLADERF_API_VERSION >= 0x02070000
+TEST_F(hil, quick_tune_shared_slots)
+{
+    const auto rx = BLADERF_CHANNEL_RX(0);
+    const bladerf_frequency original = 2400000000ULL;
+    const bladerf_sample_rate rate = 4000000;
+    for (auto *device : devices) {
+        struct bladerf_version fpga{};
+        ASSERT_EQ(0, bladerf_fpga_version(device, &fpga));
+        const bool legacy = std::make_tuple(fpga.major, fpga.minor, fpga.patch) <
+                            std::make_tuple(0, 16, 1);
+        const int expected = legacy ? BLADERF_ERR_UNSUPPORTED : 0;
+        if (legacy) {
+            RecordProperty("legacy_readback", "host");
+            ASSERT_EQ(0, bladerf_set_tuning_mode(device, BLADERF_TUNING_MODE_HOST));
+        }
+        ASSERT_EQ(0, bladerf_set_sample_rate(device, rx, rate, nullptr));
+        ASSERT_EQ(0, bladerf_sync_config(device, BLADERF_RX_X1,
+                                         BLADERF_FORMAT_SC16_Q11_META,
+                                         16, 8192, 8, 3000));
+        ASSERT_EQ(0, bladerf_enable_module(device, rx, true));
+        ASSERT_EQ(0, bladerf_set_frequency(device, rx, original));
+        std::array<bladerf_quick_tune, 10> profiles{};
+        for (auto &profile : profiles) {
+            ASSERT_EQ(0, bladerf_get_quick_tune(device, rx, &profile));
+        }
+
+        ASSERT_EQ(profiles[1].rffe_profile, profiles[9].rffe_profile);
+        ASSERT_EQ(0, bladerf_set_frequency(device, rx, 2450000000ULL));
+        ASSERT_EQ(0, bladerf_update_quick_tune(device, rx, &profiles[2]));
+        EXPECT_EQ(expected, bladerf_update_quick_tune(device, rx, &profiles[1]));
+        ASSERT_EQ(0, bladerf_schedule_retune(device, rx, BLADERF_RETUNE_NOW,
+                                             0, &profiles[9]));
+        bladerf_frequency recalled;
+        ASSERT_EQ(0, bladerf_get_frequency(device, rx, &recalled));
+        EXPECT_NEAR(original, recalled, 1000);
+
+        ASSERT_EQ(profiles[0].rffe_profile, profiles[8].rffe_profile);
+        ASSERT_EQ(0, bladerf_set_frequency(device, rx, 2475000000ULL));
+        struct bladerf_quick_tune extra{};
+        if (!legacy) {
+            for (unsigned i = profiles.size(); i < 16; ++i) {
+                ASSERT_EQ(0, bladerf_get_quick_tune(device, rx, &extra));
+            }
+        }
+        bladerf_timestamp now;
+        ASSERT_EQ(0, bladerf_get_timestamp(device, BLADERF_RX, &now));
+        const auto due = now + rate / 4;
+        ASSERT_EQ(0, bladerf_schedule_retune(device, rx, due, 0, &profiles[0]));
+        const int busy = legacy ? BLADERF_ERR_UNSUPPORTED : BLADERF_ERR_WOULD_BLOCK;
+        EXPECT_EQ(busy, bladerf_update_quick_tune(device, rx, &profiles[8]));
+        if (!legacy) {
+            ASSERT_EQ(0, bladerf_get_quick_tune(device, rx, &extra));
+            ASSERT_EQ(profiles[0].rffe_profile, extra.rffe_profile);
+        }
+        ASSERT_EQ(0, bladerf_get_timestamp(device, BLADERF_RX, &now));
+        ASSERT_LT(now, due);
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        ASSERT_EQ(0, bladerf_get_timestamp(device, BLADERF_RX, &now));
+        ASSERT_GT(now, due);
+        ASSERT_EQ(0, bladerf_get_frequency(device, rx, &recalled));
+        EXPECT_NEAR(original, recalled, 1000);
+        ASSERT_EQ(0, bladerf_cancel_scheduled_retunes(device, rx));
+        ASSERT_EQ(0, bladerf_set_frequency(device, rx, 2475000000ULL));
+        EXPECT_EQ(expected, bladerf_update_quick_tune(device, rx, &profiles[8]));
+        if (!legacy) {
+            ASSERT_EQ(0, bladerf_schedule_retune(device, rx, BLADERF_RETUNE_NOW,
+                                                 0, &profiles[8]));
+            ASSERT_EQ(0, bladerf_get_frequency(device, rx, &recalled));
+            ASSERT_NEAR(2475000000ULL, recalled, 1000);
+            ASSERT_EQ(0, bladerf_get_timestamp(device, BLADERF_RX, &now));
+            const auto next = now + rate;
+            ASSERT_EQ(0, bladerf_schedule_retune(device, rx, next, 0, &profiles[0]));
+            ASSERT_EQ(0, bladerf_get_frequency(device, rx, &recalled));
+            EXPECT_NEAR(2475000000ULL, recalled, 1000);
+            ASSERT_EQ(0, bladerf_cancel_scheduled_retunes(device, rx));
+            ASSERT_EQ(0, bladerf_get_timestamp(device, BLADERF_RX, &now));
+            ASSERT_LT(now, next);
+            ASSERT_EQ(0, bladerf_get_frequency(device, rx, &recalled));
+            EXPECT_NEAR(2475000000ULL, recalled, 1000);
+        }
+        ASSERT_EQ(0, bladerf_enable_module(device, rx, false));
+    }
+}
+#endif
+
 TEST_F(hil, quick_tune_refresh) {
 #if LIBBLADERF_API_VERSION >= 0x02070000
     const bladerf_frequency original_frequency = 2997000000;
