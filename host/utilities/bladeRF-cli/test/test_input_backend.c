@@ -27,16 +27,18 @@ int main(void)
     FILE *file = tmpfile();
     int status = 1;
     char *line;
+    char comment[CLI_MAX_LINE_LEN + 32];
 
     if (file == NULL) {
         return 1;
     }
-    fputs("echo first\r\necho second\necho last", file);
+    snprintf(comment, sizeof(comment), "#%*secho tail", CLI_MAX_LINE_LEN - 1, "");
+    fprintf(file, "echo first\r\n%s\r\necho second\necho last", comment);
     rewind(file);
     if (input_init() != 0 || input_set_input(file) != 0) {
         goto out;
     }
-    const char *expected[] = { "echo first", "echo second", "echo last" };
+    const char *expected[] = { "echo first", comment, "echo second", "echo last" };
     unsigned int i;
     for (i = 0; i < sizeof(expected) / sizeof(expected[0]); ++i) {
         line = input_get_line(CLI_DEFAULT_PROMPT);
