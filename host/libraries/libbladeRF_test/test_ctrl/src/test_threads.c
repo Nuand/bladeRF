@@ -252,11 +252,13 @@ failure_count test_threads(struct bladerf *dev, struct app_params *p, bool quiet
 
     if (launch_task(&rx) != 0) {
         PR_ERROR("%s: Failed to launch RX thread\n", __FUNCTION__);
+        failures++;
         goto out;
     }
 
     if (launch_task(&tx) != 0) {
         PR_ERROR("%s: Failed to launch TX thread\n", __FUNCTION__);
+        failures++;
         goto out;
     }
 
