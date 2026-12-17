@@ -57,6 +57,7 @@ struct sync_worker {
     /* These items should be accessed while holding state_lock */
     sync_worker_state state;
     int err_code;
+    bool start_pending;
     MUTEX state_lock;
     COND state_changed;           /* Worker thread uses this to inform a
                                    * waiting main thread about a state

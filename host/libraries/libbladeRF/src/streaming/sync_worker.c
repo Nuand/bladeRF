@@ -494,6 +494,16 @@ int sync_worker_deinit(struct sync_worker *w, MUTEX *lock, COND *cond)
 
 void sync_worker_submit_request(struct sync_worker *w, unsigned int request)
 {
+    if (request == SYNC_WORKER_START) {
+        MUTEX_LOCK(&w->state_lock);
+        if (w->state != SYNC_WORKER_STATE_IDLE || w->start_pending) {
+            MUTEX_UNLOCK(&w->state_lock);
+            return;
+        }
+        w->start_pending = true;
+        MUTEX_UNLOCK(&w->state_lock);
+    }
+
     MUTEX_LOCK(&w->request_lock);
     w->requests |= request;
     COND_SIGNAL(&w->requests_pending);
@@ -573,6 +583,9 @@ static void set_state(struct sync_worker *w, sync_worker_state state)
 {
     MUTEX_LOCK(&w->state_lock);
     w->state = state;
+    if (state == SYNC_WORKER_STATE_RUNNING) {
+        w->start_pending = false;
+    }
     COND_SIGNAL(&w->state_changed);
     MUTEX_UNLOCK(&w->state_lock);
 }
