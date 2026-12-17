@@ -210,15 +210,21 @@ EOF
         exit
         ;;
     timing)
-        COMPONENT_TIMING_GATE=$(sed -n '/^    if ! awk /,/^    echo ""/p' \
-            "$COMPONENT_ROOT/hdl/quartus/build_bladerf.sh" | sed '$d')
+        COMPONENT_TIMING_GATE=$(sed -n '/^    RBF=/,/^    echo ""/p' \
+            "$COMPONENT_ROOT/hdl/quartus/build_bladerf.sh" | sed '/^    pushd /,/^    popd$/d')
         test -n "$COMPONENT_TIMING_GATE"
+        cd "$COMPONENT_BUILD"
+        mkdir output_files published
+        printf 'new\n' > output_files/timing.rbf
+        touch output_files/timing.fit.rpt output_files/timing.fit.summary
         COMPONENT_FAILURES=0
-        for COMPONENT_CASE in valid negative missing_slack pll loop loop_node \
+        for COMPONENT_CASE in valid negative missing_slack missing_summary pll loop loop_node \
                               missing_report empty_report clock_sync clock_sync_vector \
                               clock_sync_params tx_reset vendor_fifo unused_ip; do
+            printf 'old\n' > published/timing.rbf
             printf 'Slack : 0.100\n' > "$COMPONENT_BUILD/timing.sta.summary"
             printf 'TimeQuest timing report\n' > "$COMPONENT_BUILD/timing.sta.rpt"
+            cp timing.sta.* published/
             COMPONENT_EXPECTED=1
             case "$COMPONENT_CASE" in
                 valid) COMPONENT_EXPECTED=0 ;;
@@ -239,16 +245,25 @@ EOF
                     COMPONENT_EXPECTED=0
                     printf 'Warning (20013): Ignored assignments for entity "fft64" -- entity does not exist in design\n' >> "$COMPONENT_BUILD/timing.sta.rpt"
                     ;;
+                missing_summary) unlink "$COMPONENT_BUILD/timing.sta.summary" ;;
                 missing_report) unlink "$COMPONENT_BUILD/timing.sta.rpt" ;;
                 empty_report) : > "$COMPONENT_BUILD/timing.sta.rpt" ;;
             esac
+            mv timing.sta.* output_files/
             COMPONENT_RESULT=0
-            BUILD_OUTPUT_DIR="$COMPONENT_BUILD" BUILD_NAME=timing \
-                sh -c "$COMPONENT_TIMING_GATE" \
+            work_dir=. rev=timing BUILD_OUTPUT_DIR=published BUILD_NAME=timing \
+                sh -ec "$COMPONENT_TIMING_GATE" \
                 > "$COMPONENT_BUILD/$COMPONENT_CASE.log" 2>&1 || COMPONENT_RESULT=$?
+            mv output_files/timing.sta.* .
             if [ "$COMPONENT_RESULT" -ne "$COMPONENT_EXPECTED" ]; then
                 printf 'FAIL: timing case=%s exit=%s expected=%s\n' \
                     "$COMPONENT_CASE" "$COMPONENT_RESULT" "$COMPONENT_EXPECTED" >&2
+                COMPONENT_FAILURES=$((COMPONENT_FAILURES + 1))
+            fi
+            COMPONENT_IMAGE=old
+            if [ "$COMPONENT_EXPECTED" -eq 0 ]; then COMPONENT_IMAGE=new; fi
+            if ! grep -qx "$COMPONENT_IMAGE" published/timing.rbf; then
+                printf 'FAIL: timing case=%s expected %s image\n' "$COMPONENT_CASE" "$COMPONENT_IMAGE" >&2
                 COMPONENT_FAILURES=$((COMPONENT_FAILURES + 1))
             fi
         done
