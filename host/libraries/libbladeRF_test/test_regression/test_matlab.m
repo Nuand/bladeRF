@@ -59,9 +59,11 @@ function s = libstruct(name)
 end
 
 function ptr = libpointer(name, value = [])
-    global rx_metadata
+    global rx_metadata native_version
     if strcmp(name, 'bladerf_metadata') && ~isempty(rx_metadata)
         value = rx_metadata;
+    elseif strcmp(name, 'bladerf_version')
+        value = native_version;
     end
     ptr = struct('value', value, 'Value', value);
 end
@@ -104,7 +106,7 @@ assert([fmt.BLADERF_FORMAT_SC16_Q11; fmt.BLADERF_FORMAT_SC16_Q11_PACKED;
         fmt.BLADERF_FORMAT_SC16_Q11_META; fmt.BLADERF_FORMAT_PACKET_META;
         fmt.BLADERF_FORMAT_SC8_Q7; fmt.BLADERF_FORMAT_SC8_Q7_META], expected);
 
-global calls reject_enable missing
+global calls reject_enable missing rx_metadata native_version
 calls = {};
 reject_enable = false;
 missing = {'bladerf_open'};
@@ -112,8 +114,23 @@ fail("bladeRF.log_level('info')", 'Failed to find functions');
 missing = {'bladerf_update_quick_tune', 'bladerf_open'};
 fail("bladeRF.log_level('info')", 'Failed to find functions');
 missing = {'bladerf_update_quick_tune'};
+native_version = struct('major', 2, 'minor', 6, 'patch', 1, 'describe', '2.6.1');
 b = bladeRF();
 missing = {};
+b.rx.start();
+for n = [8 6]
+    rx_metadata = struct('actual_count', n, 'status', uint32(1), ...
+                         'timestamp', uint64(123456));
+    [~, ~, count, overrun] = b.receive(8);
+    assert(count, n);
+    assert(overrun, n < 8);
+end
+rx_metadata = [];
+b.rx.stop();
+delete(b);
+
+native_version = struct('major', 2, 'minor', 7, 'patch', 0, 'describe', '2.7.0');
+b = bladeRF();
 b.tx.start();
 b.transmit([1; 1i], 2, 0, true, true);
 assert(calls{end}{1}, 'bladerf_sync_tx');
@@ -163,7 +180,6 @@ b.rx.config.timeout_ms = 200;
 reject_enable = false;
 b.rx.start();
 assert(calls{end}, {'bladerf_enable_module', 0, true});
-global rx_metadata
 for result = [8 0 0; 8 4 0; 6 0 1; 8 1 1; 8 5 1]'
     rx_metadata = struct('actual_count', result(1), 'status', uint32(result(2)), ...
                          'timestamp', uint64(123456));
