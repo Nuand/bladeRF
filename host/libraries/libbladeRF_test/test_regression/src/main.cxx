@@ -984,6 +984,105 @@ TEST_F(hil, calibrated_rx_switchover)
     fs::remove_all(dir);
 }
 
+TEST_F(hil, DISABLED_calibrated_rx_queued_retune)
+{
+    namespace fs = std::filesystem;
+    const auto dir =
+        fs::temp_directory_path() /
+        ("bladerf-rx-queue-" +
+         std::to_string(
+             std::chrono::steady_clock::now().time_since_epoch().count()));
+    ASSERT_TRUE(fs::create_directory(dir));
+    const auto rx = dir / "rx_sweep.csv";
+    ASSERT_TRUE(fs::copy_file(fs::path("output") / rx.filename(), rx));
+
+    const auto corrected = BLADERF_CHANNEL_RX(1);
+    auto exercise = [&](bladerf *dev) {
+        ASSERT_EQ(0, bladerf_enable_module(dev, BLADERF_CHANNEL_RX(0), true));
+        ASSERT_EQ(0, bladerf_enable_module(dev, corrected, true));
+        bladerf_quick_tune head{};
+        ASSERT_EQ(0, bladerf_set_frequency(dev, corrected, 3100000000ULL));
+        ASSERT_EQ(0, bladerf_get_quick_tune(dev, corrected, &head));
+        ASSERT_EQ(0, bladerf_set_frequency(dev, corrected, 2700000000ULL));
+        ASSERT_EQ(0, bladerf_sync_config(dev, BLADERF_RX_X2,
+                                         BLADERF_FORMAT_SC16_Q11_META,
+                                         16, 8192, 8, 3000));
+        for (bool load : { true, false }) {
+            const auto ch = load ? BLADERF_CHANNEL_RX(0) : corrected;
+            bladerf_quick_tune profile{};
+            bladerf_timestamp now;
+            ASSERT_EQ(0, bladerf_get_quick_tune(dev, ch, &profile));
+            ASSERT_EQ(0, bladerf_get_timestamp(dev, BLADERF_RX, &now));
+            ASSERT_EQ(0, bladerf_schedule_retune(dev, ch, now + 100000000,
+                                                 0, &profile));
+            auto change = [&]() {
+                if (load) {
+                    return bladerf_load_gain_calibration(dev, corrected,
+                                                         rx.string().c_str());
+                }
+                return bladerf_enable_gain_calibration(dev, corrected, false);
+            };
+            EXPECT_EQ(BLADERF_ERR_WOULD_BLOCK, change());
+            ASSERT_EQ(0, bladerf_cancel_scheduled_retunes(dev, ch));
+            if (load) {
+                ASSERT_EQ(0, bladerf_get_timestamp(dev, BLADERF_RX, &now));
+                ASSERT_GT(now, BLADERF_RETUNE_NOW);
+                ASSERT_EQ(0, bladerf_schedule_retune(
+                                 dev, ch, now + 100000000, 0, &head));
+                ASSERT_EQ(0, bladerf_schedule_retune(dev, ch, now, 0, &profile));
+                EXPECT_EQ(BLADERF_ERR_WOULD_BLOCK, change());
+                ASSERT_EQ(0, bladerf_cancel_scheduled_retunes(dev, ch));
+
+                bladerf_sample_rate rate;
+                ASSERT_EQ(0, bladerf_get_sample_rate(dev, ch, &rate));
+                for (bool pending : { true, false }) {
+                    ASSERT_EQ(0, bladerf_get_timestamp(dev, BLADERF_RX, &now));
+                    const auto deadline = now + rate / 5;
+                    ASSERT_EQ(0, bladerf_schedule_retune(dev, ch, deadline,
+                                                         0, &profile));
+                    if (!pending) {
+                        std::this_thread::sleep_for(std::chrono::milliseconds(250));
+                        ASSERT_EQ(0, bladerf_get_timestamp(dev, BLADERF_RX, &now));
+                        ASSERT_GT(now, deadline);
+                    }
+                    for (auto format : { BLADERF_FORMAT_SC16_Q11,
+                                         BLADERF_FORMAT_SC16_Q11_META }) {
+                        ASSERT_EQ(0, bladerf_sync_config(dev, BLADERF_RX_X2,
+                                                         format, 16, 8192, 8, 3000));
+                    }
+                    ASSERT_EQ(0, bladerf_get_timestamp(dev, BLADERF_RX, &now));
+                    ASSERT_LT(now, deadline);
+                    if (pending) {
+                        EXPECT_EQ(BLADERF_ERR_WOULD_BLOCK, change());
+                        ASSERT_EQ(0, bladerf_cancel_scheduled_retunes(dev, ch));
+                    }
+                }
+                ASSERT_EQ(0, change());
+                ASSERT_GT(now, BLADERF_RETUNE_NOW);
+                ASSERT_EQ(0, bladerf_schedule_retune(dev, ch, now, 0, &profile));
+                ASSERT_EQ(0, bladerf_enable_gain_calibration(dev, corrected, false));
+            }
+            ASSERT_EQ(0, change());
+        }
+    };
+    for (size_t i = 0; i < devices.size(); ++i) {
+        auto *dev = devices[i];
+        bladerf_tuning_mode saved_mode;
+        ASSERT_EQ(0, bladerf_get_tuning_mode(dev, &saved_mode));
+        const auto mode =
+            i == 0 ? BLADERF_TUNING_MODE_HOST : BLADERF_TUNING_MODE_FPGA;
+        SCOPED_TRACE(i == 0 ? "host" : "fpga");
+        ASSERT_EQ(0, bladerf_set_tuning_mode(dev, mode));
+        exercise(dev);
+        EXPECT_EQ(0, bladerf_cancel_scheduled_retunes(dev, corrected));
+        EXPECT_EQ(0, bladerf_enable_gain_calibration(dev, corrected, false));
+        EXPECT_EQ(0, bladerf_enable_module(dev, corrected, false));
+        EXPECT_EQ(0, bladerf_enable_module(dev, BLADERF_CHANNEL_RX(0), false));
+        EXPECT_EQ(0, bladerf_set_tuning_mode(dev, saved_mode));
+    }
+    fs::remove_all(dir);
+}
+
 class hil_corrections : public hil, public ::testing::WithParamInterface<std::pair<unsigned, unsigned>> {
     void SetUp() override {
         correction_control = GetParam().first;
