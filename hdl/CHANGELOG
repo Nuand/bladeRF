@@ -6,6 +6,62 @@ hosted on GitHub: https://github.com/nuand/bladeRF
 ================================================================================
 
 --------------------------------
+2026.12 (2026-12-16)
+--------------------------------
+ * Hosted bladeRF 2.0 micro images report v0.16.1. Other packaged images
+   report v0.16.0.
+ * Wait for the first scheduled TX timestamp even when the header is
+   already available as the FIFO reader starts (#1082).
+ * Keep the requested micro quick-tune frequency when another profile
+   uses the same RFIC slot, including while a retune is pending.
+ * Pause micro digital loopback reads early enough to leave room for
+   sample pairs already in flight (#1140).
+ * Buffer a second block of micro ADS-B messages so that the first
+   message after a full USB block is preserved (#1143).
+ * On bladeRF 2.0 micro, wait for the next TX metadata header before
+   reading the first sample pair. This prevents single-channel TX stalls
+   between blocks even when digital loopback requests data every clock.
+ * On classic bladeRF, finish LMS register writes before giving AGC the
+   SPI bus. This fixes intermittent RX retune failures observed on x115.
+ * Track TX packet length independently of sample DMA transfers. Preserve
+   the end-of-packet marker beyond 2,048 words, including when reads stall.
+ * On bladeRF 2.0 micro, keep the end of a scheduled TX transfer from
+   incrementing the underrun counter when no more samples are due.
+ * Count separate RX FIFO loss episodes, including partial sample groups
+   discarded at holdoff.
+ * Return zero for a fresh hosted micro counter snapshot when the RF clock
+   stays stopped. High-word reads use the preceding low-word snapshot.
+   Cached high words and reserved addresses acknowledge in two system clocks.
+ * Use the release locale for direct builds. Both Quartus versions use
+   seed 8 for Micro hosted xA4. An explicit -S takes precedence.
+ * On Quartus 20.1, use seed 4 for Micro ADS-B xA4 and xA9, seed 3 for
+   WLAN xA9 and seed 5 for foxhunt xA5.
+ * On Quartus 23.1, use seed 2 for Micro hosted xA9 and ADS-B xA4, and
+   seed 5 for foxhunt xA4.
+ * Check timing and FIFO constraints across all 22 catalogue images,
+   including classic FSK bridge and QPSK TX.
+ * Validate timing reports from the current build before copying the
+   image, including when -D reuses an output directory.
+ * Initialize the no-OS submodule for micro builds. Classic image builds
+   and the FPGA build catalogue no longer fetch the host FSK utility.
+ * Micro Nios images report the supported host and FPGA tuning modes.
+ * Expose coherent RX overrun and TX underrun counters to libbladeRF.
+ * Preserve RX metadata payloads across FIFO holdoff and round signed
+   12-bit samples when packing SC8. Restart packing on a complete sample
+   group after holdoff. Classic hosted RX counters and digital loopback
+   bypass LMS IQ/DC correction, preserving their sample words.
+ * Select the 80 MHz LVDS clock profile for WLAN xA9 and the 64 MHz profile
+   for micro ADS-B at 16 MS/s.
+ * Gate future timed TX samples until their timestamp and account for
+   FIFO reads across metadata message boundaries in X2 operation.
+ * Classic headless runs a standalone RAM test without host version readback.
+ * Restore classic ADS-B message delivery and clear both RX FIFOs on stop.
+ * Cross clock domains coherently in classic ATSC TX. Use USB samples in
+   the classic QPSK TX and FSK bridge examples.
+ * Use hardware clocks for Morse timing and RF-off repeat gaps in micro
+   foxhunt. Include foxhunt xA5 in the parallel --all build.
+
+--------------------------------
 v0.16.0 (2025-05-06)
 --------------------------------
 

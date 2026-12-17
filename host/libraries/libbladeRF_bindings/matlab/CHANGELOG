@@ -5,6 +5,23 @@ For more detailed information, please see the git change log and issue tracker
 hosted on GitHub: https://github.com/nuand/bladeRF
 ================================================================================
 
+v1.1.0 (2026.12)
+--------------------------------
+ * Expose bladerf_update_quick_tune() through the MATLAB prototype so
+   callers can refresh an existing quick-tune profile with libbladeRF
+   2.7.0. Warn and continue loading when only this function is missing.
+ * Match all six sample formats to libbladeRF, including packed SC16
+   and SC16 with metadata (#1145).
+ * Report overruns between full RX reads with libbladeRF 2.7. Use the
+   sample count on 2.6.1 to avoid reporting late TX as an RX overrun.
+   Return the timestamp from the received metadata.
+ * Initialize transmit metadata flags before setting burst flags (#1150).
+ * Read and write gain and gain mode on the selected channel. Disable
+   the previous channel when switching an active port (#1151).
+ * Pass transmit timeouts in milliseconds. Convert the tone example's
+   burst duration from seconds to milliseconds (#1152).
+ * Accept both the current and legacy baseband RX mux names (#1153).
+
 v1.1.0 (2025-05-06)
 --------------------------------
  * Add bladerf_image_type_to_string API binding

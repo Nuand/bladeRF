@@ -5,6 +5,19 @@ For more detailed information, please see the git change log and issue tracker
 hosted on GitHub: https://github.com/nuand/bladeRF
 ================================================================================
 
+v2.6.1 (2026.12)
+--------------------------------
+ * Pause USB traffic before resetting endpoint DMA. Resume traffic even
+   if the reset fails, and report errors from either operation (#1118).
+ * Notify SuperSpeed hosts when the RX endpoint is ready after reset to
+   resume queued reads (#1118).
+ * Stop processing rejected USB requests and stop FPGA configuration if
+   the DMA buffer allocation fails (#1096).
+ * Preserve full-width serial and FPGA autoload fields (#1096).
+ * Check binary field checksums before using serial or autoload data.
+   Read both checksum bytes independently so an odd offset works with
+   the seven-digit xA4 FPGA length (#344).
+
 v2.6.1 (2026-05-06)
 --------------------------------
  * Add Renesas AT25FF321A SPI flash support

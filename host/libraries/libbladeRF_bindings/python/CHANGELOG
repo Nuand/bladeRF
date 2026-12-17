@@ -5,6 +5,37 @@ For more detailed information, please see the git change log and issue tracker
 hosted on GitHub: https://github.com/nuand/bladeRF
 ================================================================================
 
+v1.5.0 (2026.12)
+--------------------------------
+ * Validate writable sample buffers before interleaving or deinterleaving.
+ * Accept Direction values in get_channel_count() and support combined
+   metadata flags on Python 3.4 and 3.5.
+ * Return a consistent snapshot while replacing a gain calibration table.
+ * Keep CFFI declarations synchronized with the current libbladeRF header.
+ * Expose packed SC16, feature control, trigger control, and gain calibration.
+ * Expose rational rates, stream helpers, metadata, timestamps and
+   device modes.
+ * Validate synchronous buffers using the public sample representation and
+   total interleaved sample count, including fixed-width NumPy counts.
+ * Serialize sync_config() calls per direction. Transfers wait for pending
+   setup within their timeout before checking the buffer size.
+ * Raise WouldBlockError when sync_config() would change the layout or
+   format of a pending transfer. Stop the transfer before retrying.
+ * Preserve stream format selection with libbladeRF 2.5. Packed SC16
+   requires libbladeRF 2.6 or later. Use even packed sample counts with
+   libbladeRF 2.6. Version 2.7 also accepts odd counts.
+ * Report late TX separately from RX overruns in typed metadata for full
+   SC8 and SC16 reads with libbladeRF before 2.7. Preserve the native
+   status bits for short reads and raw metadata.
+ * Add Python API, header parity, packed RX, and deterministic RX X2 hardware
+   regressions (#1068).
+ * Remove deprecated setup metadata and fail packaging checks on warnings.
+ * Document Windows DLL dependency lookup failures (#989).
+ * Add public lifecycle and synchronous sample buffer helpers.
+ * Provide actionable native library loading failures and override support.
+ * Use one version source with PEP 517 build metadata.
+ * Document the bladerf-tool RX and TX sample file format.
+
 v1.4.0 (2025-05-06)
 --------------------------------
  * add support for SC16_Q11_META format

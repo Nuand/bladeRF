@@ -5,6 +5,16 @@ For more detailed information, please see the git change log and issue tracker
 hosted on GitHub: https://github.com/Nuand/bladeRF
 ================================================================================
 
+v1.10.0 (2026.12)
+--------------------------------
+ * Allow ten seconds for an armed trigger unless a timeout was set explicitly.
+ * Update the binary sample format when bit mode changes. Size TX buffers
+   for the active format and return stream errors to scripts.
+ * Read whole script lines with libedit, including long comments.
+ * Prefer libedit when both terminal libraries are installed. Use literal
+   paths in scripts or select libtecla with -DENABLE_LIBTECLA=ON for
+   environment variable and home directory expansion.
+
 v1.10.0 (2025-05-06)
 --------------------------------
  * Added sc16q11 packed format support

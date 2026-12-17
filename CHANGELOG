@@ -6,6 +6,261 @@ hosted on GitHub: https://github.com/Nuand/bladeRF
 ================================================================================
 
 --------------------------------------------------------------------------------
+ 2026.12 (2026-12-16)
+--------------------------------------------------------------------------------
+
+This release includes the following component versions.
+
+    * FPGA bitstream (bladeRF 2.0 micro hosted)    v0.16.1
+    * FPGA bitstream (other packaged images)       v0.16.0
+    * FX3 firmware                                 v2.6.1
+    * libbladeRF                                   v2.7.0
+    * bladeRF-cli                                  v1.10.0
+    * MATLAB & Simulink bindings                   v1.1.0
+    * Python bindings                              v1.5.0
+
+Changes since 2025.10
+
+* libbladeRF
+    - Preserve a configured single-channel stream when switching live RX
+      or TX ports on bladeRF 2.0 micro. Gqrx can switch RX1 to RX2 and back.
+    - Start asynchronous RX in the requested sample format on bladeRF
+      2.0 micro, including the first metadata buffer after a format
+      change (#1158).
+    - Discard queued RX samples on bladeRF 2.0 micro when changing the
+      synchronous sample format or switching between one and two channels.
+      Allow the first format change after a reported RX transfer timeout.
+    - Detect timestamp gaps across worker restarts within a synchronous
+      RX read and report the contiguous sample count.
+    - Interrupt blocked synchronous calls on bladeRF 1.0 before replacing
+      or disabling the stream. Resume deferred TX buffers in order after
+      a USB transfer error.
+    - Keep the stream worker running until it processes delayed USB
+      cancellations during shutdown (#1157).
+    - Preserve RX buffer order when restarting a libusb stream. On Windows,
+      wait for the CyAPI TX endpoint to start before accepting samples.
+    - Keep blocked asynchronous buffer submissions with their original run
+      when a stream restarts.
+    - Preserve synchronous call deadlines during reconfiguration and TX
+      drains. Reject stale calls when replacing a micro stream and drain
+      pending calls on close. Keep armed RX triggers responsive.
+    - Drain accepted TX transfers in their original format on a healthy stream
+      with a finite USB transfer timeout. A same-format reconfiguration can
+      cancel a backpressured burst scheduled beyond that timeout.
+    - Retry queued synchronous TX when the last USB transfer completes
+      during submission. Reduce USB padding after scheduled bursts while
+      preserving their final timestamp and the next burst boundary (#1149).
+    - Schedule long TX gaps on the FPGA after a silent transfer.
+    - Read and write flash field checksums at odd byte offsets (#344).
+    - Reject FPGA replacement on a micro with a configured stream before
+      programming the device. Support retrying an incomplete reload.
+    - Allow explicit FPGA loads with BLADERF_FORCE_NO_FPGA_PRESENT set.
+    - Match quick-tune RX routing to the 3 GHz crossover on older micro FPGA
+      images. Restore TX routing after calibration errors and propagate gain
+      calibration CSV conversion failures.
+    - Restore TX interface timing on xA4 and xA9 when leaving the
+      maximum-rate profile with both FIR filters bypassed.
+    - Add bladerf_update_quick_tune() to refresh an existing bladeRF 2.0
+      profile and bladerf_get_stream_counters() to read RX overruns and TX
+      underruns on supported FPGA images.
+    - Report RFIC access failures during host-controlled profile updates.
+    - Preserve USB flash read errors and support transferring all 65,536
+      pages of a 128-Mbit flash in one read or write call (#1119, #1120).
+    - On bladeRF 2.0 micro, switch to the high-band RX path above 2.538 GHz
+      to improve reception between the new crossover and 3 GHz. An explicit
+      frequency change reapplies gain correction on each calibrated channel
+      sharing that LO. Fastlock recall selects the current calibrated RX route.
+      BLADERF_MICRO2_RX_SWITCHOVER_FREQ overrides the host crossover per
+      device. Enabling a v1.0.0 table on either RX channel selects the low
+      band through 3 GHz for both channels.
+    - Keep TX mute state independent on each bladeRF 2.0 micro. Restore TX
+      gain control after selecting minimum gain. Isolate the TX ports
+      while host tuning runs AD9361 quadrature calibration.
+    - Discover supported tuning modes on bladeRF 2.0 device open and FPGA
+      reload. Select the controller advertised by single-mode images and
+      keep the existing selection policy for earlier images.
+    - Preserve dual-channel RX when TX stops and enable both RX channels
+      in FPGA tuning mode (#1109, #1110). Return signed RX gain when
+      reading back negative gains in FPGA tuning mode (#1114).
+    - Use the nearest measured gain correction outside the calibrated
+      frequency range. Allow TX gain changes after fastlock recall on
+      bladeRF 2.0 micro with older FPGA images. Read back the active
+      quick-tune frequency on supported images.
+    - Reject bladeRF 2.0 sample rates above 61.44 MS/s in normal mode and
+      122.88 MS/s in oversample mode, including fractional excesses.
+    - Calibrate RX to 56 MHz bandwidth when applying oversampling. Accept
+      valid bandwidth requests with a warning, preserve the filters and
+      return the active bandwidth when the caller requests it.
+    - Support synchronous SC16 Q11 RX with and without metadata while
+      oversampling. Warn when active streams exceed the recommended
+      aggregate sample payload of 320 MB/s.
+    - Preserve RX timestamps and scheduled TX burst boundaries. Pad TX
+      timestamp updates across metadata messages in X1 and X2 streams.
+    - Honor the synchronous caller's timeout across startup and buffer waits.
+      In the libusb backend, deliver early RX completions in submission order
+      and wake blocked submitters after transfer failures or device removal.
+      Stop RX promptly while TX holds the USB event lock. Continue
+      streaming when a libusb event wait times out on FreeBSD.
+    - In synchronous RX metadata, check BLADERF_META_STATUS_RX_HW_UNDERFLOW
+      for late TX packets discarded by the FPGA. Rebuild clients that used
+      BLADERF_META_FLAG_RX_HW_UNDERFLOW after updating their status check.
+      Bit 0 now indicates an RX overrun only.
+    - Simultaneous RX and TX on micro require the same format.
+    - Check packet-mode copy lengths against the received data and caller's
+      buffer. Allow a synchronous RX retry when the caller needs more space.
+      Skip zero-length USB completions between received packets.
+      The documented synchronous RX limitation at payload lengths of
+      252, 508, 764, ... 32-bit words still applies.
+    - Discard stale Nios replies after a control timeout so the next
+      register access receives its own reply (#1108). Reinitialize the
+      RFIC after FPGA reload and release host resources after device reset.
+    - Fix bladeRF classic Si5338 rational rate calculation, signed DC
+      calibration interpolation and TX DC correction readback.
+
+* FPGA
+    - Prevent single-channel TX stalls on bladeRF 2.0 micro when the first
+      samples of a block arrive before its metadata.
+    - Complete classic LMS writes before handing the SPI bus to AGC.
+      This fixes intermittent RX retune failures on x115.
+    - Avoid reporting a TX underrun after the last scheduled sample on
+      bladeRF 2.0 micro.
+    - Handle TX packets that span more than 2,048 payload words.
+    - Count distinct RX FIFO loss episodes. On hosted micro images, bound
+      the wait for a fresh counter snapshot. If the RF clock stays stopped,
+      that snapshot returns zero. High-word reads use the latched value.
+    - Preserve packet boundaries across consecutive reads and pauses in
+      the consumer, including WiPHY TX. Restore the micro ADS-B receive
+      FIFO on xA4, xA5 and xA9. The decoder samples at 16 MS/s with a
+      64 MHz LVDS clock.
+    - Preserve both sample lanes in micro FPGA digital loopback (#1140).
+      Buffer the next ADS-B message while USB starts reading a full
+      block on the micro (#1143).
+    - Expose stream discontinuity counters in bladeRF 2.0 micro hosted images.
+    - Round signed 12-bit RX samples when packing SC8. Preserve RX metadata
+      payloads across FIFO holdoff and align bladeRF classic loopback data
+      with its valid signal.
+    - Restore decoded ADS-B messages over USB on classic x40 and x115.
+      Flush the receive FIFOs when RX stops.
+    - Fix classic hosted AGC response and IQ correction clock crossings
+      and the Nios trim DAC readback sequence.
+    - Validate timing reports and required exceptions in Quartus builds.
+      Use -k to retain the working directory for an incremental build.
+      make test_all builds all 22 images once with build_bladerf.sh --all.
+      Use --release for the 11 public images. Both parallel batches stop
+      on the first failure and report the per-image log.
+    - Restore classic ATSC control and sample paths, QPSK TX and FSK bridge
+      USB streaming, and the standalone headless RAM self-test.
+    - Time foxhunt Morse elements and RF-off repeat gaps from hardware
+      clocks on xA4, xA5 and xA9.
+    - Use the same locale in direct and release FPGA builds. Update the
+      Micro xA4 fitter defaults for hosted on Quartus 20.1 and 23.1 and
+      for ADS-B and foxhunt on 23.1. On 20.1, use seed 4 for Micro ADS-B
+      xA4 and xA9 and seed 3 for Micro WLAN xA9. The -S option overrides
+      the seed.
+    - Check timing and FIFO constraints across all 22 catalogue images,
+      including classic FSK bridge and QPSK TX on x40 and x115.
+      Check the current reports before replacing an earlier image.
+    - Build classic FPGA images without fetching host-only submodules.
+
+* FX3 firmware
+    - Pause USB traffic while resetting DMA and notify the SuperSpeed
+      host when RX is ready again after enabling a second channel (#1118).
+    - Preserve full-length serial numbers and FPGA autoload fields.
+      Check each field's checksum before using it, including fields at
+      odd byte offsets on xA4 (#344, #1096).
+    - Stop processing rejected USB requests and stop FPGA configuration
+      if DMA buffer allocation fails (#1096).
+    - Autoload LZMA-compressed FPGA images from SPI flash.
+    - Support Renesas AT25FF321A flash and its OTP security registers.
+      Issue write-enable before locking Winbond OTP.
+
+* Host utilities
+    - Fix bladeRF-cli script comments and line numbers. Keep binary sample
+      formats in sync with bitmode changes, size SC8 TX repeats and padding
+      correctly, and return stream failures to scripts. Fix CLI shutdown
+      when a worker has a pending request.
+    - Prefer libedit when both terminal libraries are installed. Read a
+      complete script line so long comments cannot become commands.
+      For libtecla path expansion, build with -DENABLE_LIBTECLA=ON.
+    - Use a 10-second default stream timeout for an armed CLI trigger.
+      Report valid rate ranges and fix flash_image address and serial
+      parsing. Add Bash and Zsh completions for the command-line utilities.
+    - Add an fs/4 tone, frequency entry, tuning step selection, calibrated
+      gain and optional packed SC16 Q11 streaming to bladeRF-power.
+      Process packed samples in pairs for compatibility with libbladeRF 2.6.
+    - Keep the selected device through bladeRF-update bootloader recovery.
+      Reopen a selected libusb radio even if its instance number changes.
+      With -d, require the requested backend and serial prefix. Report an
+      error if no device matches. Stop if the selected device cannot be
+      opened. Select a bootloader without a readable serial by USB bus
+      and address. If the original USB port cannot be verified after
+      loading RAM, identify the returning device and use
+      bladeRF-cli --flash-firmware to complete the update.
+      Compare installed library, FX3 and FPGA versions numerically. With
+      -y, flash an enumerated radio only when its firmware is older than
+      the advertised release. Use the hosted image's version when the
+      download set contains different versions for Classic and Micro.
+    - Allow host components to be built independently with CMake. Use
+      the libbladeRF selected by pkg-config for standalone FSK builds.
+    - Fix Windows build errors in the bladeRF-fsk link and PHY code.
+    - Restore the RX mux and loopback mode when the digital loopback test
+      fails during startup. Start RFIC loopback capture after TX data is
+      available on the first run after an FPGA load (#1138).
+    - Check the I and Q counters together in SC8 and SC16 digital loopback
+      captures, including captures that begin midstream (#1140).
+    - Fix channel option parsing in the oversample test on macOS (#1154).
+    - Buffer RX samples across queued retunes in the scheduled retune
+      test and reject incomplete windows before writing the sample file.
+    - In the paired radio tests, record through the final scheduled burst
+      and keep more RX data queued while reconfiguring TX at 2 MS/s.
+
+* Python bindings
+    - Expose packed SC16, feature and trigger controls, gain calibration,
+      device timestamps, metadata flags and tuning modes in Python.
+      Validate synchronous buffers with fixed-width NumPy counts, preserve
+      stream format selection on libbladeRF 2.5 and retain Python 3
+      packaging compatibility.
+    - Validate writable Python buffers before interleaving and return a
+      consistent gain calibration snapshot during table replacement.
+    - Distinguish late TX from RX overruns in typed metadata for full
+      SC8 and SC16 reads with libbladeRF versions before 2.7.
+    - Check buffer sizes against the active stream format. A conflicting
+      setup during a transfer raises WouldBlockError until the transfer ends.
+    - Require even packed SC16 sample counts when using libbladeRF 2.6.
+
+* MATLAB and Simulink bindings
+    - Report overruns between full RX reads with libbladeRF 2.7. Avoid
+      reporting late TX as an RX overrun on 2.6.1. Return the timestamp
+      from the received metadata.
+    - Expose bladerf_update_quick_tune() to refresh existing profiles.
+      Allow existing MATLAB calls to run with libbladeRF 2.6.1 when that
+      function is unavailable.
+    - Match sample formats to libbladeRF and initialize TX metadata flags
+      (#1145, #1150).
+    - Apply gain and AGC to the selected channel and switch active ports
+      without leaving the previous channel enabled (#1151).
+    - Pass transmit timeouts in milliseconds in the binding and the tone
+      example (#1152). Accept both baseband RX mux names (#1153).
+
+Known limitations
+
+    - On bladeRF 2.0 micro, keep the aggregate sample payload within
+      the recommended 320 MB/s. One SC16 channel per direction at
+      61.44 MS/s or two per direction at 30.72 MS/s request 491.52 MB/s.
+      At that load, TX can time out and RX can return short or damaged
+      captures. Scheduled TX bursts can miss their playback
+      deadlines even when the counters stay at zero. Check received data
+      and timestamps as well as RX status and counters. Reduce the rate
+      if you see gaps, overruns or hardware underflow.
+    - Switching TX ports in gr-osmosdr also requires its separate fix
+      to synchronize the port change with the GNU Radio scheduler.
+    - Drain queued TX samples before disabling the module. Disabling TX
+      does not guarantee cancellation of scheduled samples.
+    - Check RX metadata even when a read returns the full sample count.
+      Use actual_count to determine how many samples are valid. Larger
+      RX buffers can improve continuity at high full-duplex rates.
+
+--------------------------------------------------------------------------------
  2023.02 (2023-02-13)
 --------------------------------------------------------------------------------
 

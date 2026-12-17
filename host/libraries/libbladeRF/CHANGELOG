@@ -5,6 +5,118 @@ For more detailed information, please see the git change log and issue tracker
 hosted on GitHub: https://github.com/Nuand/bladeRF
 ================================================================================
 
+v2.7.0 (2026.12)
+--------------------------------
+ * Preserve live single-channel port switching on bladeRF 2.0 micro.
+ * Restart active asynchronous RX on bladeRF 2.0 micro when the sample
+   format changes so the first buffer uses the new format (#1158).
+ * Clear queued samples before synchronous RX resumes in a new format
+   on bladeRF 2.0 micro or switches between one and two active channels.
+   When both change together, wait for the new channel count before
+   restarting USB transfers.
+ * Allow a synchronous RX format change after a reported transfer timeout
+   without returning the same error a second time.
+ * Interrupt blocked synchronous calls on bladeRF 1.0 before disabling
+   or replacing their stream.
+ * Resume deferred TX buffers in order after a USB transfer error.
+ * Keep unread RX samples paired with their timestamps when retrying
+   a read that timed out during worker startup.
+ * If a worker restarts partway through a synchronous metadata read,
+   return only the contiguous samples before a timestamp gap and set
+   BLADERF_META_STATUS_OVERRUN.
+ * Check each RX message timestamp when seeking across a gap. Report
+   the overrun and return the requested samples if still available.
+ * Let stream workers finish processing delayed USB cancellations during
+   shutdown to avoid a hang when disabling a module (#1157).
+ * Preserve RX submission order across libusb restarts. On Windows, wait
+   for CyAPI endpoint readiness and reap submitted transfers on shutdown.
+ * Preserve synchronous deadlines during reconfiguration and TX drains.
+   Drain admitted calls before close and reject stale calls when replacing
+   a stream. Keep pending RX triggers responsive.
+ * During reconfiguration, drain accepted TX transfers in their original
+   format on a healthy running stream with a finite USB transfer timeout.
+   A same-format reconfiguration can cancel a backpressured burst scheduled
+   beyond that timeout. Pad short gaps with zeros and schedule long gaps on
+   the FPGA after a silent transfer.
+ * Preserve the end time of scheduled TX messages delivered to USB when
+   switching between SC8 and SC16 metadata or changing channel count on
+   a live stream. Count both samples of a pair across separate writes.
+   Keep the scheduled end time across packet mode changes, failed
+   stream setup and transfers that complete during shutdown.
+   Clear the retained end time when RX or TX resets the timestamp clock.
+   Let queued samples reach the RF front end before switching widths.
+   The FPGA decodes buffered samples using the current width.
+ * Allow a scheduled burst to be retried if TX startup times out before
+   accepting any samples.
+ * Reject micro FPGA reloads while a synchronous stream is configured.
+   Permit retries after incomplete reloads and check RF controller readiness
+   before accessing the RFIC or reading stream counters. A configured stream
+   permits reselecting the active, initialized tuning controller. Release
+   the stream before switching controllers.
+ * Poll hardware during explicit FPGA loads even when
+   BLADERF_FORCE_NO_FPGA_PRESENT suppresses initial discovery.
+ * Keep pending asynchronous submissions with their original stream run.
+ * Retry synchronous TX if the last transfer completes before the worker
+   can accept a deferred buffer. For scheduled SC8 and SC16 bursts, omit
+   redundant silent USB messages and retain the final timestamp (#1149).
+ * Handle unaligned flash field checksums and include both checksum bytes
+   when checking the available space (#344).
+ * After a definite bootloader rejection, attempt to restore the previous
+   USB interface and return the original command error.
+ * Preserve the legacy RX crossover in FPGA quick tunes. Reset per-channel
+   mute state when replacing the host PHY and restore TX routing after
+   calibration errors.
+ * Validate interleave geometry before transforming the payload and return
+   errors from gain calibration CSV conversion.
+ * Restore the prior xA4 and xA9 TX delay when leaving the maximum-rate
+   profile, including when both RFIC FIR filters are bypassed.
+ * Add bladerf_update_quick_tune() for in-place bladeRF 2.0 profile refresh and
+   bladerf_get_stream_counters() for supported FPGA images.
+   Refreshing a profile that shares an RFIC slot with another profile
+   requires FPGA v0.16.1 or later. Older images return BLADERF_ERR_UNSUPPORTED.
+   After a timed retune, call bladerf_cancel_scheduled_retunes() before
+   refreshing a shared slot used by that queue.
+ * Return RFIC access errors during host-controlled quick-tune updates
+   and skip saving the incomplete profile.
+ * On bladeRF 2.0 micro, an explicit LO retune reapplies gain corrections
+   on each calibrated channel sharing that LO. Fastlock recall selects the
+   current calibrated RX route. FPGA-mode fastlock frequency readback
+   requires an updated FPGA image. Keep TX mute state per device.
+ * Select the requested calibration chain for RX2 and TX2. Loading or
+   toggling an RX table that changes the crossover can return
+   BLADERF_ERR_WOULD_BLOCK. Let conflicting queued RX retunes finish or
+   cancel them before retrying.
+ * Preserve dual-channel RX when TX stops. Simultaneous RX and TX on
+   micro require identical sample formats.
+ * Micro synchronous configuration raises USB transfer timeouts of 1 to
+   4,999 ms to 5,000 ms. Zero remains unlimited. Each synchronous RX or TX
+   call retains its own timeout.
+ * Support synchronous SC16 RX while oversampling and configure the RX
+   filter for 56 MHz when applying oversampling. Limit normal operation to
+   61.44 MS/s and oversampling to 122.88 MS/s.
+ * Preserve USB RX submission order at startup, synchronous timeout budgets
+   and scheduled TX burst boundaries. Continue streaming after a FreeBSD
+   libusb event-wait timeout. Allow RX to stop while TX owns the event lock.
+ * In bladerf_sync_rx() status, use BLADERF_META_STATUS_RX_HW_UNDERFLOW
+   (bit 2) for late TX packets discarded by the FPGA. Update and rebuild
+   callers that used BLADERF_META_FLAG_RX_HW_UNDERFLOW (bit 0). The raw
+   message flag is unchanged. Bit 0 of status now reports RX overrun only.
+   Clear optional status on each plain RX read so stale overruns expire.
+ * Apply TX burst flags to SC8 metadata and limit packed SC16 conversion
+   to the requested samples.
+ * On Windows, consumers import the DLL by default. Define BLADERF_STATIC
+   when linking the static library.
+ * End synchronous metadata TX bursts with three zero frames per channel.
+   A short tail can require one extra buffer before the next scheduled burst.
+ * Skip empty USB completions in synchronous packet RX. The aligned-length
+   limitation at 252, 508, 764, ... payload DWORDs still applies.
+ * Query micro tuning support before RF initialization and after FPGA reload.
+   Honor single-mode images and retain the tuning policy for legacy images.
+ * Recover from late Nios replies and reinitialize RFIC state after FPGA reload.
+   Preserve flash read errors and support single-call 128-Mbit flash transfers.
+ * Correct bladeRF classic rational sample rates, signed DC calibration
+   interpolation and TX DC correction readback.
+
 v2.6.1 (2026-05-04)
 --------------------------------
  * Added automatic LZMA compression for bladeRF1 FPGA autoload writes when
