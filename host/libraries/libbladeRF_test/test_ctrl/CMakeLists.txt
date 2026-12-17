@@ -110,6 +110,7 @@ if(BUILD_AD936X)
     if(UNIX AND NOT APPLE)
         add_executable(libbladeRF_test_gain_mode_failures
             src/test_gain_mode_failures.c
+            ${BLADERF_HOST_COMMON_SOURCE_DIR}/range.c
             ${BLADERF_FPGA_COMMON_SOURCE_DIR}/ad936x_helpers.c
             ${BLADERF_FPGA_COMMON_SOURCE_DIR}/bladerf2_common.c)
         target_include_directories(libbladeRF_test_gain_mode_failures PRIVATE

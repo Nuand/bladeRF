@@ -23,7 +23,36 @@
  * THE SOFTWARE.
  */
 
+#include "board/bladerf2/common.h"
+
+static int fir_enable_status;
+static uint32_t rffe_register, retuned_route;
+static int test_tx_fir_config(struct ad9361_rf_phy *phy, AD9361_TXFIRConfig config)
+{
+    return 0;
+}
+
+static int test_rx_fir_config(struct ad9361_rf_phy *phy, AD9361_RXFIRConfig config)
+{
+    return 0;
+}
+
+static int test_fir_enable(struct ad9361_rf_phy *phy, uint8_t enable)
+{
+    rffe_register |= retuned_route;
+    return fir_enable_status;
+}
+
+
+#define ad9361_set_tx_fir_config test_tx_fir_config
+#define ad9361_set_rx_fir_config test_rx_fir_config
+#define ad9361_set_tx_fir_en_dis test_fir_enable
+#define ad9361_set_rx_fir_en_dis test_fir_enable
 #include "board/bladerf2/rfic_host.c"
+#undef ad9361_set_tx_fir_config
+#undef ad9361_set_rx_fir_config
+#undef ad9361_set_tx_fir_en_dis
+#undef ad9361_set_rx_fir_en_dis
 #include <errno.h>
 #include <stdio.h>
 
@@ -47,6 +76,39 @@ static unsigned int reads_after_failed_poll, calibration_busy_polls;
 
 static uint16_t backend_command;
 static uint64_t backend_data;
+
+static unsigned int rffe_writes;
+static unsigned int fail_rffe_write = 1;
+static unsigned int restore_errors;
+
+static int tx_range(struct bladerf *dev, bladerf_channel ch,
+                    const struct bladerf_range **range)
+{
+    *range = &bladerf2_tx_frequency_range;
+    return 0;
+}
+
+static int select_band(struct bladerf *dev, bladerf_channel ch,
+                       bladerf_frequency frequency)
+{
+    return 0;
+}
+
+static int read_rffe(struct bladerf *dev, uint32_t *value)
+{
+    *value = rffe_register;
+    return 0;
+}
+
+static int write_rffe(struct bladerf *dev, uint32_t value)
+{
+    rffe_register = value;
+    if (++rffe_writes == fail_rffe_write) {
+        rffe_register ^= (1u << RFFE_CONTROL_ENABLE);
+        return BLADERF_ERR_TIMEOUT;
+    }
+    return 0;
+}
 
 int __real_spi_read(struct spi_device *, uint16_t, uint8_t *, unsigned int);
 int __real_spi_write(struct spi_device *, uint16_t, const uint8_t *, unsigned int);
@@ -76,6 +138,9 @@ const char *bladerf_strerror(int error)
 
 void log_write(bladerf_log_level level, const char *format, ...)
 {
+    if (level == BLADERF_LOG_LEVEL_ERROR && strstr(format, "TX SPDT restoration") != NULL) {
+        ++restore_errors;
+    }
 }
 
 int __wrap_spi_read(struct spi_device *spi, uint16_t command, uint8_t *buffer,
@@ -196,6 +261,61 @@ int main(int argc, char **argv)
                              RF_GAIN_SLOWATTACK_AGC, RF_GAIN_HYBRID_AGC };
     const int errors[] = { 0, -EIO, -ENODEV };
     unsigned int cases = 0, failures = 0;
+    const struct backend_fns switches = {
+        .rffe_control_read = read_rffe,
+        .rffe_control_write = write_rffe,
+    };
+    {
+        const uint32_t routes = (1u << RFFE_CONTROL_TX_SPDT_1) |
+                                (2u << RFFE_CONTROL_TX_SPDT_2);
+        dev.backend = &switches;
+        rffe_register = routes;
+        int status = _rfic_host_set_filter(&dev, BLADERF_CHANNEL_RX(0),
+                                           BLADERF_RFIC_RXFIR_DEC2,
+                                           BLADERF_RFIC_TXFIR_INT2);
+        if (status != BLADERF_ERR_TIMEOUT || rffe_writes != 2 ||
+            rffe_register != (routes | (1u << RFFE_CONTROL_ENABLE))) {
+            fprintf(stderr, "Failed to restore TX routing after lost acknowledgment\n");
+            return 1;
+        }
+        for (unsigned int i = 0; i < 9; ++i) {
+            bool tx = (i & 1) != 0;
+            bool fail_fir = (i & 2) != 0;
+            bool fail_restore = (i & 4) != 0;
+            fir_enable_status = fail_fir ? -EIO : 0;
+            fail_rffe_write = fail_restore ? 2 : 0;
+            int expected = fail_restore ? BLADERF_ERR_TIMEOUT : 0;
+            if (fail_fir) {
+                expected = errno_ad9361_to_bladerf(fir_enable_status);
+            }
+            rffe_writes = restore_errors = 0;
+            rffe_register = routes;
+            if (i == 8) {
+                retuned_route = (RFFE_CONTROL_SPDT_HIGHBAND << RFFE_CONTROL_TX_SPDT_1) |
+                                (RFFE_CONTROL_SPDT_HIGHBAND << RFFE_CONTROL_TX_SPDT_2) |
+                                (1u << RFFE_CONTROL_ENABLE);
+            }
+            data.txfir = BLADERF_RFIC_TXFIR_BYPASS;
+            data.rxfir = BLADERF_RFIC_RXFIR_BYPASS;
+            bladerf_channel ch = tx ? BLADERF_CHANNEL_TX(0) : BLADERF_CHANNEL_RX(0);
+            status = _rfic_host_set_filter(&dev, ch, BLADERF_RFIC_RXFIR_DEC2,
+                                           BLADERF_RFIC_TXFIR_INT2);
+            if (retuned_route && rffe_register != retuned_route) {
+                fprintf(stderr, "TX retune overwritten during FIR calibration\n");
+                return 1;
+            }
+            unsigned int expected_writes = retuned_route ? 1 : 2;
+            if (status != expected || rffe_writes != expected_writes ||
+                restore_errors != (unsigned int)(fail_fir && fail_restore) ||
+                (data.txfir == BLADERF_RFIC_TXFIR_INT2) != (tx && !fail_fir) ||
+                (data.rxfir == BLADERF_RFIC_RXFIR_DEC2) != (!tx && !fail_fir)) {
+                fprintf(stderr, "FIR restoration case %u failed: status %d expected %d\n",
+                        i, status, expected);
+                return 1;
+            }
+        }
+        dev.backend = NULL;
+    }
     pdata.gain_ctrl.dec_pow_measuremnt_duration = 16;
     pdata.gain_ctrl.f_agc_dec_pow_measuremnt_duration = 64;
     pdata.gain_ctrl.gain_update_interval_us = 1000;
@@ -808,6 +928,31 @@ int main(int argc, char **argv)
                        tx, errors[error], status, initial_operations, retry,
                        retry_operations, readback, (unsigned long long)actual,
                        result);
+            }
+        }
+        if (!sample_clock && !bandwidth) {
+            const struct board_fns board = { .get_frequency_range = tx_range };
+            const struct controller_fns host = { .select_band = select_band };
+            const uint32_t routes = (RFFE_CONTROL_SPDT_LOWBAND << RFFE_CONTROL_TX_SPDT_1) |
+                                    (RFFE_CONTROL_SPDT_LOWBAND << RFFE_CONTROL_TX_SPDT_2);
+            dev.board = &board;
+            dev.backend = &switches;
+            data.rfic = &host;
+            phy.auto_cal_en = true;
+            phy.last_tx_quad_cal_freq = 2400000000ULL;
+            phy.cal_threshold_freq = 100000000;
+            fail_rffe_write = 0;
+            rffe_register = routes;
+            for (unsigned int i = 0; i < 2; ++i) {
+                rffe_writes = 0;
+                int status = _rfic_host_set_frequency(&dev, BLADERF_CHANNEL_TX(0),
+                                                      1920000000);
+                unsigned int expected = i ? 0 : 2;
+                if (status || rffe_writes != expected || rffe_register != routes) {
+                    fprintf(stderr, "TX LO request %u status=%d route writes=%u expected=%u\n",
+                            i, status, rffe_writes, expected);
+                    return 1;
+                }
             }
         }
         const char *test_name = "retune";
