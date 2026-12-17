@@ -534,6 +534,7 @@ begin
 
         variable unpacked : sample_streams_t(out_samples'range);
         variable read_req : std_logic := '0';
+        variable last_payload_read : boolean;
 
     begin
 
@@ -639,13 +640,16 @@ begin
             when READ_SAMPLES =>
 
                 fifo_future.downcount <= FIFO_FSM_RESET_VALUE.downcount;
+                last_payload_read := NUM_STREAMS = 2 and fifo_current.fifo_read = '1' and
+                                     meta_current.dma_downcount = 2;
 
                 if( fifo_holdoff = '1' ) then
                     -- Pause for a spell
                     fifo_future.state <= READ_HOLDOFF;
 
                 elsif( fifo_empty = '0' and
-                       (meta_en = '0' or (meta_en = '1' and meta_current.meta_time_go = '1')) ) then
+                       (meta_en = '0' or (meta_en = '1' and meta_current.meta_time_go = '1'
+                                          and not last_payload_read)) ) then
 
                     -- Check for valid data request
                     read_req := '0';
