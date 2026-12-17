@@ -316,7 +316,13 @@ static int close_fpga_load(struct bladerf *dev, const uint8_t *buf, size_t lengt
     return fpga_status;
 }
 
+static int unexpected_host_initialize(struct bladerf *dev)
+{
+    return BLADERF_ERR_UNEXPECTED;
+}
+
 const struct controller_fns rfic_host_control = {
+    .initialize     = unexpected_host_initialize,
     .get_init_state = _rfic_host_get_init_state,
     .deinitialize   = _rfic_host_deinitialize,
     .standby        = _rfic_host_standby,
@@ -837,7 +843,9 @@ int main(int argc, char **argv)
                 calloc(1, sizeof(*data->phy->ref_clk_scale[clock]));
         }
         for (int dir = 0; dir < 2; ++dir) {
-            MUTEX_INIT(&data->sync_admission[dir]);
+            data->sync[dir].admission = &data->sync_admission[dir];
+            MUTEX_INIT(data->sync[dir].admission);
+            COND_INIT(&data->sync[dir].drained);
         }
         fpga_status       = cases[i].fpga;
         retune_status     = cases[i].retune;

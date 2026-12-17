@@ -332,17 +332,24 @@ static int check_idle_disable(struct bladerf *dev, bladerf_direction dir)
     if (status != 0) {
         return status;
     }
-    if (bladerf_set_tuning_mode(dev, mode) != BLADERF_ERR_INVAL) {
+    const bladerf_tuning_mode other = mode == BLADERF_TUNING_MODE_HOST
+                                          ? BLADERF_TUNING_MODE_FPGA
+                                          : BLADERF_TUNING_MODE_HOST;
+    if (bladerf_set_tuning_mode(dev, mode) != 0 ||
+        bladerf_set_tuning_mode(dev, other) != BLADERF_ERR_INVAL) {
         return 1;
     }
     status = bladerf_enable_module(dev, dir, false);
     if (status != 0) {
         return status;
     }
-    status = bladerf_set_tuning_mode(dev, mode);
-    printf("mode=%d direction=%d controller selection after disable=%d\n",
+    status = bladerf_set_tuning_mode(dev, other);
+    printf("mode=%d direction=%d controller switch after disable=%d\n",
            mode, dir, status);
-    return status;
+    if (status != 0 && status != BLADERF_ERR_UNSUPPORTED) {
+        return status;
+    }
+    return bladerf_set_tuning_mode(dev, mode);
 }
 
 int main(int argc, char **argv)

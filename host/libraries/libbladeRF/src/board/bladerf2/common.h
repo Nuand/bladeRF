@@ -326,6 +326,10 @@ extern char const *bladerf2_state_to_string[4];
                                                                           \
         struct bladerf2_board_data *_bd = dev->board_data;                \
                                                                           \
+        if ((_state) == STATE_INITIALIZED &&                              \
+            _bd->tuning_mode == BLADERF_TUNING_MODE_INVALID) {            \
+            return BLADERF_ERR_NOT_INIT;                                  \
+        }                                                                 \
         if (_bd->state < _state) {                                        \
             log_error("%s: Board state insufficient for operation "       \
                       "(current \"%s\", requires \"%s\").\n",             \

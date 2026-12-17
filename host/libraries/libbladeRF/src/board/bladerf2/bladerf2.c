@@ -2903,8 +2903,15 @@ static int bladerf2_set_tuning_mode(struct bladerf *dev,
     struct controller_fns const *rfic_new   = NULL;
     struct controller_fns const *rfic_other = NULL;
 
-    if (board_data->module_format[BLADERF_RX] != (bladerf_format)-1 ||
-        board_data->module_format[BLADERF_TX] != (bladerf_format)-1) {
+    const bool configured =
+        board_data->module_format[BLADERF_RX] != (bladerf_format)-1 ||
+        board_data->module_format[BLADERF_TX] != (bladerf_format)-1;
+
+    if (dev->invalidated) {
+        return BLADERF_ERR_NODEV;
+    }
+    if (configured && (board_data->state != STATE_INITIALIZED ||
+                       board_data->tuning_mode != mode)) {
         return BLADERF_ERR_INVAL;
     }
 
@@ -2919,7 +2926,9 @@ static int bladerf2_set_tuning_mode(struct bladerf *dev,
                 return BLADERF_ERR_UNSUPPORTED;
             }
             rfic_new   = &rfic_host_control;
-            rfic_other = _supports_fpga_tuning(dev) ? &rfic_fpga_control : NULL;
+            if (!configured && _supports_fpga_tuning(dev)) {
+                rfic_other = &rfic_fpga_control;
+            }
             mode_other = BLADERF_TUNING_MODE_FPGA;
             break;
 
@@ -2945,6 +2954,17 @@ static int bladerf2_set_tuning_mode(struct bladerf *dev,
             return BLADERF_ERR_INVAL;
     }
 
+    if (configured) {
+        if (board_data->rfic != rfic_new) {
+            return BLADERF_ERR_INVAL;
+        }
+        CHECK_STATUS(rfic_new->get_init_state(dev, &init_state));
+        if (init_state != BLADERF_RFIC_INIT_STATE_ON) {
+            return BLADERF_ERR_INVAL;
+        }
+        return 0;
+    }
+
     board_data->dormant_x1_peer_mask[BLADERF_RX] = 0;
     board_data->dormant_x1_peer_mask[BLADERF_TX] = 0;
 
@@ -2959,34 +2979,43 @@ static int bladerf2_set_tuning_mode(struct bladerf *dev,
         }
     }
 
-    /* Set board data */
-    board_data->rfic        = rfic_new;
-    board_data->tuning_mode = mode;
+    const bool retry = board_data->rfic == rfic_new &&
+                       board_data->tuning_mode == BLADERF_TUNING_MODE_INVALID;
+    if (board_data->rfic != rfic_new) {
+        board_data->tuning_mode = BLADERF_TUNING_MODE_INVALID;
+        board_data->rfic        = rfic_new;
+    }
 
     /* Bring RFIC to initialized state */
     CHECK_STATUS(rfic_new->get_init_state(dev, &init_state));
 
+    /* A partial initialization can leave the PHY reporting ON. */
+    if (retry && init_state == BLADERF_RFIC_INIT_STATE_ON) {
+        CHECK_STATUS(rfic_new->deinitialize(dev));
+        init_state = BLADERF_RFIC_INIT_STATE_OFF;
+    }
+
     switch (init_state) {
         case BLADERF_RFIC_INIT_STATE_OFF:
-            log_debug("%s: %s %s RFIC control\n", __FUNCTION__, "Initializing",
-                      tuningmode2str(mode));
-            return rfic_new->initialize(dev);
-
         case BLADERF_RFIC_INIT_STATE_STANDBY:
-            log_debug("%s: %s %s RFIC control\n", __FUNCTION__, "Restoring",
-                      tuningmode2str(mode));
-            return rfic_new->initialize(dev);
+            log_debug("%s: Initializing %s RFIC control from state %d\n",
+                      __FUNCTION__, tuningmode2str(mode), init_state);
+            board_data->tuning_mode = BLADERF_TUNING_MODE_INVALID;
+            CHECK_STATUS(rfic_new->initialize(dev));
+            break;
 
         case BLADERF_RFIC_INIT_STATE_ON:
             log_debug("%s: %s %s RFIC control\n", __FUNCTION__, "Maintaining",
                       tuningmode2str(mode));
-            return 0;
+            break;
 
         default:
             log_error("%s: invalid RFIC initialization state (%d)\n",
-                      init_state);
+                      __FUNCTION__, init_state);
             return BLADERF_ERR_UNEXPECTED;
     }
+    board_data->tuning_mode = mode;
+    return 0;
 }
 
 static int bladerf2_get_tuning_mode(struct bladerf *dev,

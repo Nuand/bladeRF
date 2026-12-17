@@ -895,13 +895,13 @@ int main(int argc, char **argv)
             controller_calls = 0;
             const int status = bladerf_set_tuning_mode(&dev, mode);
             int expected = 0;
-            if (active >= 0) {
+            if (active >= 0 && mode != BLADERF_TUNING_MODE_HOST) {
                 expected = BLADERF_ERR_INVAL;
             }
             if (status != expected ||
-                (active >= 0 && (controller_calls != 0 ||
-                                data.tuning_mode != BLADERF_TUNING_MODE_HOST ||
-                                data.rfic != &rfic_host_control))) {
+                (active >= 0 && (controller_calls != (expected == 0) ||
+                                 data.tuning_mode != BLADERF_TUNING_MODE_HOST ||
+                                 data.rfic != &rfic_host_control))) {
                 fprintf(stderr, "active=%d mode=%d: got %d expected %d, "
                         "controller calls=%u\n", active, mode, status,
                         expected, controller_calls);
