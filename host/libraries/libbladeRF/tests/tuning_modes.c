@@ -53,7 +53,8 @@ static uint64_t reply_mask;
 static unsigned int transfers;
 static unsigned int host_calls, fpga_calls;
 static bool fpga_present = true;
-static int fpga_init_error;
+static int host_init_error, fpga_init_error, fpga_state_error;
+static unsigned int controller_writes;
 static bladerf_rfic_init_state host_state, fpga_state;
 static unsigned int load_phase;
 static int load_error;
@@ -118,14 +119,42 @@ static bool fake_fpga_present(struct bladerf *dev)
 static int fake_host_state(struct bladerf *dev, bladerf_rfic_init_state *state)
 { (void)dev; ++host_calls; *state = host_state; return 0; }
 static int fake_fpga_state(struct bladerf *dev, bladerf_rfic_init_state *state)
-{ (void)dev; ++fpga_calls; *state = fpga_state; return 0; }
+{
+    (void)dev;
+    ++fpga_calls;
+    *state = fpga_state;
+    return fpga_state_error;
+}
 static int fake_host_init(struct bladerf *dev)
-{ (void)dev; ++host_calls; host_state = BLADERF_RFIC_INIT_STATE_ON; return 0; }
+{
+    (void)dev;
+    ++host_calls;
+    ++controller_writes;
+    if (host_init_error == BLADERF_ERR_IO) return host_init_error;
+    host_state = BLADERF_RFIC_INIT_STATE_ON;
+    return host_init_error;
+}
+static int fake_host_frequency(struct bladerf *dev, bladerf_channel ch,
+                               bladerf_frequency *frequency)
+{
+    (void)dev;
+    (void)ch;
+    REQUIRE(host_state == BLADERF_RFIC_INIT_STATE_ON);
+    *frequency = 915000000;
+    return 0;
+}
 static int fake_fpga_init(struct bladerf *dev)
-{ (void)dev; ++fpga_calls; fpga_state = BLADERF_RFIC_INIT_STATE_ON; return fpga_init_error; }
+{
+    (void)dev;
+    ++fpga_calls;
+    ++controller_writes;
+    fpga_state = BLADERF_RFIC_INIT_STATE_ON;
+    return fpga_init_error;
+}
 static int fake_host_deinit(struct bladerf *dev)
 {
     ++host_calls;
+    ++controller_writes;
     check_reload_cleanup(dev);
     if (deinit_error) return deinit_error;
     host_state = BLADERF_RFIC_INIT_STATE_OFF;
@@ -134,6 +163,7 @@ static int fake_host_deinit(struct bladerf *dev)
 static int fake_fpga_deinit(struct bladerf *dev)
 {
     ++fpga_calls;
+    ++controller_writes;
     check_reload_cleanup(dev);
     if (deinit_error) return deinit_error;
     fpga_state = BLADERF_RFIC_INIT_STATE_OFF;
@@ -144,6 +174,7 @@ const struct controller_fns rfic_host_control = {
     .get_init_state = fake_host_state,
     .initialize = fake_host_init,
     .deinitialize = fake_host_deinit,
+    .get_frequency = fake_host_frequency,
 };
 const struct controller_fns rfic_fpga_control = {
     .is_present = fake_fpga_present,
@@ -159,6 +190,115 @@ static void reset_controllers(void)
     fpga_init_error = 0;
     deinit_error = 0;
     host_state = fpga_state = BLADERF_RFIC_INIT_STATE_ON;
+}
+
+static void test_configured_tuning_mode(struct bladerf *dev)
+{
+    struct bladerf2_board_data *bd = dev->board_data;
+    bd->tuning_modes_state         = TUNING_MODES_VALID;
+    bd->tuning_modes               = 3;
+    bd->state                      = STATE_INITIALIZED;
+    reset_controllers();
+    bladerf_frequency frequency = 0;
+    bladerf_tuning_mode selected;
+
+    REQUIRE(bladerf_set_tuning_mode(dev, BLADERF_TUNING_MODE_FPGA) == 0);
+    host_init_error = BLADERF_ERR_TIMEOUT;
+    REQUIRE(bladerf_set_tuning_mode(dev, BLADERF_TUNING_MODE_HOST) ==
+            BLADERF_ERR_TIMEOUT);
+    REQUIRE(host_state == BLADERF_RFIC_INIT_STATE_ON);
+    host_init_error = BLADERF_ERR_IO;
+    REQUIRE(bladerf_set_tuning_mode(dev, BLADERF_TUNING_MODE_HOST) ==
+            BLADERF_ERR_IO);
+    REQUIRE(host_state == BLADERF_RFIC_INIT_STATE_OFF);
+    REQUIRE(bladerf_get_tuning_mode(dev, &selected) == BLADERF_ERR_NOT_INIT);
+    REQUIRE(bladerf_get_frequency(dev, BLADERF_CHANNEL_RX(0), &frequency) ==
+            BLADERF_ERR_NOT_INIT);
+    host_init_error = 0;
+    REQUIRE(bladerf_set_tuning_mode(dev, BLADERF_TUNING_MODE_HOST) == 0);
+    REQUIRE(bladerf_get_tuning_mode(dev, &selected) == 0 &&
+            selected == BLADERF_TUNING_MODE_HOST);
+    REQUIRE(bladerf_get_frequency(dev, BLADERF_CHANNEL_RX(0), &frequency) == 0 &&
+            frequency == 915000000);
+
+    for (int dir = BLADERF_RX; dir <= BLADERF_TX; ++dir) {
+        for (bladerf_tuning_mode mode = BLADERF_TUNING_MODE_HOST;
+             mode <= BLADERF_TUNING_MODE_FPGA; ++mode) {
+            const bool host = mode == BLADERF_TUNING_MODE_HOST;
+            const bladerf_tuning_mode other =
+                host ? BLADERF_TUNING_MODE_FPGA : BLADERF_TUNING_MODE_HOST;
+            bladerf_rfic_init_state *state = host ? &host_state : &fpga_state;
+            REQUIRE(bladerf_set_tuning_mode(dev, mode) == 0);
+            const struct controller_fns *owner = bd->rfic;
+            unsigned int writes                = controller_writes;
+            bd->module_format[dir]             = BLADERF_FORMAT_SC16_Q11;
+            REQUIRE(bladerf_set_tuning_mode(dev, mode) == 0);
+            REQUIRE(bladerf_set_tuning_mode(dev, other) == BLADERF_ERR_INVAL);
+            bd->rfic = NULL;
+            REQUIRE(bladerf_set_tuning_mode(dev, mode) != 0);
+            bd->rfic               = owner;
+            bd->tuning_modes_state = TUNING_MODES_UNKNOWN;
+            REQUIRE(bladerf_set_tuning_mode(dev, mode) != 0);
+            bd->tuning_modes_state = TUNING_MODES_VALID;
+            bd->state              = STATE_FPGA_LOADED;
+            REQUIRE(bladerf_set_tuning_mode(dev, mode) != 0);
+            bd->state        = STATE_INITIALIZED;
+            dev->invalidated = true;
+            REQUIRE(bladerf_set_tuning_mode(dev, mode) != 0);
+            dev->invalidated = false;
+            *state           = BLADERF_RFIC_INIT_STATE_STANDBY;
+            REQUIRE(bladerf_set_tuning_mode(dev, mode) != 0);
+            *state = BLADERF_RFIC_INIT_STATE_OFF;
+            REQUIRE(bladerf_set_tuning_mode(dev, mode) != 0);
+            *state = BLADERF_RFIC_INIT_STATE_ON;
+            if (!host) {
+                fpga_present = false;
+                REQUIRE(bladerf_set_tuning_mode(dev, mode) != 0);
+                fpga_present     = true;
+                fpga_state_error = BLADERF_ERR_IO;
+                REQUIRE(bladerf_set_tuning_mode(dev, mode) == BLADERF_ERR_IO);
+                fpga_state_error = 0;
+            }
+            REQUIRE(controller_writes == writes && bd->rfic == owner);
+            REQUIRE(bd->tuning_mode == mode &&
+                    bd->module_format[dir] == BLADERF_FORMAT_SC16_Q11);
+            bd->module_format[dir] = (bladerf_format)-1;
+        }
+    }
+
+    fpga_state      = BLADERF_RFIC_INIT_STATE_STANDBY;
+    fpga_init_error = BLADERF_ERR_TIMEOUT;
+    REQUIRE(bladerf_set_tuning_mode(dev, BLADERF_TUNING_MODE_FPGA) ==
+            BLADERF_ERR_TIMEOUT);
+    REQUIRE(fpga_state == BLADERF_RFIC_INIT_STATE_ON);
+    bd->module_format[BLADERF_TX] = BLADERF_FORMAT_SC16_Q11;
+    unsigned int writes           = controller_writes;
+    REQUIRE(bladerf_set_tuning_mode(dev, BLADERF_TUNING_MODE_FPGA) != 0);
+    REQUIRE(controller_writes == writes);
+    bd->module_format[BLADERF_TX] = (bladerf_format)-1;
+    REQUIRE(bladerf_set_tuning_mode(dev, BLADERF_TUNING_MODE_FPGA) ==
+            BLADERF_ERR_TIMEOUT);
+    fpga_init_error = 0;
+    REQUIRE(bladerf_set_tuning_mode(dev, BLADERF_TUNING_MODE_FPGA) == 0);
+    bd->module_format[BLADERF_TX] = BLADERF_FORMAT_SC16_Q11;
+    writes                        = controller_writes;
+    REQUIRE(bladerf_set_tuning_mode(dev, BLADERF_TUNING_MODE_FPGA) == 0);
+    REQUIRE(controller_writes == writes);
+    bd->module_format[BLADERF_TX] = (bladerf_format)-1;
+    deinit_error                  = BLADERF_ERR_IO;
+    REQUIRE(bladerf_set_tuning_mode(dev, BLADERF_TUNING_MODE_HOST) ==
+            BLADERF_ERR_IO);
+    REQUIRE(fpga_state == BLADERF_RFIC_INIT_STATE_ON);
+    bladerf_tuning_mode active = BLADERF_TUNING_MODE_INVALID;
+    REQUIRE(bladerf_get_tuning_mode(dev, &active) == 0 &&
+            active == BLADERF_TUNING_MODE_FPGA);
+    writes = controller_writes;
+    REQUIRE(bladerf_set_tuning_mode(dev, active) == 0);
+    bd->module_format[BLADERF_RX] = BLADERF_FORMAT_SC16_Q11;
+    REQUIRE(bladerf_set_tuning_mode(dev, active) == 0);
+    fpga_state = BLADERF_RFIC_INIT_STATE_OFF;
+    REQUIRE(bladerf_set_tuning_mode(dev, active) != 0);
+    REQUIRE(controller_writes == writes);
 }
 
 static void test_wire(struct bladerf *dev)
@@ -1305,6 +1445,11 @@ int main(int argc, char **argv)
     struct bladerf dev = { .backend = &backend_fns_usb, .backend_data = &usb,
         .board = &bladerf2_board_fns, .board_data = &bd };
     MUTEX_INIT(&dev.lock);
+    if (argc == 2 && strcmp(argv[1], "--configured-tuning-mode") == 0) {
+        test_configured_tuning_mode(&dev);
+        MUTEX_DESTROY(&dev.lock);
+        return 0;
+    }
     if (argc == 2 && strcmp(argv[1], "--reload-stream-config") == 0) {
         test_reload_stream_config(&dev);
         MUTEX_DESTROY(&dev.lock);
