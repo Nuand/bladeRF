@@ -418,8 +418,102 @@ static int flash_test_control(void *driver, usb_target target, usb_request type,
     }
 }
 
+static unsigned int profile_ops, profile_failure, profile_saves, profile_writes;
+
+static int profile_read(struct bladerf *dev, uint16_t cmd, uint64_t *data)
+{
+    *data = 0;
+    if (++profile_ops == profile_failure) {
+        return BLADERF_ERR_IO;
+    }
+    return 0;
+}
+
+static int profile_write(struct bladerf *dev, uint16_t cmd, uint64_t data)
+{
+    ++profile_writes;
+    if (++profile_ops == profile_failure) {
+        return BLADERF_ERR_IO;
+    }
+    return 0;
+}
+
+static int profile_save(struct bladerf *dev, bool tx, uint8_t rffe, uint16_t nios)
+{
+    ++profile_saves;
+    return 0;
+}
+
+static int profile_frequency(struct bladerf *dev, bladerf_channel ch,
+                             bladerf_frequency *freq)
+{
+    *freq = 3500000000ULL;
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
+    if (argc == 2 && strcmp(argv[1], "--quick-update") == 0) {
+        const struct backend_fns backend = {
+            .ad9361_spi_read = profile_read,
+            .ad9361_spi_write = profile_write,
+            .rffe_fastlock_save = profile_save,
+        };
+        const struct board_fns board = {
+            .get_frequency = profile_frequency,
+            .get_quick_tune = bladerf2_get_quick_tune,
+        };
+        const struct controller_fns rfic = {
+            .store_fastlock_profile = _rfic_host_store_fastlock_profile,
+        };
+        struct spi_device spi = {.id_no = 0};
+        struct ad9361_rf_phy phy = {.spi = &spi};
+        struct bladerf2_board_data data = {
+            .state = STATE_INITIALIZED, .phy = &phy, .rfic = &rfic,
+            .tuning_mode = BLADERF_TUNING_MODE_HOST,
+            .quick_tune_tx_profile = 1, .quick_tune_rx_profile = 1,
+        };
+        struct bladerf dev = {
+            .board = &board, .board_data = &data, .backend = &backend,
+        };
+        unsigned int failures = 0;
+        spi.userdata = &dev;
+        MUTEX_INIT(&dev.lock);
+        for (unsigned int tx = 0; tx < 2; ++tx) {
+            bladerf_channel ch = BLADERF_CHANNEL_RX(0);
+            if (tx) {
+                ch = BLADERF_CHANNEL_TX(0);
+            }
+            struct bladerf_quick_tune original = {.nios_profile = 0};
+            failures += bladerf2_quick_tune_route(ch, 915000000, 0, &original) != 0;
+            unsigned int total = 0, reads = 0;
+            for (profile_failure = 0; profile_failure <= total; ++profile_failure) {
+                struct bladerf_quick_tune qt = original;
+                data.quick_tune_rx_frequency[0] = 915000000;
+                phy.fastlock.entry[tx][0].flags = 0;
+                profile_ops = profile_saves = profile_writes = 0;
+                int status = bladerf_update_quick_tune(&dev, ch, &qt);
+                if (!profile_failure) {
+                    total = profile_ops;
+                    reads = total - profile_writes;
+                    failures += status || reads < 2 || !profile_writes ||
+                                profile_saves != 1 || !phy.fastlock.entry[tx][0].flags;
+                } else if (status >= 0 || profile_saves ||
+                           (profile_failure <= reads && profile_writes) ||
+                           phy.fastlock.entry[tx][0].flags ||
+                           memcmp(&qt, &original, sizeof(qt)) ||
+                           data.quick_tune_rx_frequency[0] != 915000000) {
+                    printf("tx=%u failure=%u result=%d saves=%u\n",
+                           tx, profile_failure, status, profile_saves);
+                    ++failures;
+                }
+            }
+            printf("quick-update tx=%u operations=%u failures=%u\n",
+                   tx, total, failures);
+        }
+        MUTEX_DESTROY(&dev.lock);
+        return failures != 0;
+    }
     if (argc == 2 && strcmp(argv[1], "--close-rate-admission") == 0) {
         const struct board_fns board = { .close           = bladerf2_close,
                                          .sync_rx         = bladerf2_sync_rx,

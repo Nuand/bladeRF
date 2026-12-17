@@ -3837,6 +3837,11 @@ TEST(TEST_LIBBLADERF, flash_fpga_compression)
 #endif
 
 #ifdef BLADERF_TEST_CLOSE
+TEST(TEST_LIBBLADERF, quick_update_errors)
+{
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_CLOSE "\" --quick-update"));
+}
+
 TEST(TEST_LIBBLADERF, close_rate_admission)
 {
     ASSERT_EQ(0,
