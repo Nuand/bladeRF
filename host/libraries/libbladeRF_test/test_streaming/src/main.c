@@ -71,12 +71,7 @@ void print_bladerf_flag_statuses(uint32_t flags) {
     printf("BladeRF Flag Statuses:\n");
     printf("%-40s %d\n", "BLADERF_META_STATUS_OVERRUN:", !!(flags & BLADERF_META_STATUS_OVERRUN));
     printf("%-40s %d\n", "BLADERF_META_STATUS_UNDERRUN:", !!(flags & BLADERF_META_STATUS_UNDERRUN));
-    printf("%-40s %d\n", "BLADERF_META_FLAG_TX_BURST_START:", !!(flags & BLADERF_META_FLAG_TX_BURST_START));
-    printf("%-40s %d\n", "BLADERF_META_FLAG_TX_BURST_END:", !!(flags & BLADERF_META_FLAG_TX_BURST_END));
-    printf("%-40s %d\n", "BLADERF_META_FLAG_TX_NOW:", !!(flags & BLADERF_META_FLAG_TX_NOW));
-    printf("%-40s %d\n", "BLADERF_META_FLAG_TX_UPDATE_TIMESTAMP:", !!(flags & BLADERF_META_FLAG_TX_UPDATE_TIMESTAMP));
-    printf("%-40s %d\n", "BLADERF_META_FLAG_RX_NOW:", !!(flags & BLADERF_META_FLAG_RX_NOW));
-    printf("%-40s %d\n", "BLADERF_META_FLAG_RX_HW_UNDERFLOW:", !!(flags & BLADERF_META_FLAG_RX_HW_UNDERFLOW));
+    printf("%-40s %d\n", "BLADERF_META_STATUS_RX_HW_UNDERFLOW:", !!(flags & BLADERF_META_STATUS_RX_HW_UNDERFLOW));
     printf("%-40s %d\n", "BLADERF_META_FLAG_RX_HW_MINIEXP1:", !!(flags & BLADERF_META_FLAG_RX_HW_MINIEXP1));
     printf("%-40s %d\n", "BLADERF_META_FLAG_RX_HW_MINIEXP2:", !!(flags & BLADERF_META_FLAG_RX_HW_MINIEXP2));
 }
@@ -312,10 +307,13 @@ int main(int argc, char *argv[])
         } else if (config.rx_meta.status & BLADERF_META_STATUS_OVERRUN) {
             fprintf(stderr, "Overrun detected. %u valid samples were read.\n",
             config.rx_meta.actual_count);
-            print_bladerf_flag_statuses(config.rx_meta.status);
         } else {
             printf("RX'd %u samples at t=0x%016" PRIx64 "\n", config.rx_meta.actual_count,
             config.rx_meta.timestamp);
+        }
+        if (status == 0 && (config.rx_meta.status & (BLADERF_META_STATUS_OVERRUN |
+                                                    BLADERF_META_STATUS_RX_HW_UNDERFLOW))) {
+            print_bladerf_flag_statuses(config.rx_meta.status);
         }
         CHECK_STATUS(bladerf_enable_module(dev, BLADERF_CHANNEL_RX(0), false));
     }
