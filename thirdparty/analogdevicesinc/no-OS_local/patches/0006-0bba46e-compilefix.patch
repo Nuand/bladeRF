@@ -423,3 +423,259 @@ diff --git a/ad9361/sw/ad9361.c b/ad9361/sw/ad9361.c
 +	int32_t r2346 = ad9361_spi_read(phy->spi, REG_RX_BBF_R2346);
 +	if (r2346 < 0)
 +		return r2346;
+
+diff --git a/ad9361/sw/ad9361.h b/ad9361/sw/ad9361.h
+--- a/ad9361/sw/ad9361.h
++++ b/ad9361/sw/ad9361.h
+@@ -3356,1 +3356,2 @@
+-	bool			bbdc_track_en;
++	bool			bbdc_track_en;
++	bool			bandwidth_dirty;
+
+diff --git a/ad9361/sw/ad9361_api.c b/ad9361/sw/ad9361_api.c
+--- a/ad9361/sw/ad9361_api.c
++++ b/ad9361/sw/ad9361_api.c
+@@ -667,1 +667,1 @@
+-	if (phy->current_rx_bw_Hz != bandwidth_hz)
++	if (phy->bandwidth_dirty || phy->current_rx_bw_Hz != bandwidth_hz)
+@@ -1298,1 +1298,1 @@
+-	if (phy->current_tx_bw_Hz != bandwidth_hz)
++	if (phy->bandwidth_dirty || phy->current_tx_bw_Hz != bandwidth_hz)
+
+diff --git a/ad9361/sw/ad9361.c b/ad9361/sw/ad9361.c
+--- a/ad9361/sw/ad9361.c
++++ b/ad9361/sw/ad9361.c
+@@ -5542,6 +5542,11 @@
+-	if (ret < 0)
+-		return ret;
+-
+-	ad9361_ensm_restore_prev_state(phy);
+-
+-	return 0;
++	ad9361_ensm_restore_prev_state(phy);
++	if (ret == 0)
++		ret = restore_ret;
++
++	phy->bandwidth_dirty = ret != 0;
++	if (ret == 0) {
++		phy->current_rx_bw_Hz = rf_rx_bw;
++		phy->current_tx_bw_Hz = rf_tx_bw;
++	}
++
++	return ret;
+
+diff --git a/ad9361/sw/ad9361.c b/ad9361/sw/ad9361.c
+--- a/ad9361/sw/ad9361.c
++++ b/ad9361/sw/ad9361.c
+@@ -5528,11 +5528,4 @@
+-	if (ret < 0)
+-		return ret;
+-
+-	phy->current_rx_bw_Hz = rf_rx_bw;
+-	phy->current_tx_bw_Hz = rf_tx_bw;
+-
+-	ret = ad9361_tx_quad_calib(phy, rf_rx_bw / 2, rf_tx_bw / 2, -1);
+-	if (ret < 0)
+-		return ret;
+-
+-	ret = ad9361_tracking_control(phy, phy->bbdc_track_en,
++	if (ret == 0)
++		ret = ad9361_tx_quad_calib(phy, rf_rx_bw / 2, rf_tx_bw / 2, -1);
++
++	restore_ret = ad9361_tracking_control(phy, phy->bbdc_track_en,
+
+diff --git a/ad9361/sw/ad9361.c b/ad9361/sw/ad9361.c
+--- a/ad9361/sw/ad9361.c
++++ b/ad9361/sw/ad9361.c
+@@ -5519,5 +5519,9 @@
+-	int32_t ret;
+-
+-	ret = ad9361_tracking_control(phy, false, false, false);
+-	if (ret < 0)
+-		return ret;
++	int32_t ret, restore_ret;
++
++	ret = ad9361_tracking_control(phy, false, false, false);
++	if (ret < 0) {
++		if (ad9361_tracking_control(phy, phy->bbdc_track_en,
++			phy->rfdc_track_en, phy->quad_track_en) < 0)
++			phy->bandwidth_dirty = true;
++		return ret;
++	}
+
+diff --git a/ad9361/sw/ad9361.c b/ad9361/sw/ad9361.c
+--- a/ad9361/sw/ad9361.c
++++ b/ad9361/sw/ad9361.c
+@@ -3162,3 +3162,3 @@
+-		__ad9361_update_rf_bandwidth(phy,
+-			phy->current_rx_bw_Hz,
+-			phy->current_tx_bw_Hz);
++		restore_ret = __ad9361_update_rf_bandwidth(phy, bw_rx * 2, bw_tx * 2);
++		if (ret == 0)
++			ret = restore_ret;
+
+diff --git a/ad9361/sw/ad9361.c b/ad9361/sw/ad9361.c
+--- a/ad9361/sw/ad9361.c
++++ b/ad9361/sw/ad9361.c
+@@ -3157,2 +3157,5 @@
+-		ad9361_spi_writef(spi, REG_PARALLEL_PORT_CONF_2, INVERT_RX2, 1);
+-		ad9361_spi_write(spi, REG_INVERT_BITS, reg_inv_bits);
++		restore_ret = ad9361_spi_writef(spi, REG_PARALLEL_PORT_CONF_2, INVERT_RX2, 1);
++		if (reg_inv_bits >= 0)
++			restore_ret |= ad9361_spi_write(spi, REG_INVERT_BITS, reg_inv_bits);
++		if (ret == 0)
++			ret = restore_ret;
+
+diff --git a/ad9361/sw/ad9361.c b/ad9361/sw/ad9361.c
+--- a/ad9361/sw/ad9361.c
++++ b/ad9361/sw/ad9361.c
+@@ -3151,2 +3151,5 @@
+-		ad9361_spi_writef(spi, REG_PARALLEL_PORT_CONF_2, INVERT_RX2, 1);
+-		ad9361_spi_write(spi, REG_INVERT_BITS, reg_inv_bits);
++		restore_ret = ad9361_spi_writef(spi, REG_PARALLEL_PORT_CONF_2, INVERT_RX2, 1);
++		if (reg_inv_bits >= 0)
++			restore_ret |= ad9361_spi_write(spi, REG_INVERT_BITS, reg_inv_bits);
++		if (ret == 0)
++			ret = restore_ret;
+
+diff --git a/ad9361/sw/ad9361.c b/ad9361/sw/ad9361.c
+--- a/ad9361/sw/ad9361.c
++++ b/ad9361/sw/ad9361.c
+@@ -3128,20 +3128,23 @@
+-	ad9361_spi_write(spi, REG_QUAD_SETTLE_COUNT, 0xF0);
+-	ad9361_spi_write(spi, REG_TX_QUAD_LPF_GAIN, 0x00);
+-
+-	ret = __ad9361_tx_quad_calib(phy, __rx_phase, rxnco_word, decim, &val);
+-
+-	dev_dbg(dev, "LO leakage: %d Quadrature Calibration: %d : rx_phase %d",
+-		!!(val & TX1_LO_CONV), !!(val & TX1_SSB_CONV), __rx_phase);
+-
+-	/* Calibration failed -> try last phase offset */
+-	if (val != (TX1_LO_CONV | TX1_SSB_CONV)) {
+-		if (phy->last_tx_quad_cal_phase < 31)
+-			ret = __ad9361_tx_quad_calib(phy, phy->last_tx_quad_cal_phase,
+-						     rxnco_word, decim, &val);
+-	} else {
+-		phy->last_tx_quad_cal_phase = __rx_phase;
+-	}
+-
+-	/* Calibration failed -> loop through all 32 phase offsets */
+-	if (val != (TX1_LO_CONV | TX1_SSB_CONV))
+-		ret = ad9361_tx_quad_phase_search(phy, rxnco_word, decim);
++	ret |= ad9361_spi_write(spi, REG_QUAD_SETTLE_COUNT, 0xF0);
++	ret |= ad9361_spi_write(spi, REG_TX_QUAD_LPF_GAIN, 0x00);
++
++	if (ret == 0) {
++		ret = __ad9361_tx_quad_calib(phy, __rx_phase, rxnco_word, decim, &val);
++
++		dev_dbg(dev, "LO leakage: %d Quadrature Calibration: %d : rx_phase %d",
++			!!(val & TX1_LO_CONV), !!(val & TX1_SSB_CONV), __rx_phase);
++
++		/* Calibration failed -> try last phase offset */
++		if (val != (TX1_LO_CONV | TX1_SSB_CONV)) {
++			if (phy->last_tx_quad_cal_phase < 31)
++				ret = __ad9361_tx_quad_calib(phy, phy->last_tx_quad_cal_phase,
++							     rxnco_word, decim, &val);
++		} else {
++			phy->last_tx_quad_cal_phase = __rx_phase;
++		}
++
++		/* Calibration failed -> loop through all 32 phase offsets */
++		if (val != (TX1_LO_CONV | TX1_SSB_CONV))
++			ret = ad9361_tx_quad_phase_search(phy, rxnco_word, decim);
++
++	}
+
+diff --git a/ad9361/sw/ad9361.c b/ad9361/sw/ad9361.c
+--- a/ad9361/sw/ad9361.c
++++ b/ad9361/sw/ad9361.c
+@@ -3121,1 +3121,1 @@
+-		ad9361_spi_write(spi, REG_TX_QUAD_FULL_LMT_GAIN, i);
++		ret |= ad9361_spi_write(spi, REG_TX_QUAD_FULL_LMT_GAIN, i);
+
+diff --git a/ad9361/sw/ad9361.c b/ad9361/sw/ad9361.c
+--- a/ad9361/sw/ad9361.c
++++ b/ad9361/sw/ad9361.c
+@@ -3105,2 +3105,2 @@
+-	ad9361_spi_write(spi, REG_MAG_FTEST_THRESH, 0x01);
+-	ad9361_spi_write(spi, REG_MAG_FTEST_THRESH_2, 0x01);
++	ret |= ad9361_spi_write(spi, REG_MAG_FTEST_THRESH, 0x01);
++	ret |= ad9361_spi_write(spi, REG_MAG_FTEST_THRESH_2, 0x01);
+
+diff --git a/ad9361/sw/ad9361.c b/ad9361/sw/ad9361.c
+--- a/ad9361/sw/ad9361.c
++++ b/ad9361/sw/ad9361.c
+@@ -3099,5 +3099,6 @@
+-	}
+-
+-	ad9361_spi_writef(spi, REG_KEXP_2, TX_NCO_FREQ(~0), txnco_word);
+-	ad9361_spi_write(spi, REG_QUAD_CAL_COUNT, 0xFF);
+-	ad9361_spi_write(spi, REG_KEXP_1, KEXP_TX(1) | KEXP_TX_COMP(3) |
++		}
++	}
++
++	ret |= ad9361_spi_writef(spi, REG_KEXP_2, TX_NCO_FREQ(~0), txnco_word);
++	ret |= ad9361_spi_write(spi, REG_QUAD_CAL_COUNT, 0xFF);
++	ret |= ad9361_spi_write(spi, REG_KEXP_1, KEXP_TX(1) | KEXP_TX_COMP(3) |
+
+diff --git a/ad9361/sw/ad9361.c b/ad9361/sw/ad9361.c
+--- a/ad9361/sw/ad9361.c
++++ b/ad9361/sw/ad9361.c
+@@ -3092,5 +3092,7 @@
+-		ad9361_spi_writef(spi, REG_PARALLEL_PORT_CONF_2, INVERT_RX2, 0);
+-
+-		reg_inv_bits = ad9361_spi_read(spi, REG_INVERT_BITS);
+-
+-		ad9361_spi_write(spi, REG_INVERT_BITS,
++		ret = ad9361_spi_writef(spi, REG_PARALLEL_PORT_CONF_2, INVERT_RX2, 0);
++		if (ret == 0) {
++			reg_inv_bits = ad9361_spi_read(spi, REG_INVERT_BITS);
++			if (reg_inv_bits < 0)
++				ret = reg_inv_bits;
++			else
++				ret = ad9361_spi_write(spi, REG_INVERT_BITS,
+
+diff --git a/ad9361/sw/ad9361.c b/ad9361/sw/ad9361.c
+--- a/ad9361/sw/ad9361.c
++++ b/ad9361/sw/ad9361.c
+@@ -3088,0 +3089,1 @@
++	ret = 0;
+
+diff --git a/ad9361/sw/ad9361.c b/ad9361/sw/ad9361.c
+--- a/ad9361/sw/ad9361.c
++++ b/ad9361/sw/ad9361.c
+@@ -3005,2 +3005,3 @@
+-	int32_t txnco_word, rxnco_word, txnco_freq, ret;
+-	uint8_t __rx_phase = 0, reg_inv_bits = 0, val = 0, decim;
++	int32_t txnco_word, rxnco_word, txnco_freq, ret, restore_ret;
++	int32_t reg_inv_bits = -1;
++	uint8_t __rx_phase = 0, val = 0, decim;
+
+diff --git a/ad9361/sw/ad9361.c b/ad9361/sw/ad9361.c
+--- a/ad9361/sw/ad9361.c
++++ b/ad9361/sw/ad9361.c
+@@ -2927,0 +2928,3 @@
++
++	if (ret < 0)
++		return ret;
+
+diff --git a/ad9361/sw/ad9361.c b/ad9361/sw/ad9361.c
+--- a/ad9361/sw/ad9361.c
++++ b/ad9361/sw/ad9361.c
+@@ -2925,1 +2925,1 @@
+-	ad9361_spi_write(phy->spi, REG_QUAD_CAL_CTRL,
++	ret |= ad9361_spi_write(phy->spi, REG_QUAD_CAL_CTRL,
+
+diff --git a/ad9361/sw/ad9361.c b/ad9361/sw/ad9361.c
+--- a/ad9361/sw/ad9361.c
++++ b/ad9361/sw/ad9361.c
+@@ -2922,1 +2922,1 @@
+-	ad9361_spi_write(phy->spi, REG_QUAD_CAL_CTRL,
++	ret |= ad9361_spi_write(phy->spi, REG_QUAD_CAL_CTRL,
+
+diff --git a/ad9361/sw/ad9361.c b/ad9361/sw/ad9361.c
+--- a/ad9361/sw/ad9361.c
++++ b/ad9361/sw/ad9361.c
+@@ -2920,1 +2920,1 @@
+-	ad9361_spi_write(phy->spi, REG_QUAD_CAL_NCO_FREQ_PHASE_OFFSET,
++	ret = ad9361_spi_write(phy->spi, REG_QUAD_CAL_NCO_FREQ_PHASE_OFFSET,
