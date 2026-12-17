@@ -894,3 +894,99 @@ diff --git a/ad9361/sw/ad9361.c b/ad9361/sw/ad9361.c
 +	ret = ad9361_spi_write(spi, REG_VCO_PROGRAM_2, 0x05); /* Increase BBPLL KV and phase margin */
 +	if (ret < 0)
 +		return ret;
+
+diff --git a/ad9361/sw/ad9361.c b/ad9361/sw/ad9361.c
+--- a/ad9361/sw/ad9361.c
++++ b/ad9361/sw/ad9361.c
+@@ -4779 +4779 @@
+-	int32_t i, ret = 0;
++	int32_t i, ret, disable;
+@@ -4790 +4790,3 @@
+-	ad9361_spi_writem(phy->spi, REG_RX_FAST_LOCK_PROGRAM_DATA + offs, buf, 2);
++	ret = ad9361_spi_writem(phy->spi, REG_RX_FAST_LOCK_PROGRAM_DATA + offs, buf, 2);
++	if (ret < 0)
++		return ret;
+@@ -4797 +4799,3 @@
+-		ad9361_spi_writem(phy->spi, REG_RX_FAST_LOCK_PROGRAM_CTRL + offs, buf, 4);
++		ret = ad9361_spi_writem(phy->spi, REG_RX_FAST_LOCK_PROGRAM_CTRL + offs, buf, 4);
++		if (ret < 0)
++			goto stop_programming;
+@@ -4800 +4804 @@
+-	ad9361_spi_write(phy->spi, REG_RX_FAST_LOCK_PROGRAM_CTRL + offs,
++	ret = ad9361_spi_write(phy->spi, REG_RX_FAST_LOCK_PROGRAM_CTRL + offs,
+@@ -4802 +4806,6 @@
+-	ad9361_spi_write(phy->spi, REG_RX_FAST_LOCK_PROGRAM_CTRL + offs, 0);
++stop_programming:
++	disable = ad9361_spi_write(phy->spi, REG_RX_FAST_LOCK_PROGRAM_CTRL + offs, 0);
++	if (ret < 0)
++		return ret;
++	if (disable < 0)
++		return disable;
+@@ -4830,5 +4839,12 @@
+-	val[0] = ad9361_spi_read(spi, REG_RX_INTEGER_BYTE_0 + offs);
+-	val[1] = ad9361_spi_read(spi, REG_RX_INTEGER_BYTE_1 + offs);
+-	val[2] = ad9361_spi_read(spi, REG_RX_FRACT_BYTE_0 + offs);
+-	val[3] = ad9361_spi_read(spi, REG_RX_FRACT_BYTE_1 + offs);
+-	val[4] = ad9361_spi_read(spi, REG_RX_FRACT_BYTE_2 + offs);
++#define FASTLOCK_READ(dst, op) do { \
++	int32_t result = (op); \
++	if (result < 0) \
++		return result; \
++	(dst) = result; \
++} while (0)
++
++	FASTLOCK_READ(val[0], ad9361_spi_read(spi, REG_RX_INTEGER_BYTE_0 + offs));
++	FASTLOCK_READ(val[1], ad9361_spi_read(spi, REG_RX_INTEGER_BYTE_1 + offs));
++	FASTLOCK_READ(val[2], ad9361_spi_read(spi, REG_RX_FRACT_BYTE_0 + offs));
++	FASTLOCK_READ(val[3], ad9361_spi_read(spi, REG_RX_FRACT_BYTE_1 + offs));
++	FASTLOCK_READ(val[4], ad9361_spi_read(spi, REG_RX_FRACT_BYTE_2 + offs));
+@@ -4836,2 +4852,2 @@
+-	x = ad9361_spi_readf(spi, REG_RX_VCO_BIAS_1 + offs, VCO_BIAS_REF(~0));
+-	y = ad9361_spi_readf(spi, REG_RX_ALC_VARACTOR + offs, VCO_VARACTOR(~0));
++	FASTLOCK_READ(x, ad9361_spi_readf(spi, REG_RX_VCO_BIAS_1 + offs, VCO_BIAS_REF(~0)));
++	FASTLOCK_READ(y, ad9361_spi_readf(spi, REG_RX_ALC_VARACTOR + offs, VCO_VARACTOR(~0)));
+@@ -4840,2 +4856,2 @@
+-	x = ad9361_spi_readf(spi, REG_RX_VCO_BIAS_1 + offs, VCO_BIAS_TCF(~0));
+-	y = ad9361_spi_readf(spi, REG_RX_CP_CURRENT + offs, CHARGE_PUMP_CURRENT(~0));
++	FASTLOCK_READ(x, ad9361_spi_readf(spi, REG_RX_VCO_BIAS_1 + offs, VCO_BIAS_TCF(~0)));
++	FASTLOCK_READ(y, ad9361_spi_readf(spi, REG_RX_CP_CURRENT + offs, CHARGE_PUMP_CURRENT(~0)));
+@@ -4848 +4864 @@
+-	x = ad9361_spi_readf(spi, REG_RX_LOOP_FILTER_3 + offs, LOOP_FILTER_R3(~0));
++	FASTLOCK_READ(x, ad9361_spi_readf(spi, REG_RX_LOOP_FILTER_3 + offs, LOOP_FILTER_R3(~0)));
+@@ -4851 +4867 @@
+-	x = ad9361_spi_readf(spi, REG_RX_LOOP_FILTER_2 + offs, LOOP_FILTER_C3(~0));
++	FASTLOCK_READ(x, ad9361_spi_readf(spi, REG_RX_LOOP_FILTER_2 + offs, LOOP_FILTER_C3(~0)));
+@@ -4854,2 +4870,2 @@
+-	x = ad9361_spi_readf(spi, REG_RX_LOOP_FILTER_1 + offs, LOOP_FILTER_C1(~0));
+-	y = ad9361_spi_readf(spi, REG_RX_LOOP_FILTER_1 + offs, LOOP_FILTER_C2(~0));
++	FASTLOCK_READ(x, ad9361_spi_readf(spi, REG_RX_LOOP_FILTER_1 + offs, LOOP_FILTER_C1(~0)));
++	FASTLOCK_READ(y, ad9361_spi_readf(spi, REG_RX_LOOP_FILTER_1 + offs, LOOP_FILTER_C2(~0)));
+@@ -4858 +4874 @@
+-	x = ad9361_spi_readf(spi, REG_RX_LOOP_FILTER_2 + offs, LOOP_FILTER_R1(~0));
++	FASTLOCK_READ(x, ad9361_spi_readf(spi, REG_RX_LOOP_FILTER_2 + offs, LOOP_FILTER_R1(~0)));
+@@ -4861,4 +4877,4 @@
+-	x = ad9361_spi_readf(spi, REG_RX_VCO_VARACTOR_CTRL_0 + offs,
+-		VCO_VARACTOR_REFERENCE_TCF(~0));
+-	y = ad9361_spi_readf(spi, REG_RFPLL_DIVIDERS,
+-		tx ? TX_VCO_DIVIDER(~0) : RX_VCO_DIVIDER(~0));
++	FASTLOCK_READ(x, ad9361_spi_readf(spi, REG_RX_VCO_VARACTOR_CTRL_0 + offs,
++		VCO_VARACTOR_REFERENCE_TCF(~0)));
++	FASTLOCK_READ(y, ad9361_spi_readf(spi, REG_RFPLL_DIVIDERS,
++		tx ? TX_VCO_DIVIDER(~0) : RX_VCO_DIVIDER(~0)));
+@@ -4867,2 +4883,2 @@
+-	x = ad9361_spi_readf(spi, REG_RX_FORCE_VCO_TUNE_1 + offs, VCO_CAL_OFFSET(~0));
+-	y = ad9361_spi_readf(spi, REG_RX_VCO_VARACTOR_CTRL_1 + offs, VCO_VARACTOR_REFERENCE(~0));
++	FASTLOCK_READ(x, ad9361_spi_readf(spi, REG_RX_FORCE_VCO_TUNE_1 + offs, VCO_CAL_OFFSET(~0)));
++	FASTLOCK_READ(y, ad9361_spi_readf(spi, REG_RX_VCO_VARACTOR_CTRL_1 + offs, VCO_VARACTOR_REFERENCE(~0)));
+@@ -4871 +4887 @@
+-	val[14] = ad9361_spi_read(spi, REG_RX_FORCE_VCO_TUNE_0 + offs);
++	FASTLOCK_READ(val[14], ad9361_spi_read(spi, REG_RX_FORCE_VCO_TUNE_0 + offs));
+@@ -4873,3 +4889,5 @@
+-	x = ad9361_spi_readf(spi, REG_RX_FORCE_ALC + offs, FORCE_ALC_WORD(~0));
+-	y = ad9361_spi_readf(spi, REG_RX_FORCE_VCO_TUNE_1 + offs, FORCE_VCO_TUNE);
++	FASTLOCK_READ(x, ad9361_spi_readf(spi, REG_RX_FORCE_ALC + offs, FORCE_ALC_WORD(~0)));
++	FASTLOCK_READ(y, ad9361_spi_readf(spi, REG_RX_FORCE_VCO_TUNE_1 + offs, FORCE_VCO_TUNE));
+-	val[15] = (x << 1) | y;
++	val[15] = (x << 1) | y;
++
++#undef FASTLOCK_READ
