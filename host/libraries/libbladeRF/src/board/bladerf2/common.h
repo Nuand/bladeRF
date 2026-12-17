@@ -208,6 +208,8 @@ struct bladerf2_board_data {
     bladerf_rfic_txfir txfir;
 
     uint32_t pending_tx_spdt; /**< Route saved across a failed calibration restore. */
+    uint8_t saved_tx_delay;
+    bool tx_delay_overridden;
     bool tx_mute_state[2];
 
     /* If true, RFIC control will be fully de-initialized on close, instead of

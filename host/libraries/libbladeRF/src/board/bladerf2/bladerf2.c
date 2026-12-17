@@ -1192,6 +1192,18 @@ static int bladerf2_set_rfic_register_locked(struct bladerf *dev,
     return 0;
 }
 
+static int bladerf2_restore_tx_delay(struct bladerf *dev)
+{
+    struct bladerf2_board_data *board_data = dev->board_data;
+
+    if (board_data->tx_delay_overridden) {
+        CHECK_STATUS(bladerf2_set_rfic_register_locked(
+            dev, 0x007, board_data->saved_tx_delay));
+        board_data->tx_delay_overridden = false;
+    }
+    return 0;
+}
+
 #define OVERSAMPLE_RX_FILTERS 0x14
 #define OVERSAMPLE_TX_FILTERS 0x00
 
@@ -1252,15 +1264,21 @@ static int bladerf2_configure_oversample(struct bladerf *dev)
             dev, registers[i].address, registers[i].value));
     }
 
-    if (board_data->fpga_size == BLADERF_FPGA_A4) {
-        uint8_t tx_delay = 0x05;
-        if (rate == bladerf2_sample_rate_range_base.max) {
-            tx_delay = 0x08;
+    if (rate == bladerf2_sample_rate_range_base.max) {
+        uint8_t tx_delay = board_data->fpga_size == BLADERF_FPGA_A4 ? 8 : 11;
+        if (!board_data->tx_delay_overridden) {
+            uint64_t previous;
+            CHECK_STATUS(dev->backend->ad9361_spi_read(
+                dev, 0x007 | AD936X_READ | AD936X_CNT(1), &previous));
+            board_data->saved_tx_delay = previous >> AD936X_SPI_FIRST_BYTE_SHIFT;
+            board_data->tx_delay_overridden = true;
         }
         CHECK_STATUS(bladerf2_set_rfic_register_locked(dev, 0x007, tx_delay));
-    } else if (board_data->fpga_size == BLADERF_FPGA_A9 &&
-               rate == bladerf2_sample_rate_range_base.max) {
-        CHECK_STATUS(bladerf2_set_rfic_register_locked(dev, 0x007, 0x0b));
+    } else if (board_data->fpga_size == BLADERF_FPGA_A4 &&
+               !board_data->tx_delay_overridden) {
+        CHECK_STATUS(bladerf2_set_rfic_register_locked(dev, 0x007, 0x05));
+    } else {
+        CHECK_STATUS(bladerf2_restore_tx_delay(dev));
     }
 
     return 0;
@@ -1392,7 +1410,8 @@ check_rate:
     }
 
     bool rx_waiting_for_fire = false;
-    if ((!unchanged || board_data->pending_tx_spdt) && dev->rate_streams) {
+    if ((!unchanged || board_data->pending_tx_spdt ||
+         board_data->tx_delay_overridden) && dev->rate_streams) {
         bool recheck = false;
         CHECK_STATUS(sync_wait_for_rate_control(sync, dev, &recheck,
                                                 &rx_waiting_for_fire));
@@ -1402,6 +1421,7 @@ check_rate:
     }
     if (unchanged) {
         CHECK_STATUS(bladerf2_restore_tx_spdt(dev));
+        CHECK_STATUS(bladerf2_restore_tx_delay(dev));
         if (actual != NULL) {
             *actual = current;
         }
@@ -1496,6 +1516,8 @@ check_rate:
 
     if (dev->feature == BLADERF_FEATURE_OVERSAMPLE) {
         CHECK_STATUS_GOTO(bladerf2_configure_oversample(dev));
+    } else {
+        CHECK_STATUS_GOTO(bladerf2_restore_tx_delay(dev));
     }
 
     board_data->sample_rate_pending = false;
