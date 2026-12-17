@@ -445,6 +445,12 @@ static int stream_backend(struct bladerf_stream *stream,
                           bladerf_channel_layout layout)
 {
     struct bladerf_usb *usb = stream->dev->backend_data;
+    if (submit_restart) {
+        pthread_mutex_lock(&submit_gate);
+        ++restart_starts;
+        pthread_cond_broadcast(&submit_changed);
+        pthread_mutex_unlock(&submit_gate);
+    }
     if (prefill_tx) {
         assert(stream->state == STREAM_RUNNING);
         assert(sync_tx(stream->user_data, deferred_tx + 1,
@@ -891,12 +897,6 @@ static void *callback(struct bladerf *dev, struct bladerf_stream *stream,
             return BLADERF_STREAM_NO_DATA;
         }
         return tx_callback(dev, stream, meta, buffer, num_samples, user_data);
-    }
-    if (submit_restart && buffer == NULL) {
-        pthread_mutex_lock(&submit_gate);
-        ++restart_starts;
-        pthread_cond_broadcast(&submit_changed);
-        pthread_mutex_unlock(&submit_gate);
     }
     if (restart_inline) {
         unsigned int index = restart_callbacks++ % ARRAY_SIZE(startup_buffers);
