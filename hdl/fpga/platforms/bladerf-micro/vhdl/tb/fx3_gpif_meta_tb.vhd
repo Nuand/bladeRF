@@ -654,10 +654,15 @@ begin
     --
     -- Tx Sample Check
     --
-    immediate_tx_boundary : if NUM_MIMO_STREAMS = 2 and ENABLE_CHANNEL_0 /= ENABLE_CHANNEL_1
-                               and TX_TIMESTAMP_STEP = 0 generate
+    tx_boundaries : if NUM_MIMO_STREAMS = 2 and ENABLE_CHANNEL_0 /= ENABLE_CHANNEL_1
+                       and TX_TIMESTAMP_STEP = 0 generate
+        type boundary_t is (dac_immediate, loopback_delayed, loopback_scheduled);
+    begin
+    tx_boundary : for mode in boundary_t generate
         constant payload : natural := GPIF_BUF_SIZE_SS - 4;
         signal data : std_logic_vector(63 downto 0);
+        signal header : std_logic_vector(127 downto 0) := (others => '0');
+        signal controls : sample_controls_t(dac_controls'range);
         signal samples : sample_streams_t(dac_controls'range);
         signal data_read, data_empty, meta_read, meta_empty : std_logic;
         signal pairs, headers, delivered : natural := 0;
@@ -666,7 +671,13 @@ begin
                 x"0000" & std_logic_vector(to_unsigned((2*pairs) mod 1024, 16));
         data_empty <= '1' when pairs = payload else '0';
         -- The 64-bit FIFO can present the next pair before the 128-bit header.
-        meta_empty <= '1' when headers = 2 or (headers = 1 and pairs < payload/2) else '0';
+        meta_empty <= '1' when headers = 2 or (mode /= loopback_scheduled and
+                              headers = 1 and pairs < payload/2) else '0';
+        header(95 downto 32) <= std_logic_vector(to_unsigned(payload, 64))
+            when mode = loopback_scheduled and headers = 1 else (others => '0');
+        controls <= dac_controls when mode = dac_immediate else
+                    (0 => (enable => ENABLE_CHANNEL_0, data_req => ENABLE_CHANNEL_0),
+                     1 => (enable => ENABLE_CHANNEL_1, data_req => ENABLE_CHANNEL_1));
 
         reader : entity nuand.fifo_reader
             generic map (NUM_STREAMS => 2, FIFO_READ_THROTTLE => 0, FIFO_DATA_WIDTH => 64)
@@ -678,8 +689,8 @@ begin
                 fifo_read => data_read, fifo_empty => data_empty, fifo_data => data,
                 packet_control => open, packet_empty => open, packet_ready => '1',
                 meta_fifo_usedw => (others => '0'), meta_fifo_read => meta_read,
-                meta_fifo_empty => meta_empty, meta_fifo_data => (others => '0'),
-                in_sample_controls => dac_controls, out_samples => samples,
+                meta_fifo_empty => meta_empty, meta_fifo_data => header,
+                in_sample_controls => controls, out_samples => samples,
                 underflow_led => open, underflow_count => open,
                 underflow_duration => (others => '0'));
 
@@ -687,13 +698,16 @@ begin
         begin
             if rising_edge(tx_clock) then
                 if data_read = '1' then
+                    assert mode /= loopback_scheduled or pairs < payload/2 or
+                           tx_timestamp >= payload
+                        report "Loopback consumed a scheduled pair early" severity failure;
                     pairs <= pairs + 1;
                 end if;
                 if meta_read = '1' then
                     headers <= headers + 1;
                 end if;
                 for i in samples'range loop
-                    if samples(i).data_v = '1' then
+                    if mode = dac_immediate and samples(i).data_v = '1' then
                         assert dac_controls(i).enable = '1' and
                                samples(i).data_i = delivered mod 1024
                             report "Immediate TX sample out of order" severity failure;
@@ -707,11 +721,14 @@ begin
         begin
             wait until tx_reset = '0';
             wait for (2 * payload * DAC_REQUEST_PERIOD + 32) * (2 * TX_HALF_PERIOD);
-            assert headers = 2 and pairs = payload and delivered = 2 * payload
-                report "Immediate TX stalled after " & to_string(delivered) & " samples"
+            assert headers = 2 and pairs = payload and
+                   (mode /= dac_immediate or delivered = 2 * payload)
+                report boundary_t'image(mode) & " stalled (pairs=" & to_string(pairs) &
+                       ", headers=" & to_string(headers) & ")"
                 severity failure;
             wait;
         end process;
+    end generate;
     end generate;
 
     tx_sample_start_check_legacy : if TX_TIMESTAMP_STEP = 0 generate
