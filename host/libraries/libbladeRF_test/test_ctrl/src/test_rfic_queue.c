@@ -245,7 +245,8 @@ int main(int argc, char **argv)
             .ad9361_spi_read    = read_input_select,
             .ad9361_spi_write   = write_input_select,
         };
-        struct bladerf dev = { .backend = &backend };
+        struct bladerf2_board_data data = { .state = STATE_UNINITIALIZED };
+        struct bladerf dev = { .backend = &backend, .board_data = &data };
         struct bladerf_gain_cal_tbl *table =
             &dev.gain_tbls[BLADERF_CHANNEL_RX(1)];
         table->version.major     = 1;
@@ -272,6 +273,24 @@ int main(int argc, char **argv)
                                    3100000000ULL) ||
             input_select != 0x0c) {
             fprintf(stderr, "TX selection lost the calibrated RX input\n");
+            return 1;
+        }
+        table->enabled = false;
+        data.quick_tune_rx_profile = 1;
+        data.quick_tune_tx_profile = 1;
+        rffe_control = enabled | tx_switch |
+                       (1u << RFFE_CONTROL_MIMO_TX_EN_0) |
+                       (RFFE_CONTROL_SPDT_HIGHBAND << RFFE_CONTROL_RX_SPDT_2);
+        input_select = 0x0c;
+        if (_rfic_fpga_select_band(&dev, BLADERF_CHANNEL_TX(0), 3500000000ULL) ||
+            input_select != 0x03) {
+            fprintf(stderr, "TX selection lost the recalled RX input\n");
+            return 1;
+        }
+        input_select = 0x43;
+        if (_rfic_fpga_select_band(&dev, BLADERF_CHANNEL_RX(1), 2700000000ULL) ||
+            input_select != 0x03) {
+            fprintf(stderr, "RX selection lost the recalled TX output\n");
             return 1;
         }
         return 0;

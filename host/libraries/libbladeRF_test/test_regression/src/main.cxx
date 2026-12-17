@@ -854,6 +854,136 @@ protected:
 
 };
 
+TEST_F(hil, DISABLED_calibrated_rx_switchover)
+{
+    namespace fs = std::filesystem;
+    const auto dir =
+        fs::temp_directory_path() /
+        ("bladerf-rx-route-" +
+         std::to_string(
+             std::chrono::steady_clock::now().time_since_epoch().count()));
+    ASSERT_TRUE(fs::create_directory(dir));
+    const auto rx = dir / "rx_sweep.csv";
+    const auto tx = dir / "tx_sweep.csv";
+    ASSERT_TRUE(fs::copy_file(fs::path("output") / rx.filename(), rx));
+    ASSERT_TRUE(fs::copy_file(fs::path("output") / tx.filename(), tx));
+    auto exercise = [&](bladerf *device, bladerf_tuning_mode mode) {
+        ASSERT_EQ(0, bladerf_set_tuning_mode(device, mode));
+        for (int lane : { 0, 1 }) {
+            ASSERT_EQ(0, bladerf_enable_module(device, BLADERF_CHANNEL_RX(lane),
+                                               true));
+        }
+        const auto ch = BLADERF_CHANNEL_RX(0);
+        ASSERT_EQ(0, bladerf_set_frequency(device, ch, 2700000000ULL));
+        bladerf_quick_tune original_profile{};
+        ASSERT_EQ(0, bladerf_get_quick_tune(device, ch, &original_profile));
+        bladerf_rf_switch_config original;
+        ASSERT_EQ(0, bladerf_get_rf_switch_config(device, &original));
+        ASSERT_EQ(0, bladerf_load_gain_calibration(
+                         device, BLADERF_CHANNEL_TX(1), tx.string().c_str()));
+        bladerf_rf_switch_config after_tx;
+        ASSERT_EQ(0, bladerf_get_rf_switch_config(device, &after_tx));
+        EXPECT_EQ(original.rx1_spdt_port, after_tx.rx1_spdt_port);
+        auto check = [&](bool low) {
+            bladerf_rf_switch_config switches;
+            uint8_t ports;
+            ASSERT_EQ(0, bladerf_get_rf_switch_config(device, &switches));
+            ASSERT_EQ(0, bladerf_get_rfic_register(device, 0x004, &ports));
+            const unsigned spdt  = low ? 2 : 1;
+            const unsigned input = low ? 0x0c : 0x03;
+            EXPECT_EQ(spdt, switches.rx1_spdt_port);
+            EXPECT_EQ(spdt, switches.rx2_spdt_port);
+            EXPECT_EQ(input, ports & 0x3fu);
+        };
+        ASSERT_EQ(0, bladerf_load_gain_calibration(
+                         device, BLADERF_CHANNEL_RX(1), rx.string().c_str()));
+        ASSERT_EQ(0, bladerf_enable_module(device, ch, false));
+        ASSERT_EQ(0, bladerf_enable_module(device, ch, true));
+        ASSERT_EQ(0,
+                  bladerf_enable_module(device, BLADERF_CHANNEL_RX(1), true));
+        check(true);
+        ASSERT_EQ(0, bladerf_enable_gain_calibration(
+                         device, BLADERF_CHANNEL_RX(1), false));
+        check(original.rx1_spdt_port == 2);
+        ASSERT_EQ(0, bladerf_load_gain_calibration(
+                         device, BLADERF_CHANNEL_RX(1), rx.string().c_str()));
+        check(true);
+        ASSERT_EQ(0, bladerf_schedule_retune(device, ch, BLADERF_RETUNE_NOW, 0,
+                                             &original_profile));
+        check(true);
+        ASSERT_EQ(0, bladerf_set_frequency(device, ch, 3100000000ULL));
+        check(false);
+        ASSERT_EQ(0, bladerf_set_frequency(device, ch, 2800000000ULL));
+        check(true);
+        ASSERT_EQ(0, bladerf_set_frequency(device, BLADERF_CHANNEL_TX(0),
+                                           3100000000ULL));
+        check(true);
+        bladerf_quick_tune profile{};
+        ASSERT_EQ(0, bladerf_get_quick_tune(device, ch, &profile));
+        EXPECT_EQ(0x0c, profile.port & 0x3f);
+        EXPECT_EQ(0x0a, profile.spdt & 0x0f);
+        ASSERT_EQ(
+            0, bladerf_load_gain_calibration(device, ch, rx.string().c_str()));
+        ASSERT_EQ(0, bladerf_enable_gain_calibration(
+                         device, BLADERF_CHANNEL_RX(1), false));
+        check(true);
+        ASSERT_EQ(0, bladerf_enable_gain_calibration(device, ch, false));
+        check(original.rx1_spdt_port == 2);
+        ASSERT_EQ(0, bladerf_schedule_retune(device, ch, BLADERF_RETUNE_NOW, 0,
+                                             &profile));
+        check(false);
+        ASSERT_EQ(0, bladerf_set_frequency(device, ch, 2700000000ULL));
+        ASSERT_EQ(0, bladerf_enable_gain_calibration(
+                         device, BLADERF_CHANNEL_RX(1), true));
+        check(true);
+
+        const auto out = BLADERF_CHANNEL_TX(0);
+        ASSERT_EQ(0, bladerf_set_gain(device, out, tx_gain));
+        ASSERT_EQ(0, bladerf_enable_module(device, out, true));
+        ASSERT_EQ(0, bladerf_set_frequency(device, out, 3500000000ULL));
+        bladerf_quick_tune tx_high{};
+        ASSERT_EQ(0, bladerf_get_quick_tune(device, out, &tx_high));
+        ASSERT_EQ(0, bladerf_set_frequency(device, out, 2000000000ULL));
+        ASSERT_EQ(0, bladerf_schedule_retune(device, out, BLADERF_RETUNE_NOW,
+                                             0, &tx_high));
+        ASSERT_EQ(0, bladerf_enable_gain_calibration(
+                         device, BLADERF_CHANNEL_RX(1), false));
+        bladerf_rf_switch_config switches;
+        uint8_t ports;
+        ASSERT_EQ(0, bladerf_get_rf_switch_config(device, &switches));
+        ASSERT_EQ(0, bladerf_get_rfic_register(device, 0x004, &ports));
+        EXPECT_EQ(1u, switches.tx1_spdt_port);
+        EXPECT_EQ(0u, ports & 0x40u);
+
+        ASSERT_EQ(0, bladerf_set_frequency(device, ch, 2400000000ULL));
+        ASSERT_EQ(0, bladerf_schedule_retune(device, ch, BLADERF_RETUNE_NOW, 0,
+                                             &original_profile));
+        ASSERT_EQ(0, bladerf_set_frequency(device, out, 2000000000ULL));
+        check(original.rx1_spdt_port == 2);
+        ASSERT_EQ(0, bladerf_set_frequency(device, ch, 2700000000ULL));
+    };
+    for (size_t i = 0; i < devices.size(); ++i) {
+        bladerf_tuning_mode saved_mode;
+        ASSERT_EQ(0, bladerf_get_tuning_mode(devices[i], &saved_mode));
+        const auto mode =
+            i == 0 ? BLADERF_TUNING_MODE_HOST : BLADERF_TUNING_MODE_FPGA;
+        SCOPED_TRACE(i == 0 ? "host" : "fpga");
+        exercise(devices[i], mode);
+        EXPECT_EQ(0, bladerf_enable_module(
+                         devices[i], BLADERF_CHANNEL_TX(0), false));
+        EXPECT_EQ(0, bladerf_enable_gain_calibration(
+                         devices[i], BLADERF_CHANNEL_RX(1), false));
+        EXPECT_EQ(0, bladerf_enable_gain_calibration(
+                         devices[i], BLADERF_CHANNEL_TX(1), false));
+        for (int lane : { 0, 1 }) {
+            EXPECT_EQ(0, bladerf_enable_module(
+                             devices[i], BLADERF_CHANNEL_RX(lane), false));
+        }
+        EXPECT_EQ(0, bladerf_set_tuning_mode(devices[i], saved_mode));
+    }
+    fs::remove_all(dir);
+}
+
 class hil_corrections : public hil, public ::testing::WithParamInterface<std::pair<unsigned, unsigned>> {
     void SetUp() override {
         correction_control = GetParam().first;
