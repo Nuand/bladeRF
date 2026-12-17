@@ -38,6 +38,14 @@ target_link_libraries(${PROJECT_NAME}
     ${BLADERF_HOST_COMMON_LIBRARIES}
     ${CURSES_LIBRARIES})
 
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND TARGET libbladeRF_test_regression)
+    get_target_property(power_sources bladeRF-power SOURCES)
+    add_executable(bladeRF-power_test_stream EXCLUDE_FROM_ALL
+        ${power_sources} test/test_stream.c)
+    target_link_libraries(bladeRF-power_test_stream
+        ${BLADERF_HOST_LIB} m ${BLADERF_HOST_COMMON_LIBRARIES} ${CURSES_LIBRARIES})
+endif()
+
 if(UNIX AND TARGET libbladeRF_test_regression)
     add_dependencies(libbladeRF_test_regression bladeRF-power)
     target_compile_definitions(libbladeRF_test_regression PRIVATE
