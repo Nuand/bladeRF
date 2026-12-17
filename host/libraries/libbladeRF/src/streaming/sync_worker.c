@@ -478,7 +478,7 @@ int sync_worker_deinit(struct sync_worker *w, MUTEX *lock, COND *cond)
 
     if (status == 0) {
         status = w->err_code;
-        if (status == 0) {
+        if (status == 0 && w->cb == tx_callback) {
             status = w->stream->error_code;
         }
     }
