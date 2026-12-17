@@ -238,10 +238,7 @@ int sync_init(struct bladerf_sync *sync,
         if (status != 0) {
             return status;
         }
-        if (format == BLADERF_FORMAT_SC16_Q11_META ||
-            format == BLADERF_FORMAT_SC8_Q7_META) {
-            last_burst_end = sync->meta.last_burst_end;
-        }
+        last_burst_end = sync->meta.last_burst_end;
     } else {
         sync_deinit(sync);
     }
