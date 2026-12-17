@@ -610,6 +610,34 @@ if [[ ${flow} == "full" ]]; then
     fi
     RBF=$BUILD_NAME.rbf
 
+    if ! awk '
+        /^Slack[[:space:]]*:/ { checks++; if ($3 < 0) failed = 1 }
+        END { exit(failed || !checks) }
+    ' "${work_dir}/output_files/$rev.sta.summary"; then
+        echo "ERROR: FPGA timing failed:" \
+             "${work_dir}/output_files/$rev.sta.summary" >&2
+        exit 1
+    fi
+
+    if [ ! -s "${work_dir}/output_files/$rev.sta.rpt" ] ||
+       [ ! -r "${work_dir}/output_files/$rev.sta.rpt" ]; then
+        echo "ERROR: FPGA timing report is missing, empty or unreadable" >&2
+        exit 1
+    fi
+
+    if grep -Eq -e 'Warning \((332056|332081|332125)\)' \
+        -e 'PLL cross checking found inconsistent PLL clock settings' \
+        -e 'Design contains combinational loop' \
+        -e 'Ignored filter .*clock_sync_(logic|params)' \
+        -e 'Ignored filter at bladerf\.sdc.*:wraclr' \
+        "${work_dir}/output_files/$rev.sta.rpt"; then
+        echo "ERROR: FPGA clocks, combinational feedback or required timing exceptions are invalid" >&2
+        exit 1
+    elif [ "$?" -ne 1 ]; then
+        echo "ERROR: FPGA timing report could not be checked" >&2
+        exit 1
+    fi
+
     mkdir -p "$BUILD_OUTPUT_DIR"
     cp "${work_dir}/output_files/$rev.rbf" "$BUILD_OUTPUT_DIR/$RBF"
 
@@ -636,34 +664,6 @@ Working Directory: $GIT_DIRTY
 EOF
 
     popd
-
-    if ! awk '
-        /^Slack[[:space:]]*:/ { checks++; if ($3 < 0) failed = 1 }
-        END { exit(failed || !checks) }
-    ' "$BUILD_OUTPUT_DIR/$BUILD_NAME.sta.summary"; then
-        echo "ERROR: FPGA timing failed:" \
-             "$BUILD_OUTPUT_DIR/$BUILD_NAME.sta.summary" >&2
-        exit 1
-    fi
-
-    if [ ! -s "$BUILD_OUTPUT_DIR/$BUILD_NAME.sta.rpt" ] ||
-       [ ! -r "$BUILD_OUTPUT_DIR/$BUILD_NAME.sta.rpt" ]; then
-        echo "ERROR: FPGA timing report is missing, empty or unreadable" >&2
-        exit 1
-    fi
-
-    if grep -Eq -e 'Warning \((332056|332081|332125)\)' \
-        -e 'PLL cross checking found inconsistent PLL clock settings' \
-        -e 'Design contains combinational loop' \
-        -e 'Ignored filter .*clock_sync_(logic|params)' \
-        -e 'Ignored filter at bladerf\.sdc.*:wraclr' \
-        "$BUILD_OUTPUT_DIR/$BUILD_NAME.sta.rpt"; then
-        echo "ERROR: FPGA clocks, combinational feedback or required timing exceptions are invalid" >&2
-        exit 1
-    elif [ "$?" -ne 1 ]; then
-        echo "ERROR: FPGA timing report could not be checked" >&2
-        exit 1
-    fi
 
     echo ""
     echo "##########################################################################"
