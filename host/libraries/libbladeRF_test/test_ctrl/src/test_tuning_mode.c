@@ -43,12 +43,12 @@ static int set_bandwidth(struct bladerf *dev, bladerf_channel ch,
 static int write_register(struct bladerf *dev, uint16_t address, uint64_t value)
 {
     ++register_writes;
-    if ((address & 0x3ff) == 0x007 && register_error != 0) {
-        return register_error;
+    const int status = (address & 0x3ff) == 0x007 ? register_error : 0;
+    if (status == 0 || status == BLADERF_ERR_TIMEOUT) {
+        correction_registers[address & 0x3ff] =
+            value >> AD936X_SPI_FIRST_BYTE_SHIFT;
     }
-    correction_registers[address & 0x3ff] =
-        value >> AD936X_SPI_FIRST_BYTE_SHIFT;
-    return 0;
+    return status;
 }
 
 
@@ -794,6 +794,56 @@ int main(int argc, char **argv)
             }
             for (size_t size = 0; size < ARRAY_SIZE(sizes); ++size) {
                 data.fpga_size = sizes[size];
+                const bladerf_channel ch = BLADERF_CHANNEL_RX(0);
+                const bladerf_sample_rate exits[] = {100000000, 30720000};
+                apply_rate = true;
+                for (size_t i = 0; i < ARRAY_SIZE(exits); ++i) {
+                    correction_registers[0x007] = 5;
+                    dev.feature = BLADERF_FEATURE_OVERSAMPLE;
+                    if (exits[i] == 100000000 && data.fpga_size != BLADERF_FPGA_A5) {
+                        register_error = BLADERF_ERR_TIMEOUT;
+                        ++cases;
+                        if (bladerf2_set_sample_rate(&dev, ch, 122880000, NULL) !=
+                                register_error || correction_registers[0x007] == 5) {
+                            fprintf(stderr, "Missing late TX delay timeout\n");
+                            ++failures;
+                        }
+                        register_error = 0;
+                    }
+                    int status = bladerf2_set_sample_rate(&dev, ch, 122880000, NULL);
+                    if (exits[i] == 30720000) {
+                        dev.feature = BLADERF_FEATURE_DEFAULT;
+                    }
+                    if (status == 0) {
+                        register_error = BLADERF_ERR_IO;
+                        int expected_status = register_error;
+                        if (data.fpga_size == BLADERF_FPGA_A5) {
+                            expected_status = 0;
+                        }
+                        status = bladerf2_set_sample_rate(&dev, ch, exits[i], NULL);
+                        ++cases;
+                        if (status != expected_status) {
+                            fprintf(stderr, "Unexpected delay restore status %d "
+                                    "for size=%u rate=%u\n", status,
+                                    data.fpga_size, exits[i]);
+                            ++failures;
+                        }
+                        register_error = 0;
+                        if (dev.feature == BLADERF_FEATURE_DEFAULT) {
+                            *rx_control = 0xff;
+                        }
+                        status = bladerf2_set_sample_rate(&dev, ch, exits[i], NULL);
+                    }
+                    ++cases;
+                    if (status != 0 || correction_registers[0x007] != 5) {
+                        fprintf(stderr, "TX delay after maximum: mode=%u size=%u "
+                                "rate=%u status=%d actual=%u expected=5\n", mode,
+                                data.fpga_size, exits[i], status,
+                                correction_registers[0x007]);
+                        ++failures;
+                    }
+                }
+                apply_rate = false;
                 for (size_t rate = 0; rate < ARRAY_SIZE(rates); ++rate) {
                     raw_rate = rates[rate];
                     correction_registers[0x007] = 5;
