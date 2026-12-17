@@ -1174,8 +1174,10 @@ int main(int argc, char **argv)
         }
         return failures != 0 || unexpected_submissions != 0;
     }
+    const bool restart = argc == 2 && strcmp(argv[1], "--rx-restart") == 0;
     reorder_partial = argc == 2 && strcmp(argv[1], "--rx-reorder-partial") == 0;
-    if (reorder_partial || (argc == 2 && strcmp(argv[1], "--rx-reorder") == 0)) {
+    if (restart || reorder_partial ||
+        (argc == 2 && strcmp(argv[1], "--rx-reorder") == 0)) {
         uint8_t storage[4][2048] = { { 0 } };
         void *buffers[] = {storage[0], storage[1], storage[2], storage[3]};
         sync_buffer_status states[4] = { SYNC_BUFFER_EMPTY };
@@ -1211,6 +1213,35 @@ int main(int argc, char **argv)
         sync.meta.msg_per_buf = 1;
         sync.meta.samples_per_msg = (2048 - METADATA_HEADER_SIZE) / 4;
         sync.meta.samples_per_ts = 1;
+        if (restart) {
+            worker.state = SYNC_WORKER_STATE_IDLE;
+            if (sync_rx(&sync, output, 1, &meta, 20) != BLADERF_ERR_TIMEOUT ||
+                !(worker.requests & SYNC_WORKER_START)) return 1;
+            sync_worker_state next = exec_idle_state(&sync);
+            if (sync_rx(&sync, output, 1, &meta, 20) != BLADERF_ERR_TIMEOUT) return 1;
+            const bool pending = (worker.requests & SYNC_WORKER_START) != 0;
+            set_state(&worker, next);
+            metadata_set(storage[0], 1000, 0);
+            storage[0][METADATA_HEADER_SIZE] = 10;
+            storage[0][METADATA_HEADER_SIZE + 4] = 11;
+            rx_callback(NULL, NULL, NULL, buffers[0], 512, &sync);
+            if (sync_rx(&sync, output, 1, &meta, 500) != 0 ||
+                meta.timestamp != 1000 || output[0] != 10) return 1;
+            set_state(&worker, SYNC_WORKER_STATE_IDLE);
+            const bool queued = (worker.requests & SYNC_WORKER_START) != 0;
+            if (queued) {
+                set_state(&worker, exec_idle_state(&sync));
+                metadata_set(storage[0], 2000, 0);
+                storage[0][METADATA_HEADER_SIZE + 4] = 21;
+                rx_callback(NULL, NULL, NULL, buffers[0], 512, &sync);
+            }
+            int result = sync_rx(&sync, output, 1, &meta, 500);
+            printf("pending=%u queued=%u status=%d time=%llu sample=%d\n",
+                   pending, queued, result, (unsigned long long)meta.timestamp,
+                   output[0]);
+            return pending || queued || result != 0 || meta.actual_count != 1 ||
+                   meta.timestamp != 1001 || output[0] != 11;
+        }
         reorder_sync = &sync;
         int status = THREAD_CREATE(&worker.thread, sync_worker_task, &sync);
         if (status == THREAD_SUCCESS) {

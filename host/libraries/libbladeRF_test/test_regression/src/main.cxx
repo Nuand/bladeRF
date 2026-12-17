@@ -4060,6 +4060,8 @@ TEST(TEST_LIBBLADERF, sync_disconnect) {
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_SYNC_TS_REMAINING
                               "\" --startup-deadline"));
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_SYNC_TS_REMAINING
+                              "\" --rx-restart"));
+    ASSERT_EQ(0, std::system("\"" BLADERF_TEST_SYNC_TS_REMAINING
                               "\" --startup-error"));
     ASSERT_EQ(0, std::system("\"" BLADERF_TEST_SYNC_TS_REMAINING
                               "\" --disconnect"));
