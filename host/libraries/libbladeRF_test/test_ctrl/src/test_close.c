@@ -68,6 +68,7 @@ static const struct fpga_progress_case {
     unsigned int ready_at, failure_at;
     int response, query_status, expected;
     unsigned int expected_queries;
+    bool force_no_fpga;
 } *fpga_case;
 
 static int LIBUSB_CALL control_reply(libusb_device_handle *handle,
@@ -767,6 +768,10 @@ int main(int argc, char **argv)
             {.begin_status = BLADERF_ERR_IO, .expected = BLADERF_ERR_IO},
             {.begin_result = 1, .expected = BLADERF_ERR_UNEXPECTED},
             {.bulk_status = BLADERF_ERR_NODEV, .expected = BLADERF_ERR_NODEV},
+            {.ready_at = 1, .response = 1, .expected_queries = 1,
+             .force_no_fpga = true},
+            {.expected = BLADERF_ERR_TIMEOUT, .expected_queries = 10,
+             .force_no_fpga = true},
         };
         const struct usb_fns functions = {
             .change_setting = close_setting,
@@ -795,12 +800,29 @@ int main(int argc, char **argv)
             fpga_case = &cases[i];
             setting_status = fpga_case->setting_status;
             fpga_queries = fpga_polls = 0;
+            if (fpga_case->force_no_fpga) {
+                failures += setenv("BLADERF_FORCE_NO_FPGA_PRESENT", "1", 1) != 0;
+                failures += usb_is_fpga_configured(&dev) != 0 || fpga_queries;
+            }
             const int result = usb_load_fpga(&dev, image, image_size);
             printf("fpga-progress case=%u result=%d queries=%u polls=%u\n",
                    i, result, fpga_queries, fpga_polls);
             failures += result != fpga_case->expected ||
                         fpga_queries != fpga_case->expected_queries ||
                         fpga_polls > 10;
+            if (fpga_case->force_no_fpga) {
+                failures += usb_is_fpga_configured(&dev) != 0;
+                failures += change_setting(&dev, USB_IF_SPI_FLASH) != 0;
+                failures += restore_post_flash_setting(&dev) != 0;
+                uint8_t expected = USB_IF_CONFIG;
+                if (fpga_case->expected == 0) {
+                    expected = USB_IF_RF_LINK;
+                }
+                printf("fpga-progress case=%u restored=%u expected=%u\n",
+                       i, usb.alt_setting, expected);
+                failures += usb.alt_setting != expected;
+                unsetenv("BLADERF_FORCE_NO_FPGA_PRESENT");
+            }
         }
         free(image);
         return failures != 0;
