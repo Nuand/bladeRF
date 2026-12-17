@@ -279,14 +279,22 @@ EOF
     all)
         COMPONENT_PREFIX="$COMPONENT_BUILD/install" \
             sh "$0" library
-        PKG_CONFIG_PATH="$COMPONENT_BUILD/install/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}" \
-            sh "$0" cli
+        export PKG_CONFIG_PATH="$COMPONENT_BUILD/install/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+        sh "$0" cli
+        if [ -f "$COMPONENT_ROOT/host/utilities/bladeRF-fsk/c/CMakeLists.txt" ]; then
+            COMPONENT_LIBDIR="$COMPONENT_BUILD/install/lib" sh "$0" fsk
+        fi
         exit
         ;;
     cli)
         COMPONENT_OPTION=BUILD_BLADERF_CLI
         COMPONENT_TARGET=bladeRF-cli
         COMPONENT_FORBIDDEN='libbladerf_shared|bladeRF-update|bladeRF-power|bladeRF-fsk'
+        ;;
+    fsk)
+        COMPONENT_OPTION=BUILD_BLADERF_FSK
+        COMPONENT_TARGET=bladeRF-fsk
+        COMPONENT_FORBIDDEN='libbladerf_shared|bladeRF-cli|bladeRF-update|bladeRF-power'
         ;;
     library_math)
         # Exercise platforms where finite classification calls into libm.
@@ -311,7 +319,7 @@ EOF
         COMPONENT_FORBIDDEN='bladeRF-cli|bladeRF-update|bladeRF-power|bladeRF-fsk'
         ;;
     *)
-        printf 'Usage: %s {all|cli|library|library_math|library_no_tuning|windows_gain|windows_headers|windows_imports|windows_usb|patches|timing}\n' "$0" >&2
+        printf 'Usage: %s {all|cli|fsk|library|library_math|library_no_tuning|windows_gain|windows_headers|windows_imports|windows_usb|patches|timing}\n' "$0" >&2
         exit 2
         ;;
 esac
@@ -348,6 +356,14 @@ fi
 
 cmake --build "$COMPONENT_BUILD" --target "$COMPONENT_TARGET" \
     --parallel "${COMPONENT_JOBS:-4}"
+
+if [ "$COMPONENT_MODE" = fsk ] && [ -n "${COMPONENT_LIBDIR:-}" ]; then
+    if ! grep -Fq "$COMPONENT_LIBDIR/" \
+        "$COMPONENT_BUILD/utilities/bladeRF-fsk/c/CMakeFiles/bladeRF-fsk.dir/link.txt"; then
+        printf 'FAIL: bladeRF-fsk ignored the libbladeRF pkg-config directory\n' >&2
+        exit 1
+    fi
+fi
 
 if [ "$COMPONENT_REGRESSION" = ON ]; then
     cmake --build "$COMPONENT_BUILD" --target libbladeRF_test_regression \
