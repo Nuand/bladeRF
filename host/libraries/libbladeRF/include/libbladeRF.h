@@ -2446,7 +2446,10 @@ const char * CALL_CONV bladerf_format_to_string(bladerf_format format);
  */
 #define BLADERF_META_STATUS_UNDERRUN (1 << 1)
 
-/** An RX hardware sample-buffer underflow was reported by the FPGA. */
+/**
+ * The FPGA reported a TX underrun in RX metadata. This occurs when a
+ * scheduled TX message arrives too late and the FPGA discards its samples.
+ */
 #define BLADERF_META_STATUS_RX_HW_UNDERFLOW (1 << 2)
 
 /*
@@ -2533,8 +2536,9 @@ const char * CALL_CONV bladerf_format_to_string(bladerf_format format);
 #define BLADERF_META_FLAG_RX_NOW (1 << 31)
 
 /**
- * Raw RX message flag for a device sample-buffer underflow. bladerf_sync_rx()
- * translates this to ::BLADERF_META_STATUS_RX_HW_UNDERFLOW in metadata.status.
+ * Raw RX message flag for a TX underrun. Since libbladeRF 2.7, applications
+ * using bladerf_sync_rx() must check ::BLADERF_META_STATUS_RX_HW_UNDERFLOW
+ * in bladerf_metadata.status. Bit 0 of status indicates an RX overrun.
  */
 #define BLADERF_META_FLAG_RX_HW_UNDERFLOW (1 << 0)
 
