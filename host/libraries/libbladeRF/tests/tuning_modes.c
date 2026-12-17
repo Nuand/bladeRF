@@ -914,6 +914,7 @@ static void test_scheduled_tx(struct bladerf *dev,
         { BLADERF_TX_X2, BLADERF_FORMAT_SC16_Q11_META },
         { BLADERF_TX_X1, BLADERF_FORMAT_SC8_Q7_META },
         { BLADERF_TX_X2, BLADERF_FORMAT_SC8_Q7_META },
+        { BLADERF_TX_X1, BLADERF_FORMAT_PACKET_META },
     };
     for (size_t i = 0; i < ARRAY_SIZE(replacements); ++i) {
         REQUIRE(bladerf_sync_config(dev, replacements[i].layout,
@@ -1148,6 +1149,8 @@ static void test_format_order(struct bladerf *dev, const char *mode)
         goto out;
     }
     if (strcmp(mode, "--tx-scheduled") == 0) {
+        bd->capabilities |= BLADERF_CAP_FW_SHORT_PACKET |
+                            BLADERF_CAP_FPGA_PACKET_META;
         test_scheduled_tx(dev, sync, samples);
         goto out;
     }
