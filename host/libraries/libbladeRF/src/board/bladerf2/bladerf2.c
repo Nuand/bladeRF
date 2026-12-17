@@ -1215,11 +1215,26 @@ static int bladerf2_set_sample_rate(struct bladerf *dev,
             rfic->get_filter(dev, BLADERF_CHANNEL_TX(0), NULL, &txfir));
     }
 
+    if (!board_data->sample_rate_pending &&
+        dev->feature == BLADERF_FEATURE_DEFAULT && current == rate &&
+        (!new_low || (rxfir == BLADERF_RFIC_RXFIR_DEC4 &&
+                      txfir == BLADERF_RFIC_TXFIR_INT4))) {
+        CHECK_STATUS(rfic->get_sample_rate(dev, ch, &rfic_rate));
+        if (current == rfic_rate) {
+            if (actual != NULL) {
+                *actual = current;
+            }
+            return 0;
+        }
+    }
+
     MUTEX_LOCK(&board_data->sync_admission[dir]);
     if (sync->initialized) {
         MUTEX_LOCK(&sync->lock);
         sync_locked = true;
     }
+
+    board_data->sample_rate_pending = true;
 
     /* If the requested sample rate is below the native range, we must implement
      * a 4x decimation/interpolation filter on the RFIC. */
@@ -1301,6 +1316,8 @@ static int bladerf2_set_sample_rate(struct bladerf *dev,
     if (dev->feature == BLADERF_FEATURE_OVERSAMPLE) {
         CHECK_STATUS_GOTO(bladerf2_configure_oversample(dev));
     }
+
+    board_data->sample_rate_pending = false;
 
     /* If requested, fetch the new sample rate and return it. */
     if (actual != NULL) {
