@@ -122,7 +122,9 @@ if(BUILD_AD936X)
         target_compile_definitions(libbladeRF_test_tuning_mode PRIVATE
             BLADERF_TEST_STREAM_ADMISSION)
         target_sources(libbladeRF_test_tuning_mode PRIVATE
-            ${BLADERF_FPGA_COMMON_SOURCE_DIR}/ad936x_params.c)
+            ${BLADERF_FPGA_COMMON_SOURCE_DIR}/ad936x_params.c
+            ${BLADERF_FPGA_COMMON_SOURCE_DIR}/bladerf2_common.c
+            ${BLADERF_HOST_COMMON_SOURCE_DIR}/range.c)
     endif()
     add_executable(libbladeRF_test_rfic_port
         src/test_rfic_port.c

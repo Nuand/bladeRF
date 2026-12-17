@@ -45,14 +45,79 @@ static int deinitialize(struct bladerf *dev)
     return 0;
 }
 
+static bladerf_sample_rate raw_rate;
+static uint8_t applied_filters;
+static bladerf_rfic_rxfir rx_filter;
+static bladerf_rfic_txfir tx_filter;
+static unsigned int rate_writes;
+static bool apply_rate;
+static uint32_t route_register;
+
+static int read_route(struct bladerf *dev, uint32_t *value)
+{
+    *value = route_register;
+    return 0;
+}
+
+
+static int get_rate(struct bladerf *dev, bladerf_channel ch,
+                    bladerf_sample_rate *rate)
+{
+    *rate = raw_rate;
+    return 0;
+}
+
+static int set_rate(struct bladerf *dev, bladerf_channel ch,
+                    bladerf_sample_rate rate)
+{
+    ++rate_writes;
+    if (apply_rate) {
+        raw_rate = rate;
+        return 0;
+    }
+    return BLADERF_ERR_UNEXPECTED;
+}
+
+static int get_filters(struct bladerf *dev, bladerf_channel ch,
+                       bladerf_rfic_rxfir *rx, bladerf_rfic_txfir *tx)
+{
+    if (rx != NULL) {
+        *rx = rx_filter;
+    }
+    if (tx != NULL) {
+        *tx = tx_filter;
+    }
+    return 0;
+}
+
+static int set_filters(struct bladerf *dev, bladerf_channel ch,
+                       bladerf_rfic_rxfir rx, bladerf_rfic_txfir tx)
+{
+    return 0;
+}
+
+static int read_filters(struct bladerf *dev, uint16_t address, uint64_t *value)
+{
+    *value = (uint64_t)applied_filters << AD936X_SPI_FIRST_BYTE_SHIFT;
+    return 0;
+}
+
 const struct controller_fns rfic_host_control = {
     .get_init_state = get_init_state,
     .deinitialize = deinitialize,
+    .get_sample_rate = get_rate,
+    .set_sample_rate = set_rate,
+    .get_filter = get_filters,
+    .set_filter = set_filters,
 };
 const struct controller_fns rfic_fpga_control = {
     .is_present = is_present,
     .get_init_state = get_init_state,
     .deinitialize = deinitialize,
+    .get_sample_rate = get_rate,
+    .set_sample_rate = set_rate,
+    .get_filter = get_filters,
+    .set_filter = set_filters,
 };
 
 struct stream_probe {
@@ -90,13 +155,23 @@ static void *probe_streams(void *argument)
 
 int main(int argc, char **argv)
 {
-    const struct board_fns board = { .set_tuning_mode = bladerf2_set_tuning_mode };
+    const struct board_fns board = {
+        .set_tuning_mode = bladerf2_set_tuning_mode,
+        .set_sample_rate = bladerf2_set_sample_rate,
+        .get_sample_rate = bladerf2_get_sample_rate,
+        .get_sample_rate_range = bladerf2_get_sample_rate_range,
+    };
+    const struct backend_fns backend = {
+        .ad9361_spi_read = read_filters, .rffe_control_read = read_route,
+    };
     struct bladerf2_board_data data = {
         .state = STATE_INITIALIZED,
         .capabilities = BLADERF_CAP_FPGA_TUNING,
         .module_format = { -1, -1 },
     };
-    struct bladerf dev = { .board = &board, .board_data = &data };
+    struct bladerf dev = {
+        .board = &board, .board_data = &data, .backend = &backend,
+    };
     unsigned int failures = 0;
     if (argc == 2 && strcmp(argv[1], "--loopbacks") == 0) {
         for (int mode = BLADERF_TUNING_MODE_HOST;
@@ -119,6 +194,93 @@ int main(int argc, char **argv)
         return failures != 0;
     }
     MUTEX_INIT(&dev.lock);
+    if (argc == 2 && strcmp(argv[1], "--rate-idempotent") == 0) {
+        const struct {
+            bladerf_sample_rate initial, requested, readback;
+        } retries[] = {
+            {10000000, 20000000, 20000000},
+            {10000000, 12288000, 10000000},
+            {48000000, 1000000, 48000000},
+        };
+        const struct {
+            bladerf_sample_rate raw, requested;
+            uint8_t filters;
+            bladerf_feature feature;
+            bool low_filters, no_op;
+        } cases[] = {
+            {1920000, 1920000, 0xff, BLADERF_FEATURE_DEFAULT, true, true},
+            {11520000, 11520000, 0xff, BLADERF_FEATURE_DEFAULT, false, true},
+            {61440000, 61440000, 0xff, BLADERF_FEATURE_DEFAULT, false, true},
+            {1920000, 2000000, 0xff, BLADERF_FEATURE_DEFAULT, true, false},
+            {1920000, 1920000, 0xff, BLADERF_FEATURE_DEFAULT, false, false},
+            {30720000, 61440000, 0, BLADERF_FEATURE_DEFAULT, false, false},
+            {61440000, 122880000, 0, BLADERF_FEATURE_OVERSAMPLE, false, false},
+        };
+        for (int dir = 0; dir < 2; ++dir) {
+            MUTEX_INIT(&data.sync_admission[dir]);
+        }
+        for (int mode = BLADERF_TUNING_MODE_HOST;
+             mode <= BLADERF_TUNING_MODE_FPGA; ++mode) {
+            data.rfic = &rfic_host_control;
+            if (mode == BLADERF_TUNING_MODE_FPGA) {
+                data.rfic = &rfic_fpga_control;
+            }
+            for (int ch = 0; ch < 4; ++ch) {
+                dev.feature = BLADERF_FEATURE_DEFAULT;
+                applied_filters = 0xff;
+                for (size_t i = 0; i < ARRAY_SIZE(retries); ++i) {
+                    raw_rate = retries[i].initial;
+                    rate_writes = 0;
+                    const int failed = bladerf_set_sample_rate(
+                        &dev, ch, retries[i].requested, NULL);
+                    raw_rate = retries[i].readback;
+                    apply_rate = true;
+                    const int retry = bladerf_set_sample_rate(
+                        &dev, ch, raw_rate, NULL);
+                    apply_rate = false;
+                    if (failed != BLADERF_ERR_UNEXPECTED || retry || rate_writes != 2) {
+                        fprintf(stderr, "mode=%d ch=%d rate=%u retry=%u "
+                                "error=%d retry_status=%d writes=%u\n",
+                                mode, ch, retries[i].requested, retries[i].readback,
+                                failed, retry, rate_writes);
+                        ++failures;
+                    }
+                }
+                for (size_t i = 0; i < ARRAY_SIZE(cases); ++i) {
+                    raw_rate = cases[i].raw;
+                    applied_filters = cases[i].filters;
+                    dev.feature = cases[i].feature;
+                    rx_filter = BLADERF_RFIC_RXFIR_DEFAULT;
+                    tx_filter = BLADERF_RFIC_TXFIR_DEFAULT;
+                    if (cases[i].low_filters) {
+                        rx_filter = BLADERF_RFIC_RXFIR_DEC4;
+                        tx_filter = BLADERF_RFIC_TXFIR_INT4;
+                    }
+                    rate_writes = 0;
+                    bladerf_sample_rate actual = 0;
+                    const int result = bladerf_set_sample_rate(
+                        &dev, ch, cases[i].requested, &actual);
+                    bool valid = result == BLADERF_ERR_UNEXPECTED &&
+                                 rate_writes == 1;
+                    if (cases[i].no_op) {
+                        valid = result == 0 && rate_writes == 0 &&
+                                actual == cases[i].requested;
+                    }
+                    if (!valid) {
+                        fprintf(stderr, "mode=%d ch=%d case=%zu status=%d "
+                                "actual=%u writes=%u\n", mode, ch, i,
+                                result, actual, rate_writes);
+                        ++failures;
+                    }
+                }
+            }
+        }
+        for (int dir = 0; dir < 2; ++dir) {
+            MUTEX_DESTROY(&data.sync_admission[dir]);
+        }
+        MUTEX_DESTROY(&dev.lock);
+        return failures != 0;
+    }
     if (argc == 2 && strcmp(argv[1], "--stream-admission") == 0) {
         struct stream_probe probe = { .dev = &dev };
         THREAD thread;
