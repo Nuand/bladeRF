@@ -185,6 +185,7 @@ if(BUILD_AD936X)
             ${libbladeRF_SOURCE_DIR}/src/streaming/sync.c
             ${libbladeRF_SOURCE_DIR}/src/streaming/sync_worker.c
             ${libbladeRF_SOURCE_DIR}/src/streaming/async.c
+            ${libbladeRF_SOURCE_DIR}/src/helpers/version.c
             ${libbladeRF_SOURCE_DIR}/src/helpers/timeout.c
             ${BLADERF_FPGA_COMMON_SOURCE_DIR}/ad936x_params.c
             ${BLADERF_FPGA_COMMON_SOURCE_DIR}/bladerf2_common.c

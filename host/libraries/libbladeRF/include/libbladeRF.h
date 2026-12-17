@@ -1934,6 +1934,9 @@ int CALL_CONV bladerf_cancel_scheduled_retunes(struct bladerf *dev,
  *       bladerf_update_quick_tune() to refresh an existing profile without
  *       consuming another profile slot.
  *
+ * @note On bladeRF 2.0, allocate profiles before scheduling retunes. A new
+ *       allocation can overwrite a shared RFIC slot during a timed recall.
+ *
  * @pre bladerf_set_frequency() or bladerf_schedule_retune() have previously
  *      been used to retune to the desired frequency.
  *
@@ -1959,7 +1962,10 @@ int CALL_CONV bladerf_get_quick_tune(struct bladerf *dev,
  *
  * Pending scheduled retunes reference the stored profile rather than a copy of
  * its data. Callers must therefore allow pending uses to complete or cancel
- * them before updating the profile.
+ * them before updating the profile. When profiles share an RFFE slot, a
+ * timed retune reserves that slot for its direction. After the last desired
+ * recall, call bladerf_cancel_scheduled_retunes() to release the reservation
+ * before refreshing any profile in that slot.
  *
  * @pre bladerf_set_frequency() has retuned to the desired frequency since the
  *      last fastlock recall. Refreshing while a fastlock profile is active
@@ -1971,8 +1977,11 @@ int CALL_CONV bladerf_get_quick_tune(struct bladerf *dev,
  * @param[in]   ch          Channel
  * @param[in,out] quick_tune Existing quick-retune profile to replace
  *
- * @return 0 on success, ::BLADERF_ERR_UNSUPPORTED on bladeRF 1, or another
- *         value from the \ref RETCODES list on failure
+ * @return 0 on success, ::BLADERF_ERR_UNSUPPORTED on bladeRF 1 or when
+ *         another profile in this direction shares the same RFFE slot on
+ *         FPGA versions before 0.16.1, ::BLADERF_ERR_WOULD_BLOCK if the
+ *         shared slot is reserved by a timed retune, or another value from the
+ *         \ref RETCODES list on failure
  *
  * @note If an error occurs, `quick_tune` is unchanged. Device-side replacement
  *       is not atomic if a hardware operation partially completes.

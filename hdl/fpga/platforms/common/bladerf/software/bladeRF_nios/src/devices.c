@@ -473,6 +473,7 @@ void adi_fastlock_save(bool is_tx, uint8_t rffe_profile, uint16_t nios_profile)
     }
 
     /* Update profile state */
+    fastlocks[nios_profile].profile_num = rffe_profile;
     fastlocks[nios_profile].state = FASTLOCK_STATE_BBP_RFFE;
 }
 #endif  // BOARD_BLADERF_MICRO

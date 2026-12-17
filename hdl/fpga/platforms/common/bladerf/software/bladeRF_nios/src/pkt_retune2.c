@@ -67,6 +67,7 @@ static struct queue {
     uint8_t ins_idx;    /* Insertion index */
     uint8_t rem_idx;    /* Removal index */
 
+    bool defer_load;
     struct queue_entry entries[RETUNE2_QUEUE_MAX];
 } rx_queue, tx_queue;
 
@@ -159,13 +160,21 @@ static void reset_queue(struct queue *q)
     q->rem_idx = q->ins_idx = 0;
 }
 
-static inline void profile_load(bladerf_module module, fastlock_profile *p)
+static inline bool profile_preload(bladerf_module module, fastlock_profile *p)
 {
-    if (p == NULL) {
-        return;
+    if (p == NULL || p->state != FASTLOCK_STATE_BBP) {
+        return true;
+    }
+
+    /* Writing the selected slot retunes the RFIC immediately. */
+    const uint16_t reg = BLADERF_CHANNEL_IS_TX(module) ? 0x29a : 0x25a;
+    const uint8_t setup = adi_spi_read(reg) >> 56;
+    if ((setup & 1) && (setup >> 5) == p->profile_num) {
+        return false;
     }
 
     adi_fastlock_load(module, p);
+    return true;
 }
 
 static inline void profile_load_scheduled(struct queue *q,
@@ -185,15 +194,9 @@ static inline void profile_load_scheduled(struct queue *q,
      * loaded into the RFFE when it becomes time to retune. */
     for (i = 0; i < q->count; i++) {
         e = peek_next_retune_offset(q, i);
-        if( e != NULL ) {
-            if (e->state == ENTRY_STATE_NEW) {
-                if ( !(used & (1 << e->profile->profile_num)) ) {
-                    /* Profile slot is available in RFFE, fill it */
-                    profile_load(module, e->profile);
-                    /* Mark profile slot used */
-                    used |= 1 << e->profile->profile_num;
-                }
-            }
+        if (e != NULL && !(used & (1 << e->profile->profile_num))) {
+            profile_preload(module, e->profile);
+            used |= 1 << e->profile->profile_num;
         }
     }
 }
@@ -209,7 +212,7 @@ static inline void profile_activate(bladerf_module module, fastlock_profile *p)
     rfic_invalidate_frequency(module);
 #endif  // BLADERF_NIOS_LIBAD936X
 
-    /* Activate the RFFE fast lock profile */
+    adi_fastlock_load(module, p);
     adi_fastlock_recall(module, p);
 
     /* Adjust the RFFE port */
@@ -288,12 +291,14 @@ static inline void perform_work(struct queue *q, bladerf_module module)
         return;
     }
 
+    if (e->state == ENTRY_STATE_NEW ||
+        (!q->defer_load && e->profile != NULL &&
+         e->profile->state == FASTLOCK_STATE_BBP)) {
+        q->defer_load = !profile_preload(module, e->profile);
+    }
+
     switch (e->state) {
         case ENTRY_STATE_NEW:
-
-            /* Load the fast lock profile into the RFFE */
-            profile_load(module, e->profile);
-
             /* Schedule the retune */
             e->state = ENTRY_STATE_SCHEDULED;
             tamer_schedule(module, e->timestamp);
@@ -376,9 +381,6 @@ void pkt_retune2(struct pkt_buf *b)
         switch (module) {
             case BLADERF_MODULE_RX:
             case BLADERF_MODULE_TX:
-
-                /* Load the profile data into RFFE memory */
-                profile_load(module, profile);
 
                 /* Activate the fast lock profile for this retune */
                 profile_activate(module, profile);

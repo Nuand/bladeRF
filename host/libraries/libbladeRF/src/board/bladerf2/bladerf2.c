@@ -228,6 +228,8 @@ static int _bladerf2_initialize(struct bladerf *dev)
     dev->pending_rx_route             = 0;
     board_data->quick_tune_rx_profile = 0;
     board_data->quick_tune_tx_profile = 0;
+    board_data->scheduled_slots[BLADERF_RX] = 0;
+    board_data->scheduled_slots[BLADERF_TX] = 0;
 
     log_debug("%s: complete\n", __FUNCTION__);
 
@@ -1914,6 +1916,16 @@ static int bladerf2_get_quick_tune(struct bladerf *dev,
                       "profile.\n");
             return BLADERF_ERR_INVAL;
         }
+
+        if (*profile_count > NUM_RFFE_FASTLOCK_PROFILES + next.rffe_profile) {
+            if (version_fields_less_than(&board_data->fpga_version, 0, 16, 1)) {
+                return BLADERF_ERR_UNSUPPORTED;
+            }
+            if (board_data->scheduled_slots[ch & BLADERF_DIRECTION_MASK] &
+                (1u << next.rffe_profile)) {
+                return BLADERF_ERR_WOULD_BLOCK;
+            }
+        }
     } else {
         memset(&next, 0, sizeof(next));
         if (*profile_count >= NUM_BBP_FASTLOCK_PROFILES) {
@@ -2021,6 +2033,11 @@ static int bladerf2_schedule_retune(struct bladerf *dev,
         board_data->pending_tx_spdt = 0;
     }
     CHECK_STATUS(status);
+    if (timestamp != BLADERF_RETUNE_NOW &&
+        profile.rffe_profile < NUM_RFFE_FASTLOCK_PROFILES) {
+        board_data->scheduled_slots[ch & BLADERF_DIRECTION_MASK] |=
+            1u << profile.rffe_profile;
+    }
     if (!BLADERF_CHANNEL_IS_TX(ch) && timestamp != BLADERF_RETUNE_NOW) {
         if (timestamp > dev->latest_rx_retune) {
             dev->latest_rx_retune = timestamp;
@@ -2051,6 +2068,7 @@ static int bladerf2_cancel_scheduled_retunes(struct bladerf *dev,
 
     CHECK_STATUS(dev->backend->retune2(dev, ch, NIOS_PKT_RETUNE2_CLEAR_QUEUE, 0,
                                        0, 0, 0));
+    board_data->scheduled_slots[ch & BLADERF_DIRECTION_MASK] = 0;
     if (!BLADERF_CHANNEL_IS_TX(ch)) {
         dev->latest_rx_retune = 0;
         dev->pending_rx_route = 0;

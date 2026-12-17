@@ -198,6 +198,7 @@ struct bladerf2_board_data {
     /* Quick Tune Profile Status */
     uint16_t quick_tune_tx_profile;
     uint16_t quick_tune_rx_profile;
+    uint8_t scheduled_slots[2];
     bladerf_frequency quick_tune_rx_frequency[NUM_BBP_FASTLOCK_PROFILES];
 
     /* RFIC backend command handling */
