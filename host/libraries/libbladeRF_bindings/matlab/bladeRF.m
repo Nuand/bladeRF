@@ -704,7 +704,10 @@ classdef bladeRF < handle
 
             metad = pmetad.value;
             actual_count = metad.actual_count;
-            overrun = actual_count ~= num_samples || bitand(metad.status, 1) ~= 0;
+            lib = obj.versions.libbladeRF;
+            separate_rx_status = lib.major > 2 || (lib.major == 2 && lib.minor >= 7);
+            overrun = actual_count ~= num_samples || ...
+                      (separate_rx_status && bitand(metad.status, 1) ~= 0);
 
             % Deinterleve and scale to [-1.0, 1.0).
             samples = (double(s16(1:2:end)) + double(s16(2:2:end))*1j) ./ 2048.0;
