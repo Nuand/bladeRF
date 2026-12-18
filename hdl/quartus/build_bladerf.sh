@@ -427,9 +427,11 @@ fi
 case "$board/$rev/$size/${QUARTUS_VER[major]}.${QUARTUS_VER[minor]}" in
     bladeRF/atsc_tx/115/*) seed=${seed-2} ;;
     bladeRF-micro/hosted/A4/20.1|bladeRF-micro/hosted/A4/23.1) seed=${seed-8} ;;
+    bladeRF-micro/hosted/A9/23.1) seed=${seed-2} ;;
     bladeRF-micro/adsb/A[49]/20.1) seed=${seed-4} ;;
     bladeRF-micro/adsb/A4/23.1) seed=${seed-2} ;;
     bladeRF-micro/foxhunt/A4/23.1) seed=${seed-5} ;;
+    bladeRF-micro/foxhunt/A5/20.1) seed=${seed-5} ;;
     bladeRF-micro/wlan/A9/20.1) seed=${seed-3} ;;
     *) seed=${seed-1} ;;
 esac
