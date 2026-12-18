@@ -225,7 +225,7 @@ begin
         meta_future.meta_pkt_eop <= '0';
         meta_future.meta_fifo_empty <= meta_fifo_empty;
         meta_future.meta_fifo_data  <= meta_fifo_data;
-        meta_time := unsigned(meta_current.meta_fifo_data(95 downto 32)) - 1;
+        meta_time := unsigned(meta_fifo_data(95 downto 32)) - 1;
         meta_future.meta_p_time_r <= meta_time;
 
         case meta_current.state is
