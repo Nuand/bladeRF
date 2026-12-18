@@ -656,7 +656,8 @@ begin
     --
     tx_boundaries : if NUM_MIMO_STREAMS = 2 and ENABLE_CHANNEL_0 /= ENABLE_CHANNEL_1
                        and TX_TIMESTAMP_STEP = 0 generate
-        type boundary_t is (dac_immediate, loopback_delayed, loopback_scheduled);
+        type boundary_t is (dac_immediate, loopback_delayed, loopback_scheduled,
+                            first_scheduled);
     begin
     tx_boundary : for mode in boundary_t generate
         constant payload : natural := GPIF_BUF_SIZE_SS - 4;
@@ -673,7 +674,9 @@ begin
         -- The 64-bit FIFO can present the next pair before the 128-bit header.
         meta_empty <= '1' when headers = 2 or (mode /= loopback_scheduled and
                               headers = 1 and pairs < payload/2) else '0';
-        header(95 downto 32) <= std_logic_vector(to_unsigned(payload, 64))
+        header(95 downto 32) <= std_logic_vector(to_unsigned(TX_START_TIMESTAMP, 64))
+            when mode = first_scheduled and headers = 0 else
+            std_logic_vector(to_unsigned(payload, 64))
             when mode = loopback_scheduled and headers = 1 else (others => '0');
         controls <= dac_controls when mode = dac_immediate else
                     (0 => (enable => ENABLE_CHANNEL_0, data_req => ENABLE_CHANNEL_0),
@@ -698,6 +701,8 @@ begin
         begin
             if rising_edge(tx_clock) then
                 if data_read = '1' then
+                    assert mode /= first_scheduled or tx_timestamp >= TX_START_TIMESTAMP
+                        report "TX consumed the first scheduled pair early" severity failure;
                     assert mode /= loopback_scheduled or pairs < payload/2 or
                            tx_timestamp >= payload
                         report "Loopback consumed a scheduled pair early" severity failure;
