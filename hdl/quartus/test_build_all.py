@@ -160,6 +160,7 @@ class BuildAll(unittest.TestCase):
                 ('bladeRF-micro', 'hosted', 'A4', '20.1', '8'),
                 ('bladeRF-micro', 'hosted', 'A4', '23.1', '8'),
                 ('bladeRF-micro', 'hosted', 'A9', '20.1', '1'),
+                ('bladeRF-micro', 'hosted', 'A9', '23.1', '2'),
                 ('bladeRF-micro', 'adsb', 'A4', '20.1', '4'),
                 ('bladeRF-micro', 'adsb', 'A9', '20.1', '4'),
                 ('bladeRF-micro', 'adsb', 'A5', '20.1', '1'),
@@ -167,6 +168,8 @@ class BuildAll(unittest.TestCase):
                 ('bladeRF-micro', 'adsb', 'A9', '23.1', '1'),
                 ('bladeRF-micro', 'foxhunt', 'A4', '20.1', '1'),
                 ('bladeRF-micro', 'foxhunt', 'A4', '23.1', '5'),
+                ('bladeRF-micro', 'foxhunt', 'A5', '20.1', '5'),
+                ('bladeRF-micro', 'foxhunt', 'A5', '23.1', '1'),
                 ('bladeRF-micro', 'wlan', 'A9', '20.1', '3'),
                 ('bladeRF-micro', 'wlan', 'A9', '23.1', '1')):
             (self.directory / 'version.txt').write_text('Version=' + version + '\n')
