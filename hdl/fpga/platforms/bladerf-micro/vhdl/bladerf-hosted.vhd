@@ -614,9 +614,17 @@ begin
             dac_controls(i).data_req <= (ad9361.ch(i).dac.i.valid  or ad9361.ch(i).dac.q.valid  or tx_loopback_enabled) and
                                         mimo_tx_enables(i);
 
-            if (rising_edge(tx_clock) and dac_streams(i).data_v = '1') then
-                ad9361.ch(i).dac.i.data  <= std_logic_vector(dac_streams(i).data_i(11 downto 0)) & "0000";
-                ad9361.ch(i).dac.q.data  <= std_logic_vector(dac_streams(i).data_q(11 downto 0)) & "0000";
+            -- Clear the sample register on reset. The AD9361 keeps transmitting whatever is
+            -- held here, so without this the last sample stays on air as a carrier when the
+            -- host goes away without disabling TX (the FX3 then holds the FPGA in reset).
+            if (rising_edge(tx_clock)) then
+                if (tx_reset = '1') then
+                    ad9361.ch(i).dac.i.data  <= (others => '0');
+                    ad9361.ch(i).dac.q.data  <= (others => '0');
+                elsif (dac_streams(i).data_v = '1') then
+                    ad9361.ch(i).dac.i.data  <= std_logic_vector(dac_streams(i).data_i(11 downto 0)) & "0000";
+                    ad9361.ch(i).dac.q.data  <= std_logic_vector(dac_streams(i).data_q(11 downto 0)) & "0000";
+                end if;
             end if;
         end loop;
     end process;
