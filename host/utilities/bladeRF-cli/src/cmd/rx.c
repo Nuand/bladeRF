@@ -120,18 +120,43 @@ static int rx_write_bin_sc8q7(struct cli_state *s,
     }
 }
 
+/* Append a sample value as decimal text, and return the new end of the text */
+static inline char *append_value(char *p, int value)
+{
+    char digits[8];
+    int n              = 0;
+    unsigned int digit = (value < 0) ? -value : value;
+
+    if (value < 0) {
+        *p++ = '-';
+    }
+
+    do {
+        digits[n++] = '0' + digit % 10;
+        digit /= 10;
+    } while (digit != 0);
+
+    while (n > 0) {
+        *p++ = digits[--n];
+    }
+
+    return p;
+}
+
 /* returns 0 on success, CLI_RET_* on failure (and calls set_last_error()) */
 static int rx_write_csv(struct cli_state *s,
                         void *samples,
                         size_t n_samples)
 {
-    const size_t MAXLEN = 128; /* max line length (with newline and null) */
+    const size_t BUFLEN  = 65536;
+    const size_t MAXLINE = 128; /* max line length */
 
-    char *line = NULL;
-    char *tmp  = NULL;
-    int8_t *samples_sc8q7;
-    int16_t *samples_sc16q11;
-    struct rxtx_data *rx = s->rx;
+    char *buf = NULL;
+    char *p;
+    const int8_t *samples_sc8q7    = samples;
+    const int16_t *samples_sc16q11 = samples;
+    const bool is_sc8q7            = s->sample_format == BLADERF_FORMAT_SC8_Q7;
+    struct rxtx_data *rx           = s->rx;
     size_t i, j, nchans;
     int status = 0;
 
@@ -155,15 +180,8 @@ static int rx_write_csv(struct cli_state *s,
         goto out;
     }
 
-    line = calloc(MAXLEN, 1);
-    if (NULL == line) {
-        status = errno;
-        set_last_error(&rx->last_error, ETYPE_ERRNO, status);
-        goto out;
-    }
-
-    tmp = calloc(MAXLEN, 1);
-    if (NULL == tmp) {
+    buf = malloc(BUFLEN);
+    if (NULL == buf) {
         status = errno;
         set_last_error(&rx->last_error, ETYPE_ERRNO, status);
         goto out;
@@ -171,58 +189,42 @@ static int rx_write_csv(struct cli_state *s,
 
     MUTEX_LOCK(&rx->file_mgmt.file_lock);
 
-    if (s->sample_format == BLADERF_FORMAT_SC8_Q7) {
-        samples_sc8q7 = (int8_t*)samples;
-        // Output 2 columns for each enabled channel
-        // (2 cols for BLADERF_RX_X1, 4 cols for BLADERF_RX_X2, etc)
-        for (i = 0; i < 2 * n_samples; i += 2 * nchans) {
-            memset(line, 0, MAXLEN);
-            memset(tmp, 0, MAXLEN);
-
-            for (j = 0; j < 2 * nchans; j += 2) {
-                snprintf(tmp, MAXLEN, "%s%d, %d", (j > 0) ? ", " : "",
-                    samples_sc8q7[i + j], samples_sc8q7[i + j + 1]);
-                strncat(line, tmp, MAXLEN - 1);
+    // Output 2 columns for each enabled channel
+    // (2 cols for BLADERF_RX_X1, 4 cols for BLADERF_RX_X2, etc)
+    p = buf;
+    for (i = 0; i < 2 * n_samples; i += 2 * nchans) {
+        for (j = 0; j < 2 * nchans; j++) {
+            if (j > 0) {
+                *p++ = ',';
+                *p++ = ' ';
             }
 
-            strncat(line, EOL, MAXLEN - 1);
-
-            if (fputs(line, rx->file_mgmt.file) < 0) {
-                set_last_error(&rx->last_error, ETYPE_ERRNO, errno);
-                status = CLI_RET_FILEOP;
-                break;
-            }
+            p = append_value(p, is_sc8q7 ? samples_sc8q7[i + j]
+                                         : samples_sc16q11[i + j]);
         }
-    }
-    else {
-        samples_sc16q11 = (int16_t*)samples;
-        // Output 2 columns for each enabled channel
-        // (2 cols for BLADERF_RX_X1, 4 cols for BLADERF_RX_X2, etc)
-        for (i = 0; i < 2 * n_samples; i += 2 * nchans) {
-            memset(line, 0, MAXLEN);
-            memset(tmp, 0, MAXLEN);
 
-            for (j = 0; j < 2 * nchans; j += 2) {
-                snprintf(tmp, MAXLEN, "%s%d, %d", (j > 0) ? ", " : "",
-                    samples_sc16q11[i + j], samples_sc16q11[i + j + 1]);
-                strncat(line, tmp, MAXLEN - 1);
-            }
+        memcpy(p, EOL, strlen(EOL));
+        p += strlen(EOL);
 
-            strncat(line, EOL, MAXLEN - 1);
+        /* Write when there may be no room for another line, or at the end */
+        if ((size_t)(p - buf) > BUFLEN - MAXLINE ||
+            i + 2 * nchans >= 2 * n_samples) {
+            const size_t len = p - buf;
 
-            if (fputs(line, rx->file_mgmt.file) < 0) {
+            if (fwrite(buf, 1, len, rx->file_mgmt.file) != len) {
                 set_last_error(&rx->last_error, ETYPE_ERRNO, errno);
                 status = CLI_RET_FILEOP;
                 break;
             }
+
+            p = buf;
         }
     }
 
     MUTEX_UNLOCK(&rx->file_mgmt.file_lock);
 
 out:
-    free(line);
-    free(tmp);
+    free(buf);
 
     return status;
 }
