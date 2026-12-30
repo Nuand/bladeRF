@@ -54,7 +54,8 @@ int cmd_poke(struct cli_state *state, int argc, char **argv)
 
     if (argc == 4) {
         /* Parse the value */
-        value = str2uint(argv[3], 0, MAX_VALUE, &ok);
+        value = str2uint(argv[3], 0,
+                         matches_pll(argv[1]) ? PLL_MAX_VALUE : MAX_VALUE, &ok);
         if (!ok) {
             cli_err(state, argv[0], "Invalid value provided (%s)", argv[3]);
             return CLI_RET_INVPARAM;

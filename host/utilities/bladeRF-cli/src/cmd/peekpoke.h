@@ -34,7 +34,8 @@
 #define PLL_MAX_ADDRESS     3
 
 #define MAX_NUM_ADDRESSES   256
-#define MAX_VALUE           (1<<24)
+#define MAX_VALUE           0xff        /* 8-bit registers */
+#define PLL_MAX_VALUE       0xffffff    /* 24-bit latches */
 // clang-format on
 
 /* Convenience shared function */
