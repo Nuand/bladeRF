@@ -40,5 +40,17 @@ typedef enum {
  */
 CyU3PReturnStatus_t NuandConfigureGpif(NuandGpifConfig config);
 
+/**
+ * Wait until the FPGA has finished the TX buffer it is reading, if any
+ *
+ * Call this after clearing GPIO_TX_EN and before resetting the TX DMA channel.
+ * A reset in the middle of a read may leave the DMA adapter of the GPIF thread
+ * stuck. The next TX stream then stops after its first 48 words with a
+ * CYU3P_PIB_ERR_THR3_ADAP_UNDERRUN error, and does not recover.
+ *
+ * A read takes 21 us at most. The wait gives up after 100 us.
+ */
+void NuandGpifFinishTxRead(void);
+
 #endif
 
