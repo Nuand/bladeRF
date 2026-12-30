@@ -181,7 +181,8 @@ struct dc_cal_tbl * dc_cal_tbl_load(const uint8_t *buf, size_t buf_len)
         return NULL;
     }
 
-    ret->entries = malloc(sizeof(ret->entries[0]) * ret->n_entries);
+    /* Version 1 tables do not have the AGC values. Leave these at 0. */
+    ret->entries = calloc(ret->n_entries, sizeof(ret->entries[0]));
     if (ret->entries == NULL) {
         free(ret);
         return NULL;
