@@ -978,7 +978,6 @@ bool verify_file(const char* filename, const char* expected_md5, const char* exp
         if (remove_non_conforming) {
             remove(filename);
             printf("[+] Removed file %s\n", filename);
-            return true;
         }
 
         return false;
