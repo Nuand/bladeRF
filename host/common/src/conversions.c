@@ -500,11 +500,11 @@ unsigned int str2uint(const char *str,
                       unsigned int max,
                       bool *ok)
 {
-    unsigned int ret;
+    unsigned long long ret;
     char *optr;
 
     errno = 0;
-    ret   = strtoul(str, &optr, 0);
+    ret   = strtoull(str, &optr, 0);
 
     if (errno == ERANGE || (errno != 0 && ret == 0)) {
         *ok = false;
@@ -658,7 +658,13 @@ unsigned int str2uint_suffix(const char *str,
     if (!*ok)
         return false;
 
-    rv = (unsigned int)(val * mult);
+    val *= mult;
+    if (!(val >= 0 && val < (double)UINT_MAX + 1)) {
+        *ok = false;
+        return 0;
+    }
+
+    rv = (unsigned int)val;
 
     if (rv >= min && rv <= max) {
         return rv;

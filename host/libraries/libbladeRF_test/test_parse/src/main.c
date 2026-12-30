@@ -27,6 +27,9 @@
  * THE SOFTWARE.
  */
 
+#include <inttypes.h>
+
+#include "conversions.h"
 #include "host_config.h"
 #include "parse.h"
 
@@ -175,9 +178,71 @@ bool test_csv2int()
     return (0 == bad);
 }
 
+/* Values that do not fit in an unsigned int must be rejected, not wrapped */
+bool test_str2uint()
+{
+    static const struct numeric_suffix suffixes[] = {
+        { "k", 1000 },
+        { "M", 1000 * 1000 },
+        { "G", 1000 * 1000 * 1000 },
+    };
+    static const struct {
+        const char *input;
+        bool suffix;
+        bool ok;
+        unsigned int output;
+    } tests[] = {
+        { "0", false, true, 0 },
+        { "0x1f", false, true, 31 },
+        { "4294967295", false, true, UINT32_MAX },
+        { "4294967296", false, false, 0 },
+        { "0x100000005", false, false, 0 },
+        { "-1", false, false, 0 },
+        { "0", true, true, 0 },
+        { "2.5M", true, true, 2500000 },
+        { "4294967295", true, true, UINT32_MAX },
+        { "4294967296", true, false, 0 },
+        { "4300M", true, false, 0 },
+        { "5G", true, false, 0 },
+        { "1e30", true, false, 0 },
+        { "-1", true, false, 0 },
+        { "nan", true, false, 0 },
+    };
+    size_t i, bad = 0;
+
+    for (i = 0; i < ARRAY_SIZE(tests); i++) {
+        unsigned int val;
+        bool ok;
+
+        if (tests[i].suffix) {
+            val = str2uint_suffix(tests[i].input, 0, UINT32_MAX, suffixes,
+                                  ARRAY_SIZE(suffixes), &ok);
+        } else {
+            val = str2uint(tests[i].input, 0, UINT32_MAX, &ok);
+        }
+
+        if (ok != tests[i].ok || val != tests[i].output) {
+            printf("%s: '%s': expected %u (ok=%d), got %u (ok=%d)\n",
+                   __FUNCTION__, tests[i].input, tests[i].output, tests[i].ok,
+                   val, ok);
+            ++bad;
+        }
+    }
+
+    return (0 == bad);
+}
+
 int main(int argc, char *argv[])
 {
     size_t bad = 0;
+
+    printf("*** testing str2uint ***\n");
+    if (test_str2uint()) {
+        printf("*** testing str2uint: PASSED ***\n");
+    } else {
+        printf("*** testing str2uint: FAILED ***\n");
+        ++bad;
+    }
 
     printf("*** testing csv2int ***\n");
     if (test_csv2int()) {
