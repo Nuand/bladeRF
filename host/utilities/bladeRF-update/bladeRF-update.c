@@ -985,6 +985,33 @@ bool verify_file(const char* filename, const char* expected_md5, const char* exp
     }
 }
 
+// Download to a temporary file, and replace filename only after the download
+// has been verified. An existing file is kept if anything fails.
+static bool download_and_verify(const char* url, const char* filename, const char* expected_md5, const char* expected_sha256, const UpdateInfo* update_info) {
+    char temp_filename[MAX_PATH_LENGTH + sizeof(".part")];
+    snprintf(temp_filename, sizeof(temp_filename), "%s.part", filename);
+
+    bool success = download_file(url, temp_filename) &&
+                   verify_file(temp_filename, expected_md5, expected_sha256, update_info);
+
+    if (success) {
+#ifdef _WIN32
+        success = MoveFileExA(temp_filename, filename, MOVEFILE_REPLACE_EXISTING) != 0;
+#else
+        success = rename(temp_filename, filename) == 0;
+#endif
+        if (!success) {
+            fprintf(stderr, "Failed to replace %s\n", filename);
+        }
+    }
+
+    if (!success) {
+        remove(temp_filename);
+    }
+
+    return success;
+}
+
 // Implementation of update_fx3_device
 bool update_fx3_device(struct bladerf* dev, const UpdateInfo* update_info) {
     int status = 0;
@@ -1157,7 +1184,7 @@ void update_rbf_files(const UpdateInfo* update_info) {
 #endif
 
         printf("[ ] Downloading %s...\n", latest_version->files[j].filename);
-        if (download_file(url, filepath) && verify_file(filepath, latest_version->files[j].md5, latest_version->files[j].sha256, update_info)) {
+        if (download_and_verify(url, filepath, latest_version->files[j].md5, latest_version->files[j].sha256, update_info)) {
             printf("[+] Successfully updated %s\n", latest_version->files[j].filename);
         } else {
             fprintf(stderr, "Failed to update %s\n", latest_version->files[j].filename);
@@ -1234,7 +1261,7 @@ void update_fw_files(const UpdateInfo* update_info) {
 #endif
 
     printf("[ ] Downloading %s...\n", update_info->firmware.filename);
-    if (download_file(url, filepath) && verify_file(filepath, update_info->firmware.md5, update_info->firmware.sha256, update_info)) {
+    if (download_and_verify(url, filepath, update_info->firmware.md5, update_info->firmware.sha256, update_info)) {
         printf("[+] Successfully downloaded %s\n", update_info->firmware.filename);
     } else {
         fprintf(stderr, "[-] Failed to download %s\n", update_info->firmware.filename);
