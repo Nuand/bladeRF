@@ -22,6 +22,7 @@
 #include <cyu3error.h>
 #include <cyu3gpif.h>
 #include <cyu3pib.h>
+#include <cyu3utils.h>
 
 #include "gpif.h"
 
@@ -31,6 +32,36 @@
 #include "cyfxgpif_RFlink.h"
 
 #define THIS_FILE LOGGER_ID_GPIF_C
+
+/* The time the FPGA may still take to start a read after GPIO_TX_EN went low */
+#define TX_READ_START_US    2
+
+/* Longer than any read, which is 2048 words at 96 MHz */
+#define TX_READ_TIMEOUT_US  100
+
+static CyBool_t tx_read_in_progress(void)
+{
+    uint8_t state;
+
+    if (CyU3PGpifGetSMState(&state) != CY_U3P_SUCCESS) {
+        return CyFalse;
+    }
+
+    /* IF_TX_3 is state 11: the generated RFLINK_IF_TX_3 is the decimal index
+     * with a "0x" in front of it, so it can't be used here */
+    return state == RFLINK_IF_TX_2 || state == RFLINK_IF_TX || state == 11;
+}
+
+void NuandGpifFinishTxRead(void)
+{
+    unsigned int us;
+
+    CyU3PBusyWait(TX_READ_START_US);
+
+    for (us = 0; us < TX_READ_TIMEOUT_US && tx_read_in_progress(); us++) {
+        CyU3PBusyWait(1);
+    }
+}
 
 CyU3PReturnStatus_t NuandConfigureGpif(NuandGpifConfig config)
 {
