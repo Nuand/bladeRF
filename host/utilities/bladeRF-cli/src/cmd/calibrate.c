@@ -79,11 +79,12 @@ static int cal_lms(struct cli_state *s, int argc, char **argv)
 
     if (argc == 2) {
        status = dc_calibration_lms6(s->dev, "all");
-       if (status == 0) {
-           status = show_lms_cals(s);
+       if (status != 0) {
+           s->last_lib_error = status;
+           return CLI_RET_LIBBLADERF;
        }
 
-       return status;
+       return show_lms_cals(s);
     }
 
     if (argc == 3) {
