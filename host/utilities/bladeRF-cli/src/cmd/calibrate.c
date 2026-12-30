@@ -130,7 +130,7 @@ static int cal_lms(struct cli_state *s, int argc, char **argv)
     } else if (argc == 5 && !strcasecmp(argv[2], "rxlpf")) {
         lms_cals.rx_lpf_i = (int16_t) str2int(argv[3], 0, UINT8_MAX, &ok);
         if (!ok) {
-            cli_err(s, argv[0], "Invalid TX LPF I value: %s\n", argv[3]);
+            cli_err(s, argv[0], "Invalid RX LPF I value: %s\n", argv[3]);
             status = CLI_RET_INVPARAM;
         }
 
@@ -264,7 +264,7 @@ static int cal_dc_correction_params(struct cli_state *s, int argc, char **argv)
         }
 
         if (!rx && !tx) {
-            cli_err(s, argv[0], "Invalid module: %s\n", argv[1]);
+            cli_err(s, argv[0], "Invalid module: %s\n", argv[2]);
             return CLI_RET_INVPARAM;
         }
 
@@ -556,7 +556,7 @@ static int cal_table(struct cli_state *s, int argc, char **argv)
         } else if (!strcasecmp(argv[3], "tx")) {
             module = BLADERF_MODULE_TX;
         } else {
-            cli_err(s, argv[0], "Invalid module: %s\n", argv[2]);
+            cli_err(s, argv[0], "Invalid module: %s\n", argv[3]);
             return CLI_RET_INVPARAM;
         }
     } else {
