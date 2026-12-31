@@ -39,6 +39,7 @@
 #include "board/board.h"
 #include "helpers/timeout.h"
 #include "helpers/have_cap.h"
+#include "helpers/version.h"
 #include "backend/usb/usb.h"
 
 #ifdef ENABLE_LIBBLADERF_SYNC_LOG_VERBOSE
@@ -180,8 +181,7 @@ int sync_init(struct bladerf_sync *sync,
         return status;
     }
 
-    if (fx3_version.major <= FW_LARGER_BUFFER_VERSION.major &&
-        fx3_version.minor < FW_LARGER_BUFFER_VERSION.minor) {
+    if (version_less_than(&fx3_version, &FW_LARGER_BUFFER_VERSION)) {
         gpif_buffer_size = USB_MSG_SIZE_SS_LEGACY;
     }
 
@@ -191,6 +191,8 @@ int sync_init(struct bladerf_sync *sync,
 
     if (format == BLADERF_FORMAT_SC16_Q11_PACKED) {
         valid_buffer_size = 3*gpif_buffer_size;
+    } else {
+        valid_buffer_size = gpif_buffer_size;
     }
 
     bytes_per_sample = samples_to_bytes(format, 1);
