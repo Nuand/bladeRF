@@ -42,14 +42,16 @@
 
 #define RESET_EXPECTED  UINT32_MAX
 
-#define OPTSTR "hs:i:t:b:v"
+#define OPTSTR "hd:s:i:t:b:v"
 const struct option long_options[] = {
     { "help",           no_argument,        0,          'h' },
     { "device",         required_argument,  0,          'd' },
     { "samplerate",     required_argument,  0,          's' },
     { "iterations",     required_argument,  0,          'i' },
     { "bitmode",        required_argument,  0,          'b' },
+    { "test",           required_argument,  0,          't' },
     { "verbose",        no_argument,        0,          'v' },
+    { 0,                0,                  0,          0   },
 };
 
 const struct numeric_suffix freq_suffixes[] = {
@@ -269,6 +271,10 @@ int run_test(struct bladerf *dev, struct app_params *p)
     printf("\n\nDone. %u discontinuities encountered.\n", discontinuities);
 
 out:
+    if (status == 0 && discontinuities != 0) {
+        status = BLADERF_ERR_UNEXPECTED;
+    }
+
     if (bladerf_config_gpio_write(dev, gpio_backup) != 0) {
         fprintf(stderr, "Failed to restore device IO configuration\n");
     }
