@@ -172,6 +172,8 @@ int cmd_flash_restore(struct cli_state *state, int argc, char **argv)
         "power-ons, see the following wiki page for recovery instructions:"
         "  https://github.com/Nuand/bladeRF/wiki/Upgrading-bladeRF-firmware"
         );
+        state->last_lib_error = rv;
+        rv = CLI_RET_LIBBLADERF;
         goto cmd_flash_restore_out;
     }
 

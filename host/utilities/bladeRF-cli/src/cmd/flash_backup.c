@@ -98,12 +98,14 @@ int cmd_flash_backup(struct cli_state *state, int argc, char **argv)
         address = str2uint(argv[2], 0, UINT_MAX, &ok);
         if (!ok) {
             cli_err(state, argv[0], "Invalid address provided.\n");
+            status = CLI_RET_INVPARAM;
             goto out;
         }
 
         length = str2uint(argv[3], 0, UINT_MAX, &ok);
         if (!ok) {
             cli_err(state, argv[0], "Invalid length provided.\n");
+            status = CLI_RET_INVPARAM;
             goto out;
         }
 
