@@ -51,6 +51,7 @@ static int tx_task_exec_running(struct rxtx_data *tx, struct cli_state *s)
     unsigned int delay_samples;
     unsigned int delay_samples_remaining;
     bool repeat_infinite;
+    bool file_has_samples = false;
     unsigned int timeout_ms;
     bladerf_sample_rate sample_rate = 0;
     int i;
@@ -132,13 +133,19 @@ static int tx_task_exec_running(struct rxtx_data *tx, struct cli_state *s)
 
                     assert(samples_populated <= UINT_MAX);
 
+                    if (samples_populated > 0) {
+                        file_has_samples = true;
+                    }
+
                     /* If the end of the file was reached, determine whether
                      * to delay, re-read from the file, or pad the rest of the
                      * buffer and finish */
                     if (feof(tx->file_mgmt.file)) {
                         repeats_remaining--;
 
-                        if ((repeats_remaining > 0) || repeat_infinite) {
+                        /* Without any samples, there is nothing to repeat */
+                        if (file_has_samples &&
+                            ((repeats_remaining > 0) || repeat_infinite)) {
                             if (delay_samples != 0) {
                                 delay_samples_remaining = delay_samples;
                                 state                   = DELAY;
