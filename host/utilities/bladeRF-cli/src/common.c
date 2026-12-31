@@ -149,6 +149,9 @@ int cli_start_tasks(struct cli_state *s)
 void cli_state_destroy(struct cli_state *s)
 {
     if (s) {
+        /* The Ctrl-C handler must not use the state while we free it */
+        cli_state = NULL;
+
         cli_close_all_scripts(&s->scripts);
 
         if (s->rx) {
