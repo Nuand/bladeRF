@@ -157,7 +157,7 @@ if(ENABLE_RFIC_TIMING_CALIBRATION)
 endif()
 
 if(${CMAKE_C_COMPILER_ID} STREQUAL "GNU" OR
-   ${CMAKE_C_COMPILER_ID} STREQUAL "Clang")
+   ${CMAKE_C_COMPILER_ID} MATCHES  ".*Clang")
 
     # Doing this manually instead of via add_compiler_export_flags() since
     # the GenerateExportHeader module appears to break for C-only projects:
