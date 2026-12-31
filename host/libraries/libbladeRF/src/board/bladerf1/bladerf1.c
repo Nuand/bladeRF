@@ -514,12 +514,12 @@ static int bladerf1_apply_lms_dc_cals(struct bladerf *dev)
             }
 
             if (have_tx) {
-                bladerf_frequency rx_f;
-                rx_status = dev->board->get_frequency(
-                    dev, BLADERF_CHANNEL_RX(0), &rx_f);
-                if (rx_status == 0) {
-                    rx_status = dev->board->set_frequency(
-                        dev, BLADERF_CHANNEL_RX(0), rx_f);
+                bladerf_frequency tx_f;
+                tx_status = dev->board->get_frequency(
+                    dev, BLADERF_CHANNEL_TX(0), &tx_f);
+                if (tx_status == 0) {
+                    tx_status = dev->board->set_frequency(
+                        dev, BLADERF_CHANNEL_TX(0), tx_f);
                 }
             }
 
