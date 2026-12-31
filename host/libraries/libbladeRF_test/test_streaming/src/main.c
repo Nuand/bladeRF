@@ -112,6 +112,7 @@ void print_help() {
 int main(int argc, char *argv[])
 {
     int status = 0;
+    int rx_status = 0;
     struct bladerf *dev = NULL;
     const char *fpga_file = NULL;
     const char *device_string = NULL;
@@ -308,6 +309,7 @@ int main(int argc, char *argv[])
 
         status = bladerf_sync_rx(dev, config.rx_samples, config.num_samples,
             &config.rx_meta, config.timeout_ms);
+        rx_status = status;
         if (status != 0) {
             fprintf(stderr, "RX failed: %s\n", bladerf_strerror(status));
         } else if (config.rx_meta.status & BLADERF_META_STATUS_OVERRUN) {
@@ -329,5 +331,5 @@ error:
     if (dev)
         bladerf_close(dev);
 
-    return status;
+    return (status != 0) ? status : rx_status;
 }

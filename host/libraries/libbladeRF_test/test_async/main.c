@@ -161,6 +161,7 @@ void handler(int signal)
 int main(int argc, char *argv[])
 {
     int status;
+    int exit_code = EXIT_SUCCESS;
     unsigned int actual;
     struct bladerf *dev;
     struct bladerf_stream *stream;
@@ -296,12 +297,14 @@ int main(int argc, char *argv[])
     status = bladerf_stream(stream, test_data.module);
     if (status < 0) {
         fprintf(stderr, "Stream error: %s\n", bladerf_strerror(status));
+        exit_code = EXIT_FAILURE;
     }
 
     status = bladerf_enable_module(dev, test_data.module, false);
     if (status < 0) {
-        fprintf(stderr, "Failed to enable module: %s\n",
+        fprintf(stderr, "Failed to disable module: %s\n",
                 bladerf_strerror(status));
+        exit_code = EXIT_FAILURE;
     }
 
     bladerf_deinit_stream(stream);
@@ -311,6 +314,6 @@ int main(int argc, char *argv[])
         fclose(test_data.fout);
     }
 
-    return 0;
+    return exit_code;
 }
 

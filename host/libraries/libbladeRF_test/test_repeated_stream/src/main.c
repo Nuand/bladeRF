@@ -72,6 +72,8 @@ struct app_params {
     unsigned int num_samples;
     bool rx;
     bool tx;
+    int rx_status;
+    int tx_status;
 };
 
 static int handle_app_args(int argc, char *argv[],
@@ -122,7 +124,7 @@ static int handle_app_args(int argc, char *argv[],
 
 void * rx_task(void *arg)
 {
-    const struct app_params *p = (const struct app_params *) arg;
+    struct app_params *p = (struct app_params *) arg;
     unsigned int samples_left;
     unsigned int to_rx;
     unsigned int iteration;
@@ -131,6 +133,7 @@ void * rx_task(void *arg)
     int16_t *samples = malloc(2 * sizeof(int16_t) * p->cfg.samples_per_buffer);
     if (!samples) {
         perror("malloc");
+        status = -1;
         goto out;
     }
 
@@ -164,13 +167,14 @@ void * rx_task(void *arg)
     }
 
 out:
+    p->rx_status = status;
     free(samples);
     return NULL;
 }
 
 void * tx_task(void *arg)
 {
-    const struct app_params *p = (const struct app_params *) arg;
+    struct app_params *p = (struct app_params *) arg;
     unsigned int samples_left;
     unsigned int to_tx;
     unsigned int iteration;
@@ -179,6 +183,7 @@ void * tx_task(void *arg)
     int16_t *samples = calloc(p->cfg.samples_per_buffer, 2 * sizeof(int16_t));
     if (!samples) {
         perror("malloc");
+        status = -1;
         goto out;
     }
 
@@ -212,6 +217,7 @@ void * tx_task(void *arg)
     }
 
 out:
+    p->tx_status = status;
     free(samples);
     return NULL;
 }
@@ -230,6 +236,8 @@ int main(int argc, char *argv[])
     params.repeat = 1000;
     params.num_samples = 1000000;
     params.device = NULL;
+    params.rx_status = 0;
+    params.tx_status = 0;
 
     devcfg_init(&params.cfg);
 
@@ -270,6 +278,7 @@ int main(int argc, char *argv[])
         if (status != THREAD_SUCCESS) {
             fprintf(stderr, "Failed to launch RX thread: %s\n", strerror(status));
             params.rx = false;
+            params.rx_status = -1;
         } else {
             rx_launched = true;
         }
@@ -291,6 +300,10 @@ int main(int argc, char *argv[])
 
     if (tx_launched) {
         THREAD_JOIN(tx_thread, NULL);
+    }
+
+    if (params.rx_status != 0 || params.tx_status != 0) {
+        status = EXIT_FAILURE;
     }
 
 out:
