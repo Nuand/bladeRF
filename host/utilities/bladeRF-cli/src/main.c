@@ -398,8 +398,6 @@ static int flash_fw(struct rc_config *rc, struct cli_state *state, int status)
                 printf("NOTE: A power cycle is required to load the new "
                        "firmware.\n");
             }
-            bladerf_close(state->dev);
-            state->dev = NULL;
         }
     }
 
