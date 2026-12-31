@@ -48,6 +48,9 @@
 
 #define FX3_HDR_LEN             FX3_HDR_IMAGE_DATA0_IDX
 
+/* The header is followed by at least one word of data and the checksum */
+#define FX3_IMAGE_LEN_MIN       (FX3_HDR_LEN + 2 * sizeof(uint32_t))
+
 #define FX3_RAM_SIZE_WORDS      (256 * 1024 / sizeof(uint32_t))
 
 struct fx3_firmware {
@@ -235,7 +238,7 @@ int fx3_fw_parse(struct fx3_firmware **fw, uint8_t *buf, size_t buf_len)
         return BLADERF_ERR_INVAL;
     }
 
-    if (buf_len < FX3_HDR_LEN) {
+    if (buf_len < FX3_IMAGE_LEN_MIN) {
         log_debug("Provided image is too short.");
         return BLADERF_ERR_INVAL;
     }
@@ -245,8 +248,8 @@ int fx3_fw_parse(struct fx3_firmware **fw, uint8_t *buf, size_t buf_len)
         return BLADERF_ERR_INVAL;
     }
 
-    if (buf[FX3_HDR_SIG_IDX] != 'C' && buf[FX3_HDR_SIG_IDX + 1] != 'Y') {
-        log_debug("FX3 firmware does have 'CY' marker.\n");
+    if (buf[FX3_HDR_SIG_IDX] != 'C' || buf[FX3_HDR_SIG_IDX + 1] != 'Y') {
+        log_debug("FX3 firmware does not have 'CY' marker.\n");
         return BLADERF_ERR_INVAL;
     }
 
