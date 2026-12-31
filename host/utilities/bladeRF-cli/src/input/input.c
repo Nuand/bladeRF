@@ -38,7 +38,13 @@ static void exit_script(struct cli_state *s)
             cli_err(s, "Error", "Failed to close script.\n");
         }
 
-        if (!cli_script_loaded(s->scripts)) {
+        /* Continue with the script that ran this one, if there is one */
+        if (cli_script_loaded(s->scripts)) {
+            status = input_set_input(cli_script_file(s->scripts));
+            if (status < 0) {
+                cli_err(s, "Error", "Failed to return to script.\n");
+            }
+        } else {
             status = input_set_input(stdin);
 
             /* At least attempt to report something... */
@@ -138,7 +144,7 @@ int input_loop(struct cli_state *s, bool interactive)
 
                 /* Exit if we were run with a script, but not asked
                  * to drop into interactive mode */
-                if (!interactive) {
+                if (!interactive && !cli_script_loaded(s->scripts)) {
                     status = CLI_RET_QUIT;
                 }
             } else {
@@ -176,7 +182,10 @@ int input_loop(struct cli_state *s, bool interactive)
                     if (s->exec_from_cmdline) {
                         str_queue_clear(s->exec_list);
                     } else {
-                        exit_script(s);
+                        /* This includes the scripts that ran this one */
+                        do {
+                            exit_script(s);
+                        } while (cli_script_loaded(s->scripts));
                     }
 
                     /* Quit if we're not supposed to drop to a prompt */
