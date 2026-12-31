@@ -120,10 +120,13 @@ static int handle_param(const char *param, char *val,
                 p->type = BLADERF_IMAGE_TYPE_FPGA_115KLE;
             } else if (!strcasecmp("fpgaA4", val)) {
                 p->type = BLADERF_IMAGE_TYPE_FPGA_A4;
+                p->max_length = 0x290000;
             } else if (!strcasecmp("fpgaA5", val)) {
                 p->type = BLADERF_IMAGE_TYPE_FPGA_A5;
+                p->max_length = 0x410000;
             } else if (!strcasecmp("fpgaA9", val)) {
                 p->type = BLADERF_IMAGE_TYPE_FPGA_A9;
+                p->max_length = 0xC50000;
             }
 
         } else if (!strcasecmp("fw", val) || !strcasecmp("firmware", val)) {
