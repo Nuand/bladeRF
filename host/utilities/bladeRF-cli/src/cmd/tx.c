@@ -422,7 +422,7 @@ void *tx_task(void *cli_state_arg)
                     rxtx_set_state(tx, RXTX_STATE_RUNNING);
                 } else {
                     set_last_error(&tx->last_error, err_type, status);
-                    rxtx_set_state(tx, RXTX_STATE_IDLE);
+                    rxtx_set_state(tx, RXTX_STATE_STOP);
                 }
             } break;
 
@@ -511,17 +511,7 @@ static int tx_cmd_start(struct cli_state *s)
     }
 
     /* Request thread to start running */
-    rxtx_submit_request(s->tx, RXTX_TASK_REQ_START);
-    status = rxtx_wait_for_state(s->tx, RXTX_STATE_RUNNING, 3000);
-
-    /* This should never occur. If it does, there's likely a defect
-     * present in the tx task */
-    if (status != 0) {
-        cli_err(s, "tx", "TX did not start up in the alloted time\n");
-        status = CLI_RET_UNKNOWN;
-    }
-
-    return status;
+    return rxtx_start_task(s, s->tx, "tx");
 }
 
 static void tx_print_config(struct rxtx_data *tx)
