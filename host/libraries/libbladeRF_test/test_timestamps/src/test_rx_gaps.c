@@ -273,6 +273,7 @@ static int run(struct bladerf *dev, struct app_params *p,
          * the timestamp will actually be on this iteration. */
         if (prev_iter_overrun) {
             timestamp = meta.timestamp;
+            prev_iter_overrun = false;
         }
 
         status = check_data(samples, &meta, timestamp,
@@ -328,5 +329,5 @@ int test_fn_rx_gaps(struct bladerf *dev, struct app_params *p)
     }
 
     printf("\n%u test cases failed.\n", failures);
-    return status;
+    return (failures == 0) ? 0 : -1;
 }
