@@ -148,7 +148,7 @@ int cmd_flash_restore(struct cli_state *state, int argc, char **argv)
 
         if (len < opt.len) {
             printf("  Warning: Reduced length because only %u bytes are in "
-                   "the image.\n", opt.len);
+                   "the image.\n", len);
         }
 
     } else {
