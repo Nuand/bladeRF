@@ -191,6 +191,8 @@ int sync_init(struct bladerf_sync *sync,
 
     if (format == BLADERF_FORMAT_SC16_Q11_PACKED) {
         valid_buffer_size = 3*gpif_buffer_size;
+    } else {
+        valid_buffer_size = gpif_buffer_size;
     }
 
     bytes_per_sample = samples_to_bytes(format, 1);
