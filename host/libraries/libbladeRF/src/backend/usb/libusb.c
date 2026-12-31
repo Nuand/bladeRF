@@ -580,7 +580,8 @@ static int reset_and_reopen(libusb_context *context,
     if (status == 0) {
         log_verbose("USB port reset succeeded for bladeRF %s\n", info->serial);
         return 0;
-    } else if (status == LIBUSB_ERROR_NO_DEVICE) {
+    } else if (status == LIBUSB_ERROR_NOT_FOUND ||
+               status == LIBUSB_ERROR_NO_DEVICE) {
         struct bladerf_devinfo new_info;
 
         /* The reset has caused the device to drop out and re-enumerate.
@@ -599,6 +600,7 @@ static int reset_and_reopen(libusb_context *context,
         CloseHandle((*dev)->mutex);
 #endif // BLADERF_OS_WINDOWS
 
+        free(*dev);
         *dev = NULL;
 
         memcpy(&new_info, info, sizeof(new_info));
@@ -608,14 +610,16 @@ static int reset_and_reopen(libusb_context *context,
         status = find_and_open_device(context, &new_info, dev, info);
 
     } else {
-        status = BLADERF_ERR_IO;
         log_verbose("Port reset failed for bladerf %s: %s\n",
                     info->serial, libusb_error_name(status));
+        status = BLADERF_ERR_IO;
     }
 
     return status;
 }
 #endif
+
+static void lusb_close(void *driver);
 
 static int lusb_open(void **driver,
                      struct bladerf_devinfo *info_in,
@@ -669,6 +673,12 @@ static int lusb_open(void **driver,
 
         if (status == 0) {
             *driver = (void *) lusb;
+        } else if (lusb != NULL) {
+            /* The reset failed, but the device is still open */
+            lusb_close(lusb);
+        } else {
+            /* The device was not found again after the reset */
+            libusb_exit(context);
         }
     }
 
