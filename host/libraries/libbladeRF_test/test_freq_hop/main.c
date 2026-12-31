@@ -144,7 +144,7 @@ int run_test(struct bladerf *dev, struct app_params *p)
             goto out;
         }
 
-        status = devcfg_perform_sync_config(dev, BLADERF_MODULE_RX,
+        status = devcfg_perform_sync_config(dev, BLADERF_MODULE_TX,
                                           BLADERF_FORMAT_SC16_Q11,
                                           &p->dev_config, true);
         if (status != 0) {
@@ -207,12 +207,12 @@ int run_test(struct bladerf *dev, struct app_params *p)
             }
 
             /* Just to exercise partial buffer logic */
-            status = bladerf_sync_rx(dev, tx_samples, to_tx, NULL,
+            status = bladerf_sync_tx(dev, tx_samples, to_tx, NULL,
                                      p->dev_config.sync_timeout_ms);
 
             if (status != 0) {
                 fprintf(stderr,
-                        "Failed to RX samples @ iteration %"PRIu64": %s\n",
+                        "Failed to TX samples @ iteration %"PRIu64": %s\n",
                         iteration, bladerf_strerror(status));
                 status = -1;
                 goto out;
