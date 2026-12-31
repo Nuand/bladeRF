@@ -1350,7 +1350,7 @@ static int bladerf1_enable_module(struct bladerf *dev,
                                   bool enable)
 {
     struct bladerf1_board_data *board_data = dev->board_data;
-    int status;
+    int status, rffe_status;
 
     CHECK_BOARD_STATE(STATE_INITIALIZED);
 
@@ -1368,7 +1368,18 @@ static int bladerf1_enable_module(struct bladerf *dev,
             dev, BLADERF_CHANNEL_IS_TX(ch) ? BLADERF_TX : BLADERF_RX);
     }
 
-    lms_enable_rffe(dev, ch, enable);
+    rffe_status = lms_enable_rffe(dev, ch, enable);
+    if (rffe_status != 0) {
+        log_debug("Failed to %s the %s RF front end: %s\n",
+                  enable ? "enable" : "disable",
+                  BLADERF_CHANNEL_IS_TX(ch) ? "TX" : "RX",
+                  bladerf_strerror(rffe_status));
+
+        /* When disabling, continue so that the module is still turned off */
+        if (enable) {
+            return rffe_status;
+        }
+    }
 
     if (enable && !BLADERF_CHANNEL_IS_TX(ch)) {
         struct bladerf_sync *sync = &board_data->sync[ch];
@@ -1384,7 +1395,7 @@ static int bladerf1_enable_module(struct bladerf *dev,
     status = dev->backend->enable_module(
         dev, BLADERF_CHANNEL_IS_TX(ch) ? BLADERF_TX : BLADERF_RX, enable);
 
-    return status;
+    return (rffe_status != 0) ? rffe_status : status;
 }
 
 /******************************************************************************/
