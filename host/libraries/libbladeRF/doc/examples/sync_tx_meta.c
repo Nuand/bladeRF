@@ -82,7 +82,7 @@ int wait_for_timestamp(struct bladerf *dev,
 /** [wait_for_timestamp] */
 
 /** [tx_meta_init] */
-int16_t *init(struct bladerf *dev, int16_t num_samples)
+int16_t *init(struct bladerf *dev, unsigned int num_samples)
 {
     int status = -1;
 
