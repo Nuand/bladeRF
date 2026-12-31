@@ -781,12 +781,19 @@ void rxtx_task_exec_stop(struct cli_state *s,
     rxtx_release_wait(rxtx);
 }
 
+/* The caller must hold task_mgmt.lock */
+static bool task_is_active(const struct rxtx_data *rxtx)
+{
+    return rxtx->task_mgmt.state == RXTX_STATE_RUNNING ||
+           rxtx->task_mgmt.state == RXTX_STATE_STOP;
+}
+
 int rxtx_handle_wait(struct cli_state *s,
                      struct rxtx_data *rxtx,
                      int argc,
                      char **argv)
 {
-    int status = CLI_RET_UNKNOWN;
+    int status = 0;
     bool ok;
     unsigned int timeout_ms = 0;
     enum rxtx_state state;
@@ -818,12 +825,15 @@ int rxtx_handle_wait(struct cli_state *s,
     /* Release the device lock (acquired in cmd_handle()) while we wait
      * because we won't be doing device-control operations during this time.
      * This ensures that when the associated rx/tx task completes, it will be
-     * able to acquire the device control lock to release this wait. */
+     * able to acquire the device control lock to release this wait.
+     *
+     * The task may finish before we wait below, so its state is checked again
+     * with task_mgmt.lock held. Otherwise we would miss signal_done. */
     MUTEX_UNLOCK(&s->dev_lock);
 
     if (timeout_ms != 0) {
         MUTEX_LOCK(&rxtx->task_mgmt.lock);
-        rxtx->task_mgmt.main_task_waiting = true;
+        rxtx->task_mgmt.main_task_waiting = task_is_active(rxtx);
         while (rxtx->task_mgmt.main_task_waiting) {
             status = COND_TIMED_WAIT(&rxtx->task_mgmt.signal_done,
                                     &rxtx->task_mgmt.lock, timeout_ms);
@@ -836,7 +846,7 @@ int rxtx_handle_wait(struct cli_state *s,
 
     } else {
         MUTEX_LOCK(&rxtx->task_mgmt.lock);
-        rxtx->task_mgmt.main_task_waiting = true;
+        rxtx->task_mgmt.main_task_waiting = task_is_active(rxtx);
         while (rxtx->task_mgmt.main_task_waiting) {
             status = COND_WAIT(&rxtx->task_mgmt.signal_done,
                                        &rxtx->task_mgmt.lock);
