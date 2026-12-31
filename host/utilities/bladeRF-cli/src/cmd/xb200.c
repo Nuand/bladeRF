@@ -68,11 +68,6 @@ int cmd_xb200(struct cli_state *state, int argc, char **argv)
         modulename = argv[3];
         filtername = argv[4];
         status = cmd_xb200_filter(state, modulename, filtername);
-        if ((status != 0) && (status != CLI_RET_INVPARAM) &&
-            (status != CLI_RET_NARGS)) {
-            state->last_lib_error = status;
-            return CLI_RET_LIBBLADERF;
-        }
 
     } else {
         // unknown subcommand

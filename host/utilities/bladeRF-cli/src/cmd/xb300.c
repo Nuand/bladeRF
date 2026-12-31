@@ -48,7 +48,8 @@ static int print_trx_mode(struct cli_state *state)
 
     status = bladerf_xb300_get_trx(state->dev, &trx);
     if (status != 0) {
-        return status;
+        state->last_lib_error = status;
+        return CLI_RET_LIBBLADERF;
     }
 
     printf("  TRX mode: ");
@@ -85,7 +86,12 @@ static int set_trx_mode(struct cli_state *state, const char *trxmode)
         status = bladerf_xb300_set_trx(state->dev, BLADERF_XB300_TRX_RX);
     } else {
         cli_err(state, trxmode, "Invalid TRX option.");
-        status = CLI_RET_INVPARAM;
+        return CLI_RET_INVPARAM;
+    }
+
+    if (status != 0) {
+        state->last_lib_error = status;
+        status = CLI_RET_LIBBLADERF;
     }
 
     return status;
