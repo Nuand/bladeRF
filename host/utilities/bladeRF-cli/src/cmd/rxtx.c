@@ -765,7 +765,17 @@ void rxtx_task_exec_stop(struct cli_state *s,
 
     MUTEX_LOCK(&rxtx->file_mgmt.file_lock);
     if (rxtx->file_mgmt.file != NULL) {
-        fclose(rxtx->file_mgmt.file);
+        if (fclose(rxtx->file_mgmt.file) != 0) {
+            int fclose_errno = errno;
+            enum error_type type;
+            int val;
+
+            /* The last samples were not written. Keep an earlier error. */
+            get_last_error(&rxtx->last_error, &type, &val);
+            if (val == 0) {
+                set_last_error(&rxtx->last_error, ETYPE_ERRNO, fclose_errno);
+            }
+        }
         rxtx->file_mgmt.file = NULL;
     }
     MUTEX_UNLOCK(&rxtx->file_mgmt.file_lock);
