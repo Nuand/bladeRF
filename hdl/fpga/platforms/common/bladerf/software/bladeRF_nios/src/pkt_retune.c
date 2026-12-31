@@ -310,14 +310,13 @@ void pkt_retune(struct pkt_buf *b)
     uint64_t end_time;
     uint64_t duration = 0;
     bool low_band;
-    uint8_t xb_gpio;
     bool quick_tune;
 
     flags = NIOS_PKT_RETUNERESP_FLAG_SUCCESS;
 
     nios_pkt_retune_unpack(b->req, &module, &timestamp,
                            &f.nint, &f.nfrac, &f.freqsel, &f.vcocap,
-                           &low_band, &xb_gpio, &quick_tune);
+                           &low_band, &f.xb_gpio, &quick_tune);
 
     f.vcocap_result = 0xff;
 
@@ -350,7 +349,7 @@ void pkt_retune(struct pkt_buf *b)
                     goto out;
                 }
 
-                xb_config_write(xb_gpio);
+                xb_config_write(f.xb_gpio);
 
                 status = 0;
                 break;
