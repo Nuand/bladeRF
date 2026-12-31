@@ -284,10 +284,6 @@ static int rx_task_exec_running(struct cli_state *s)
             /* Write the samples to the output file */
             sc16q11_sample_fixup(samples, to_write);
             status = write_samples(s, samples, to_write);
-
-            if (status != 0) {
-                set_last_error(&rx->last_error, ETYPE_CLI, status);
-            }
         }
 
         samples_read += samples_per_buffer;
@@ -303,8 +299,7 @@ static int rx_task_exec_running(struct cli_state *s)
 
 void *rx_task(void *cli_state_arg)
 {
-    int status         = 0;
-    int disable_status = 0;
+    int status = 0;
     unsigned char requests;
     enum rxtx_state task_state;
     struct cli_state *cli_state = (struct cli_state *)cli_state_arg;
@@ -390,23 +385,12 @@ void *rx_task(void *cli_state_arg)
             } break;
 
             case RXTX_STATE_RUNNING:
+                /* These functions call set_last_error() on failure */
                 status = rxtx_apply_channels(cli_state, rx, true);
 
-                if (status < 0) {
-                    set_last_error(&rx->last_error, ETYPE_BLADERF, status);
-                } else {
-                    status = rx_task_exec_running(cli_state);
-
-                    if (status < 0) {
-                        set_last_error(&rx->last_error, ETYPE_BLADERF, status);
-                    }
-
-                    disable_status = rxtx_apply_channels(cli_state, rx, false);
-
-                    if (status == 0 && disable_status < 0) {
-                        set_last_error(&rx->last_error, ETYPE_BLADERF,
-                                       disable_status);
-                    }
+                if (status == 0) {
+                    rx_task_exec_running(cli_state);
+                    rxtx_apply_channels(cli_state, rx, false);
                 }
 
                 rxtx_set_state(rx, RXTX_STATE_STOP);
