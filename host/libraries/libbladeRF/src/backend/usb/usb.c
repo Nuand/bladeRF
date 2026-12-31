@@ -473,7 +473,8 @@ static int usb_load_fpga(struct bladerf *dev, const uint8_t *image, size_t image
 
 static inline int perform_erase(struct bladerf *dev, uint16_t block)
 {
-    int status, erase_ret;
+    int status;
+    int32_t erase_ret;
     struct bladerf_usb *usb = dev->backend_data;
 
     status = usb->fn->control_transfer(usb->driver,
@@ -485,8 +486,15 @@ static inline int perform_erase(struct bladerf *dev, uint16_t block)
                                         &erase_ret, sizeof(erase_ret),
                                         FLASH_ERASE_TIMEOUT_MS);
 
+    if (status != 0) {
+        return status;
+    } else if (erase_ret != 0) {
+        log_error("Failed to erase block %u, FW returned %d\n", block,
+                  erase_ret);
+        return BLADERF_ERR_UNEXPECTED;
+    }
 
-    return status;
+    return 0;
 }
 
 static int usb_erase_flash_blocks(struct bladerf *dev,
