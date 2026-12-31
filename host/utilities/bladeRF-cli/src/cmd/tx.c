@@ -76,8 +76,7 @@ static int tx_task_exec_running(struct rxtx_data *tx, struct cli_state *s)
             status = bladerf_get_sample_rate(s->dev, BLADERF_CHANNEL_TX(i),
                                              &sample_rate);
             if (status != 0) {
-                set_last_error(&tx->last_error, ETYPE_BLADERF, status);
-                return CLI_RET_LIBBLADERF;
+                return status;
             }
             break;
         }
@@ -85,7 +84,7 @@ static int tx_task_exec_running(struct rxtx_data *tx, struct cli_state *s)
 
     if (0 == sample_rate) {
         cli_err(s, "tx", "Could not read sample rate\n");
-        return CLI_RET_UNKNOWN;
+        return BLADERF_ERR_UNEXPECTED;
     }
 
     /* Compute delay time as a sample count */
@@ -95,9 +94,7 @@ static int tx_task_exec_running(struct rxtx_data *tx, struct cli_state *s)
     /* Allocate a buffer to hold each block of samples to transmit */
     tx_buffer = (int16_t *)malloc(samples_per_buffer * 2 * sizeof(int16_t));
     if (tx_buffer == NULL) {
-        status = CLI_RET_MEM;
-        set_last_error(&tx->last_error, ETYPE_ERRNO,
-                       errno == 0 ? ENOMEM : errno);
+        status = BLADERF_ERR_MEM;
     }
 
     /* Keep writing samples while there is more data to send and no failures
@@ -325,6 +322,12 @@ static int tx_csv_to_bladerf_format(struct cli_state *s)
         line++;
     }
 
+    /* The last samples are written when the file is closed */
+    if (fclose(bin) != 0 && status == 0) {
+        status = CLI_RET_FILEOP;
+    }
+    bin = NULL;
+
     if (status == 0) {
         if (feof(csv)) {
             free(tx->file_mgmt.path);
@@ -370,7 +373,6 @@ tx_csv_to_bladerf_format_out:
 void *tx_task(void *cli_state_arg)
 {
     int status = 0;
-    int disable_status;
     unsigned char requests;
     enum rxtx_state task_state;
     struct cli_state *cli_state = (struct cli_state *)cli_state_arg;
@@ -427,23 +429,17 @@ void *tx_task(void *cli_state_arg)
             } break;
 
             case RXTX_STATE_RUNNING:
+                /* rxtx_apply_channels() calls set_last_error() on failure */
                 status = rxtx_apply_channels(cli_state, tx, true);
 
-                if (status < 0) {
-                    set_last_error(&tx->last_error, ETYPE_BLADERF, status);
-                } else {
+                if (status == 0) {
                     status = tx_task_exec_running(tx, cli_state);
 
                     if (status < 0) {
                         set_last_error(&tx->last_error, ETYPE_BLADERF, status);
                     }
 
-                    disable_status = rxtx_apply_channels(cli_state, tx, false);
-
-                    if (status == 0 && disable_status < 0) {
-                        set_last_error(&tx->last_error, ETYPE_BLADERF,
-                                       disable_status);
-                    }
+                    rxtx_apply_channels(cli_state, tx, false);
                 }
 
                 rxtx_set_state(tx, RXTX_STATE_STOP);
