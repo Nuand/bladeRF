@@ -235,7 +235,7 @@ int main(int argc, char *argv[])
     bool quick_tune;
     size_t i;
 
-    if (argc < 3) {
+    if (argc < 4) {
         fprintf(stderr, "Usage: %s [device str] <rx/tx> <hop file> <quick/normal>\n",
                 argv[0]);
 
