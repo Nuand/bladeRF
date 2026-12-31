@@ -43,6 +43,7 @@ struct loopback_burst_test {
     MUTEX lock;
     bool stop;
     bool rx_ready;
+    int rx_status;      /* Result of the RX task: 0 if all bursts passed */
     bladerf_frequency frequency;
 };
 

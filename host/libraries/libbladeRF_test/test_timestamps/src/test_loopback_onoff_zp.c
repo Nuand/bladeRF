@@ -353,6 +353,7 @@ int test_fn_loopback_onoff_zp(struct bladerf *dev, struct app_params *p)
     test.num_bursts = 10000;
     test.stop = false;
     test.rx_ready = false;
+    test.rx_status = 0;
 
     MUTEX_INIT(&test.lock);
 
@@ -401,6 +402,7 @@ out:
 
     if (rx_started) {
         THREAD_JOIN(rx_thread, NULL);
+        status = first_error(status, test.rx_status);
     }
 
     free(test.bursts);
