@@ -198,6 +198,14 @@ int cmd_generate(struct cli_state *s, int argc, char **argv)
         goto out;
     }
 
+    /* The last samples are written when the file is closed */
+    status = fclose(fp);
+    fp     = NULL;
+    if (status != 0) {
+        status = CLI_RET_FILEOP;
+        goto out;
+    }
+
     printf("  Wrote %d samples to %s.\n", n_samples, argv[1]);
 
     /* Perform file conversion (if needed) and open input file */
@@ -226,6 +234,8 @@ int cmd_generate(struct cli_state *s, int argc, char **argv)
     printf("\n");
 
 out:
-    fclose(fp);
+    if (fp != NULL) {
+        fclose(fp);
+    }
     return status;
 }
