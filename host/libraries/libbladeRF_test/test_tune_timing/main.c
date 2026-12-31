@@ -326,7 +326,7 @@ int main(int argc, char *argv[])
             status = -1;
             goto out;
         } else {
-            duration_fpga = fixed_retune(dev, iterations);
+            duration_fpga = random_retune(dev, iterations);
 
             if (duration_fpga < 0) {
                 status = (int) duration_fpga;
