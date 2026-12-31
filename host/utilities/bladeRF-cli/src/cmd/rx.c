@@ -278,8 +278,12 @@ static int rx_task_exec_running(struct cli_state *s)
         if (status != 0) {
             set_last_error(&rx->last_error, ETYPE_BLADERF, status);
         } else {
-            size_t to_write =
-                min_sz(samples_per_buffer, (num_samples - samples_read));
+            size_t to_write = samples_per_buffer;
+
+            /* num_samples is 0 when receiving until stopped */
+            if (num_samples != 0) {
+                to_write = min_sz(to_write, num_samples - samples_read);
+            }
 
             /* Write the samples to the output file */
             sc16q11_sample_fixup(samples, to_write);
