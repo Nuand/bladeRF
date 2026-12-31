@@ -157,7 +157,7 @@ int cmd_generate(struct cli_state *s, int argc, char **argv)
             goto out;
         }
         for (i = 0; i < (int)n; i++) {
-            if (n_samples && i > n_samples) {
+            if (n_samples && i >= n_samples) {
                 break;
             }
 
