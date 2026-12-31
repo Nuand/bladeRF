@@ -44,8 +44,9 @@
  * Return sample buffer on success, or NULL on failure.
  */
 
-int16_t *init(struct bladerf *dev, int16_t num_samples, bladerf_format format,
-              bladerf_channel_layout channel_layout, unsigned int buffer_size)
+int16_t *init(struct bladerf *dev, unsigned int num_samples,
+              bladerf_format format, bladerf_channel_layout channel_layout,
+              unsigned int buffer_size)
 {
     int status = -1;
 
