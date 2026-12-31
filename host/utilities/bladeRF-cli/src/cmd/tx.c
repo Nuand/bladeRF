@@ -322,6 +322,12 @@ static int tx_csv_to_bladerf_format(struct cli_state *s)
         line++;
     }
 
+    /* The last samples are written when the file is closed */
+    if (fclose(bin) != 0 && status == 0) {
+        status = CLI_RET_FILEOP;
+    }
+    bin = NULL;
+
     if (status == 0) {
         if (feof(csv)) {
             free(tx->file_mgmt.path);
