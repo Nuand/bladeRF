@@ -929,7 +929,9 @@ int rxtx_handle_channel_list(struct cli_state *s,
 
     for (nactive = 0, i = 0; i < nargs; ++i) {
         if (*args[i] > 0 && (size_t)*args[i] <= nchans) {
-            ++nactive;
+            if (!enable[*args[i] - 1]) {
+                ++nactive;
+            }
             enable[*args[i] - 1] = true;
         } else {
             free_csv2int(nargs, args);
