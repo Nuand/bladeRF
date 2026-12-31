@@ -580,7 +580,8 @@ static int reset_and_reopen(libusb_context *context,
     if (status == 0) {
         log_verbose("USB port reset succeeded for bladeRF %s\n", info->serial);
         return 0;
-    } else if (status == LIBUSB_ERROR_NO_DEVICE) {
+    } else if (status == LIBUSB_ERROR_NOT_FOUND ||
+               status == LIBUSB_ERROR_NO_DEVICE) {
         struct bladerf_devinfo new_info;
 
         /* The reset has caused the device to drop out and re-enumerate.
