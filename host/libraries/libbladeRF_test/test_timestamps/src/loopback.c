@@ -90,7 +90,7 @@ int setup_device_loopback(struct loopback_burst_test *t)
 
 
     status = bladerf_sync_config(t->dev, BLADERF_MODULE_RX,
-                                 BLADERF_FORMAT_SC16_Q11,
+                                 BLADERF_FORMAT_SC16_Q11_META,
                                  t->params->num_buffers,
                                  t->params->buf_size,
                                  t->params->num_xfers,
@@ -110,7 +110,7 @@ int setup_device_loopback(struct loopback_burst_test *t)
     }
 
     status = bladerf_sync_config(t->dev, BLADERF_MODULE_TX,
-                                 BLADERF_FORMAT_SC16_Q11,
+                                 BLADERF_FORMAT_SC16_Q11_META,
                                  t->params->num_buffers,
                                  t->params->buf_size,
                                  t->params->num_xfers,
