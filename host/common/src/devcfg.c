@@ -631,6 +631,7 @@ int devcfg_perform_sync_config(struct bladerf *dev,
             fprintf(stderr, "Failed to enable %s module: %s\n",
                     module == BLADERF_MODULE_RX ? "RX" : "TX",
                     bladerf_strerror(status));
+            return -1;
         }
     }
 
