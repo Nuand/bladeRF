@@ -1259,7 +1259,8 @@ static int bladerf1_get_fpga_bytes(struct bladerf *dev, size_t *size)
             break;
 
         default:
-            log_debug("%s: unknown fpga_size: %x\n", board_data->fpga_size);
+            log_debug("%s: unknown fpga_size: %x\n", __FUNCTION__,
+                      board_data->fpga_size);
             return BLADERF_ERR_INVAL;
     }
 
@@ -2711,7 +2712,8 @@ static int perform_format_config(struct bladerf *dev, bladerf_direction dir,
                                  &other_using_timestamps);
 
     if ((status == 0) && (other_using_timestamps != use_timestamps)) {
-        log_debug("Format conflict detected: RX=%d, TX=%d\n");
+        log_debug("Format conflict detected: requested=%d, other=%d\n",
+                  format, board_data->module_format[other]);
         return BLADERF_ERR_INVAL;
     }
 
@@ -3221,7 +3223,7 @@ static int bladerf1_set_rx_mux(struct bladerf *dev, bladerf_rx_mux mode)
 
         default:
             log_debug("Invalid RX mux mode setting passed to %s(): %d\n",
-                      mode, __FUNCTION__);
+                      __FUNCTION__, mode);
             return BLADERF_ERR_INVAL;
     }
 
