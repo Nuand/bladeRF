@@ -258,6 +258,11 @@ void *loopback_burst_rx_task (void *args)
     samples = (int16_t*) malloc(2 * sizeof(samples[0]) * t->params->buf_size);
     if (samples == NULL) {
         perror("malloc");
+        MUTEX_LOCK(&t->lock);
+        t->rx_status = BLADERF_ERR_MEM;
+        t->stop = true;
+        t->rx_ready = true;
+        MUTEX_UNLOCK(&t->lock);
         return NULL;
     }
 
@@ -458,9 +463,17 @@ void *loopback_burst_rx_task (void *args)
     fclose(debug);
 #endif
 
-    /* Ensure the TX side is signalled to stop, if it isn't already */
+    if (status == 0 && burst_num < t->num_bursts) {
+        /* Stopped early, due to an overrun or a TX failure */
+        status = BLADERF_ERR_UNEXPECTED;
+    }
+
+    /* Ensure the TX side is signalled to stop, if it isn't already, and that
+     * the main thread does not keep waiting for us if we failed early */
     MUTEX_LOCK(&t->lock);
+    t->rx_status = status;
     t->stop = true;
+    t->rx_ready = true;
     MUTEX_UNLOCK(&t->lock);
 
     return NULL;
