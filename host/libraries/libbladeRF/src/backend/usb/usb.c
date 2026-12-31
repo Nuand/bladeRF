@@ -841,10 +841,11 @@ static int usb_lock_otp(struct bladerf *dev)
     status = vendor_cmd_int_windex(dev, BLADE_USB_CMD_LOCK_OTP,
                                    0, &commit_status);
 
-    if (commit_status != 0) {
+    if (status != 0) {
+        log_error("Failed to lock OTP: %s\n", bladerf_strerror(status));
+    } else if (commit_status != 0) {
         log_error("Failed to lock OTP, FW returned %d\n", commit_status);
-        if (status == 0)
-            status = commit_status;
+        status = BLADERF_ERR_UNEXPECTED;
     }
 
     restore_status = restore_post_flash_setting(dev);
