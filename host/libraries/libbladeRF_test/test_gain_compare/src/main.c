@@ -88,9 +88,19 @@ out:
     if (fp != NULL)
         fclose(fp);
 
-    CHECK(bladerf_enable_module(dev, BLADERF_CHANNEL_RX(0), false));
-    CHECK(bladerf_enable_module(dev, BLADERF_CHANNEL_RX(1), false));
-    bladerf_close(dev);
+    if (dev != NULL) {
+        for (size_t i = 0; i < NUM_CHANNELS; i++) {
+            int disable_status =
+                bladerf_enable_module(dev, BLADERF_CHANNEL_RX(i), false);
+            if (disable_status != 0) {
+                fprintf(stderr, "Failed to disable RX%zu: %s\n", i + 1,
+                        bladerf_strerror(disable_status));
+                status = EXIT_FAILURE;
+            }
+        }
+
+        bladerf_close(dev);
+    }
 
     free(samples);
     return status;
