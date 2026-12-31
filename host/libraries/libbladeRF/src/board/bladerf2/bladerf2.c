@@ -371,9 +371,9 @@ static int bladerf2_open(struct bladerf *dev, struct bladerf_devinfo *devinfo)
             log_warning("Firmware v%u.%u.%u was detected. libbladeRF v%s "
                         "requires firmware v%u.%u.%u or later. An upgrade via "
                         "the bootloader is required.\n\n",
-                        &board_data->fw_version.major,
-                        &board_data->fw_version.minor,
-                        &board_data->fw_version.patch, LIBBLADERF_VERSION,
+                        board_data->fw_version.major,
+                        board_data->fw_version.minor,
+                        board_data->fw_version.patch, LIBBLADERF_VERSION,
                         required_fw_version.major, required_fw_version.minor,
                         required_fw_version.patch);
         }
@@ -644,7 +644,8 @@ static int bladerf2_get_fpga_bytes(struct bladerf *dev, size_t *size)
             break;
 
         default:
-            log_debug("%s: unknown fpga_size: %x\n", board_data->fpga_size);
+            log_debug("%s: unknown fpga_size: %x\n", __FUNCTION__,
+                      board_data->fpga_size);
             return BLADERF_ERR_INVAL;
     }
 
@@ -2559,8 +2560,8 @@ static int bladerf2_set_rx_mux(struct bladerf *dev, bladerf_rx_mux mode)
             break;
 
         default:
-            log_debug("Invalid RX mux mode setting passed to %s(): %d\n", mode,
-                      __FUNCTION__);
+            log_debug("Invalid RX mux mode setting passed to %s(): %d\n",
+                      __FUNCTION__, mode);
             RETURN_INVAL_ARG("bladerf_rx_mux", mode, "is invalid");
     }
 
