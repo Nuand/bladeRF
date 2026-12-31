@@ -417,4 +417,18 @@ int rxtx_wait_for_state(struct rxtx_data *rxtx,
                         enum rxtx_state state,
                         unsigned int timeout_ms);
 
+/**
+ * Request that a task start, and wait until it is running or has failed
+ *
+ * @param   s           CLI state. last_lib_error is set if the stream could not
+ *                      be configured.
+ * @param   rxtx        RX/TX data handle
+ * @param   argv0       Command name, for error messages
+ *
+ * @return 0 if the task is running, CLI_RET_* value on failure
+ */
+int rxtx_start_task(struct cli_state *s,
+                    struct rxtx_data *rxtx,
+                    const char *argv0);
+
 #endif

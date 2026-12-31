@@ -903,6 +903,53 @@ int rxtx_wait_for_state(struct rxtx_data *rxtx,
     }
 }
 
+int rxtx_start_task(struct cli_state *s,
+                    struct rxtx_data *rxtx,
+                    const char *argv0)
+{
+    const unsigned int timeout_ms = 3000;
+    enum error_type type;
+    int status = THREAD_SUCCESS;
+    int error  = 0;
+
+    /* An error seen below must come from this start */
+    set_last_error(&rxtx->last_error, ETYPE_ERRNO, 0);
+    rxtx_submit_request(rxtx, RXTX_TASK_REQ_START);
+
+    MUTEX_LOCK(&rxtx->task_mgmt.lock);
+    while (rxtx->task_mgmt.state != RXTX_STATE_RUNNING &&
+           status == THREAD_SUCCESS) {
+        /* The task sets the error before it returns to the IDLE state */
+        if (rxtx->task_mgmt.state == RXTX_STATE_IDLE) {
+            get_last_error(&rxtx->last_error, &type, &error);
+            if (error != 0) {
+                break;
+            }
+        }
+
+        status = COND_TIMED_WAIT(&rxtx->task_mgmt.signal_state_change,
+                                 &rxtx->task_mgmt.lock, timeout_ms);
+    }
+    MUTEX_UNLOCK(&rxtx->task_mgmt.lock);
+
+    if (error != 0) {
+        if (type == ETYPE_BLADERF) {
+            s->last_lib_error = error;
+            return CLI_RET_LIBBLADERF;
+        }
+        return CLI_RET_UNKNOWN;
+    }
+
+    /* This should never occur. If it does, there's likely a defect
+     * present in the rx or tx task */
+    if (status != THREAD_SUCCESS) {
+        cli_err(s, argv0, "The task did not start up in the allotted time.\n");
+        return CLI_RET_UNKNOWN;
+    }
+
+    return 0;
+}
+
 int rxtx_handle_channel_list(struct cli_state *s,
                              struct rxtx_data *rxtx,
                              const char *val)
