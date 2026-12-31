@@ -313,10 +313,19 @@ static int lusb_probe(backend_probe_target probe_target,
     if (status) {
         log_error("Could not initialize libusb: %s\n",
                   libusb_error_name(status));
+        status = error_conv(status);
         goto lusb_probe_done;
     }
 
     count = libusb_get_device_list(context, &list);
+    if (count < 0) {
+        log_error("Could not get the list of USB devices: %s\n",
+                  libusb_error_name((int)count));
+        status = error_conv((int)count);
+        libusb_exit(context);
+        goto lusb_probe_done;
+    }
+
     /* Iterate through all the USB devices */
     for (i = 0, n = 0; i < count && status == 0; i++) {
         if (device_is_probe_target(probe_target, list[i])) {
