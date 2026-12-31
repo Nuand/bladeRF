@@ -108,7 +108,7 @@ int cli_open_script(struct script **s, const char *filename)
         goto cli_open_script__file_info_error;
     }
 
-    for (to_check = *s; to_check != NULL; to_check = (*s)->prev) {
+    for (to_check = *s; to_check != NULL; to_check = to_check->prev) {
         if (file_info_matches(to_check, new_script)) {
             error = 1;
             goto cli_open_script__recursive_err;
@@ -173,7 +173,7 @@ unsigned int cli_num_scripts(struct script *curr_script) {
     struct script *s;
     unsigned int ret = 0;
 
-    for (s = curr_script; s != NULL; s = curr_script->prev) {
+    for (s = curr_script; s != NULL; s = s->prev) {
         ret++;
     }
 
