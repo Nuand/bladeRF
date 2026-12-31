@@ -69,6 +69,9 @@ int cmd_open(struct cli_state *state, int argc, char **argv)
     }
 
     status = bladerf_open(&state->dev, dev_ident);
+    if (status == 0) {
+        status = cli_update_dev_info(state);
+    }
 
     update_required = (status == BLADERF_ERR_UPDATE_FPGA) ||
                       (status == BLADERF_ERR_UPDATE_FW);

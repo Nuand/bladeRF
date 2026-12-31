@@ -143,6 +143,14 @@ int cli_start_tasks(struct cli_state *s);
 void cli_state_destroy(struct cli_state *s);
 
 /**
+ * Update the cached device information. This must be called each time a device
+ * has been opened.
+ *
+ * @return 0 on success, BLADERF_ERR_* value on failure
+ */
+int cli_update_dev_info(struct cli_state *s);
+
+/**
  * Query whether a device is currently opend
  *
  * @return true if device is opened, false otherwise
