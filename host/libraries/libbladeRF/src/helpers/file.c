@@ -218,6 +218,10 @@ static inline size_t get_home_dir(char *buf, size_t max_len)
         const struct passwd *passwd;
         const uid_t uid = getuid();
         passwd = getpwuid(uid);
+        if (passwd == NULL || passwd->pw_dir == NULL) {
+            return 0;
+        }
+
         strncat(buf, passwd->pw_dir, max_len);
     }
 
