@@ -73,6 +73,8 @@ int cmd_generate(struct cli_state *s, int argc, char **argv)
 
     enum rxtx_fmt fmt = RXTX_FMT_CSV;
     unsigned int n;
+    float period;
+    bool negative;
     bool ok;
 
     assert(argc > 0);
@@ -149,21 +151,25 @@ int cmd_generate(struct cli_state *s, int argc, char **argv)
             goto out;
         }
 
-        n = str2uint_suffix(argv[i+1], 0, UINT_MAX, rxtx_kmg_suffixes,
+        /* A negative period indicates a negative frequency */
+        negative = argv[i+1][0] == '-';
+        n = str2uint_suffix(argv[i+1] + (negative ? 1 : 0), 1, INT_MAX,
+                            rxtx_kmg_suffixes,
                             (int)rxtx_kmg_suffixes_len, &ok);
         if (!ok) {
             cli_err(s, argv[0], RXTX_ERRMSG_VALUE(argv[i], argv[i+1]));
             status = CLI_RET_INVPARAM;
             goto out;
         }
+        period = negative ? -(float)n : (float)n;
         for (i = 0; i < (int)n; i++) {
-            if (n_samples && i > n_samples) {
+            if (n_samples && i >= n_samples) {
                 break;
             }
 
             status = gen_write_fmt_sample(fp, fmt,
-                            mag * cos(i * (double)(2*M_PI/(float)n)),
-                            mag * sin(i * (double)(2*M_PI/(float)n))
+                            mag * cos(i * (double)(2*M_PI/period)),
+                            mag * sin(i * (double)(2*M_PI/period))
                         );
             if (status) {
                 status = CLI_RET_FILEOP;
@@ -189,6 +195,14 @@ int cmd_generate(struct cli_state *s, int argc, char **argv)
     } else {
         cli_err(s, argv[0], "Unrecognized waveform %s", argv[i]);
         status = CLI_RET_INVPARAM;
+        goto out;
+    }
+
+    /* The last samples are written when the file is closed */
+    status = fclose(fp);
+    fp     = NULL;
+    if (status != 0) {
+        status = CLI_RET_FILEOP;
         goto out;
     }
 
@@ -220,6 +234,8 @@ int cmd_generate(struct cli_state *s, int argc, char **argv)
     printf("\n");
 
 out:
-    fclose(fp);
+    if (fp != NULL) {
+        fclose(fp);
+    }
     return status;
 }
