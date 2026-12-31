@@ -1782,10 +1782,10 @@ int lms_get_quick_tune(struct bladerf *dev,
             } else {
                 /* BLADERF_XB_CONFIG_TX_BYPASS_MASK */
                 quick_tune->xb_gpio |= ( (val & 0x0C ) >> 2)
-                                            << LMS_FREQ_XB_200_FILTER_SW_SHIFT;
+                                            << LMS_FREQ_XB_200_PATH_SHIFT;
                 /* BLADERF_XB_TX_MASK */
                 quick_tune->xb_gpio |= ( (val & 0x0C000000 ) >> 26)
-                                            << LMS_FREQ_XB_200_PATH_SHIFT;
+                                            << LMS_FREQ_XB_200_FILTER_SW_SHIFT;
             }
         }
 
