@@ -301,7 +301,8 @@ static int handle_serial(struct bladerf_devinfo *d, char *value)
     for (i = 0; i < len; i++) {
         c = value[i];
         if (c >= 'A' && c <='F') {
-            value[i] = tolower((unsigned char) c);
+            c = tolower((unsigned char) c);
+            value[i] = c;
         }
 
         if ((c < 'a' || c > 'f') && (c < '0' || c > '9')) {
