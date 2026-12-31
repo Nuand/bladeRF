@@ -1105,6 +1105,7 @@ static int bladerf1_open(struct bladerf *dev, struct bladerf_devinfo *devinfo)
             }
 
             status = dev->backend->load_fpga(dev, buf, buf_size);
+            free(buf);
             if (status != 0) {
                 log_warning("Failure loading FPGA: %s\n",
                             bladerf_strerror(status));
