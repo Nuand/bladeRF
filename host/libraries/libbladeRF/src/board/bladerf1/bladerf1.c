@@ -2924,7 +2924,8 @@ static bool is_valid_fpga_size(struct bladerf *dev,
 
     status = dev->board->get_fpga_bytes(dev, &expected);
     if (status < 0) {
-        return status;
+        /* The FPGA type is not known, so there is no exact size to expect */
+        expected = 0;
     }
 
     /* Provide a means to override this check. This is intended to allow
