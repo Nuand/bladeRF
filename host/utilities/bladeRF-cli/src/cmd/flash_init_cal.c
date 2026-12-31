@@ -87,6 +87,8 @@ int cmd_flash_init_cal(struct cli_state *state, int argc, char **argv)
         rv = bladerf_erase_flash_bytes(state->dev, BLADERF_FLASH_ADDR_CAL,
                                        BLADERF_FLASH_BYTE_LEN_CAL);
         if (rv != 0) {
+            state->last_lib_error = rv;
+            rv = CLI_RET_LIBBLADERF;
             goto cmd_flash_init_cal_out;
         }
 
@@ -113,7 +115,16 @@ int cmd_flash_init_cal(struct cli_state *state, int argc, char **argv)
         assert(argc == 4);
 
         filename = input_expand_path(argv[3]);
+        if (!filename) {
+            rv = CLI_RET_MEM;
+            goto cmd_flash_init_cal_out;
+        }
+
         rv = bladerf_image_write(state->dev, image, filename);
+        if (rv != 0) {
+            state->last_lib_error = rv;
+            rv = CLI_RET_LIBBLADERF;
+        }
         free(filename);
     }
 
