@@ -52,6 +52,8 @@ static int list_bootloader_devs(struct cli_state *s)
         printf("    Address:    %u\n", list[i].usb_addr);
     }
 
+    bladerf_free_device_list(list);
+
     printf("\n  Use 'recover <bus> <addr> <firmware>' to download and boot\n"
            "  firmware to the specified device.\n\n");
 
