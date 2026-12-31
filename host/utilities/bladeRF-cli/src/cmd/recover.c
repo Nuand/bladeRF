@@ -52,6 +52,8 @@ static int list_bootloader_devs(struct cli_state *s)
         printf("    Address:    %u\n", list[i].usb_addr);
     }
 
+    bladerf_free_device_list(list);
+
     printf("\n  Use 'recover <bus> <addr> <firmware>' to download and boot\n"
            "  firmware to the specified device.\n\n");
 
@@ -77,19 +79,19 @@ int cmd_recover(struct cli_state *state, int argc, char **argv)
 
     bus = str2uint(argv[1], 0, UINT8_MAX, &ok);
     if (!ok) {
-        cli_err(state, argv[0], "Invalid bus: %s\n", bus);
+        cli_err(state, argv[0], "Invalid bus: %s\n", argv[1]);
         return CLI_RET_INVPARAM;
     }
 
     addr = str2uint(argv[2], 0, UINT8_MAX, &ok);
     if (!ok) {
-        cli_err(state, argv[0], "Invalid address: %s\n", addr);
+        cli_err(state, argv[0], "Invalid address: %s\n", argv[2]);
         return CLI_RET_INVPARAM;
     }
 
     if ((expanded_path = input_expand_path(argv[3])) == NULL) {
-        cli_err(state,
-                "Unable to expand FX3 firmware file path: \"%s\"", argv[2]);
+        cli_err(state, argv[0],
+                "Unable to expand FX3 firmware file path: \"%s\"\n", argv[3]);
         return CLI_RET_INVPARAM;
     }
 
@@ -105,9 +107,6 @@ int cmd_recover(struct cli_state *state, int argc, char **argv)
         printf("  Note that a \"load fx3 <firmware>\" is required to "
                "write the firmware to flash.\n");
         putchar('\n');
-        return CLI_RET_OK;
-    } else if (status == CLI_RET_NODEV) {
-        printf("%s", MSG_NO_DEV);
         return CLI_RET_OK;
     } else {
         state->last_lib_error  = status;
