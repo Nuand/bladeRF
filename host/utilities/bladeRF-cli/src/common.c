@@ -171,6 +171,28 @@ void cli_state_destroy(struct cli_state *s)
     }
 }
 
+int cli_update_dev_info(struct cli_state *s)
+{
+    bladerf_fpga_size size = BLADERF_FPGA_UNKNOWN;
+    int status;
+
+    status = bladerf_get_fpga_size(s->dev, &size);
+    if (status != 0) {
+        size = BLADERF_FPGA_UNKNOWN;
+    }
+
+    s->dev_info.fpga_size = size;
+
+    s->dev_info.is_bladerf_x40_x115 =
+        (size == BLADERF_FPGA_40KLE || size == BLADERF_FPGA_115KLE);
+
+    s->dev_info.is_bladerf_micro =
+        (size == BLADERF_FPGA_A4 || size == BLADERF_FPGA_A5 ||
+         size == BLADERF_FPGA_A9);
+
+    return status;
+}
+
 bool cli_device_is_opened(struct cli_state *s)
 {
     return s->dev != NULL;
