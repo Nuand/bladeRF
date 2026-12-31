@@ -1757,6 +1757,9 @@ static int bladerf1_set_gain_mode(struct bladerf *dev,
         config_gpio |= BLADERF_GPIO_AGC_ENABLE;
     } else if (mode == BLADERF_GAIN_MANUAL || mode == BLADERF_GAIN_MGC) {
         config_gpio &= ~BLADERF_GPIO_AGC_ENABLE;
+    } else {
+        log_debug("%s: unsupported gain mode: %d\n", __FUNCTION__, mode);
+        return BLADERF_ERR_UNSUPPORTED;
     }
 
     return dev->backend->config_gpio_write(dev, config_gpio);
